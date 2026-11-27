@@ -1430,6 +1430,15 @@ impl ControlInput<'_, '_> {
     }
 
     fn pad_is(&self, c: Control, ask: Ask) -> bool {
+        // DisableControl holds the control back on every device, not only its keys:
+        // Enhanced Movement disables Crouch/Sneak and toggles sneaking itself from the
+        // control's up event, so a controller toggle that got through undid it
+        // [documented: DisableControl; observed: the owner's playtest 2026-11-26, stuck
+        // sneaking on the controller]. Script events still see the button
+        // ([`pad_binding_held`]).
+        if !matches!(ask, Ask::JustReleased) && self.blocked.as_ref().is_some_and(|b| b.controls.contains(&c)) {
+            return false;
+        }
         if matches!(ask, Ask::Pressed) {
             return pad_binding_held(self.bindings.pad(c), &self.pads, self.sticks.as_deref());
         }
