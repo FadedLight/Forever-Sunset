@@ -41,6 +41,9 @@ impl Plugin for ScriptInputPlugin {
 pub struct ScriptBlocked {
     pub keys: Vec<KeyCode>,
     pub mouse: Vec<MouseButton>,
+    /// The controls DisableControl turned off, for the controller's bindings (keys and
+    /// mouse buttons go by [`Self::keys`] and [`Self::mouse`]).
+    pub controls: Vec<Control>,
 }
 
 /// The actual non-key movement view used by IsControlPressed, without inventing
@@ -165,6 +168,9 @@ fn script_input(
     let codes = input.blocked();
     blocked.keys = codes.iter().filter(|&&c| c < MOUSE_BASE).filter_map(|&c| dik_key(c as u8)).collect();
     blocked.mouse = codes.iter().filter_map(|&c| mouse_of(c)).collect();
+    blocked.controls = input.disabled_controls.iter()
+        .filter_map(|&c| GAME_CONTROLS[..GAME_INI_CONTROLS].get(usize::from(c)).map(|(control, _, _)| *control))
+        .collect();
     for c in std::mem::take(&mut input.taps).into_iter().chain(input.script_held.iter().copied()) {
         match c.checked_sub(MOUSE_BASE) {
             Some(_) => mouse_of(c).into_iter().for_each(|b| mouse.press(b)),

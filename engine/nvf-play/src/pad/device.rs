@@ -678,6 +678,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// DisableControl 8 holds the controller's Crouch/Sneak back as it does the key
+    /// (Enhanced Movement toggles sneaking itself from the control's up event).
+    #[test]
+    fn a_script_disabled_control_holds_back_the_controller_button() {
+        use crate::{bindings::Control, control::PlayerControl};
+        let (mut app, pad) = playing_app(InputDevice::Controller);
+        app.insert_resource(crate::script_input::ScriptBlocked { controls: vec![Control::CrouchSneak], ..default() });
+        control_button(&mut app, pad, InputDevice::Controller, Control::CrouchSneak, true);
+        app.update();
+        control_button(&mut app, pad, InputDevice::Controller, Control::CrouchSneak, false);
+        app.update();
+        assert!(!app.world().resource::<PlayerControl>().sneak, "a disabled control does not toggle sneaking");
+        app.insert_resource(crate::script_input::ScriptBlocked::default());
+        control_button(&mut app, pad, InputDevice::Controller, Control::CrouchSneak, true);
+        app.update();
+        assert!(app.world().resource::<PlayerControl>().sneak, "enabled again, the button toggles");
+    }
+
     #[test]
     fn switching_preserves_sneak_and_run_toggles_and_tracks_old_key_releases() {
         use crate::{bindings::Control, control::PlayerControl};
