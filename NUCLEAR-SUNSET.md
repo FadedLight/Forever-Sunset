@@ -86,8 +86,10 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   was taken out), NVR's rain, Bloom Legacy, the Vanilla Tonemapper and its sky tweak, Vanilla
   Plus AO's settings.
 - **The owner's "Almost Makes You Wish For A Nuclear Sunset" look as built-in passes**:
-  Clarity ×2, Local Contrast, AmbientLight, bump detail, FXAA if needed, texture LOD bias
-  −0.6 / 16× anisotropy and the FalloutPrefs view distances. Not started.
+  FXAA, 16× anisotropic filtering, bloom and sharpening were there already; **Clarity** is
+  built (Settings: Display > Clarity, branch `feat/rework-clarity`). Still open: Local
+  Contrast, AmbientLight's adaptation, bump detail, the texture LOD bias −0.6 (wgpu samplers
+  have no LOD bias, so it needs a shader change) and the FalloutPrefs view distances.
 - **Prebaked ray-traced lighting** (ambient occlusion and bounce light only; the live
   shadows stay as they are), prototype in one interior and Megaton. Not started.
 - **Collision**: "a Goodsprings building with no collision" (the bug hunter finds no building
