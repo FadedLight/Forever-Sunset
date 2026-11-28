@@ -71,8 +71,11 @@ pub const BUMP_DETAIL: f32 = 0.347;
 pub struct PostEffects {
     pub params: Vec4,
     /// x: clarity (0 none, [`CLARITY`]); y: local contrast ([`LOCAL_CONTRAST`]); z: bump
-    /// detail ([`BUMP_DETAIL`]); w unused.
+    /// detail ([`BUMP_DETAIL`]); w: the red test tint (`NVF_POST_DEBUG_TINT`).
     pub extra: Vec4,
+    /// The picture's grade before the bloom is added: x intensity, y saturation (1, 1:
+    /// none); z, w unused. Set by NVR's Bloom Legacy (`nvr_look.rs`).
+    pub grade: Vec4,
 }
 
 impl PostEffects {
@@ -87,7 +90,7 @@ impl PostEffects {
         } else {
             (BLOOM_THRESHOLD, BLOOM_KNEE, BLOOM_INTENSITY)
         };
-        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), extra: Vec4::ZERO }
+        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0) }
     }
 
     /// With the clarity pass on or off.
@@ -192,13 +195,14 @@ pub fn bright_pass(scale: f32) -> f32 {
 #[extract_app(bevy::render::RenderApp)]
 pub struct BrightPass {
     pub params: Vec4,
-    /// Unused here; the same layout as [`PostEffects`] (no clarity).
+    /// Unused here; the same layout as [`PostEffects`] (no clarity, no grade).
     pub extra: Vec4,
+    pub grade: Vec4,
 }
 
 impl Default for BrightPass {
     fn default() -> Self {
-        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), extra: Vec4::ZERO }
+        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0) }
     }
 }
 
@@ -495,7 +499,7 @@ pub(crate) fn post_pass(
     mut ctx: RenderContext,
 ) {
     let (target, index, effects, pv) = view.into_inner();
-    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0 || effects.extra.y > 0.0 || effects.extra.z > 0.0);
+    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0 || effects.extra.y > 0.0 || effects.extra.z > 0.0 || effects.extra.w > 0.0 || effects.grade.x != 1.0 || effects.grade.y != 1.0);
     // Once a run: what the pass met (a test aid for the Nuclear Sunset fork's look passes).
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {

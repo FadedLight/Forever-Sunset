@@ -11,6 +11,8 @@ struct Post {
     params: vec4<f32>,
     // x: clarity (0: none), y: local contrast, z: bump detail; w unused (post.rs PostEffects::extra).
     extra: vec4<f32>,
+    // x: intensity, y: saturation of the picture before the bloom is added (1, 1: none).
+    grade: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -178,6 +180,11 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     if post.extra.w > 0.0 {
         c *= vec3(1.0, 0.4, 0.4);
+    }
+    if post.grade.x != 1.0 || post.grade.y != 1.0 {
+        // NVR's Bloom Legacy grades the picture under its bloom (Original Intensity and
+        // Original Saturation); own code: saturation about the luminance, then a scale.
+        c = max(mix(vec3(luminance(c)), c, post.grade.y), vec3(0.0)) * post.grade.x;
     }
     if post.params.z > 0.0 {
         c += textureSampleLevel(glow, source_sampler, in.uv, 0.0).rgb * post.params.z;

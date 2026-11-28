@@ -50,6 +50,13 @@ pub struct NvrLook {
     pub cinema: Option<Cinema>,
     /// NVR's Water Lens when on (water drops on the lens after surfacing, `cinema.rs`).
     pub water_lens: Option<WaterLens>,
+    /// NVR's Bloom Legacy when on: the picture's intensity and saturation under the bloom,
+    /// exteriors then interiors [observed: Hikikomori NVR's `[_Shaders.BloomLegacy.Exteriors]`
+    /// OriginalIntensity 0.901, OriginalSaturation 1.102; Interiors 1.0, 1.0]. Its own bloom
+    /// (BloomIntensity, WhiteCutOff, MiddleGray, Luminance) is not drawn: the enhanced Bloom,
+    /// scaled by NVR's Bloom, is the one bloom here [engineering choice: two blooms over each
+    /// other blew the picture out].
+    pub legacy: Option<[[f32; 2]; 2]>,
 }
 
 /// NVR's Water Lens settings [observed: NVR's defaults file, `[_Shaders.WaterLens]`: "Short
@@ -88,7 +95,7 @@ pub struct Cinema {
 
 impl Default for NvrLook {
     fn default() -> Self {
-        NvrLook { bloom: [1.0; 3], sharpen: Some(1.0), fog: 0.0, cinema: None, water_lens: None }
+        NvrLook { bloom: [1.0; 3], sharpen: Some(1.0), fog: 0.0, cinema: None, water_lens: None, legacy: None }
     }
 }
 
@@ -151,6 +158,11 @@ impl NvrLook {
             water_lens: value(text, "_Shaders.WaterLens.Status", "Enabled").is_some_and(|v| v > 0.5).then(|| {
                 let get = |key: &str, default: f32, max: f32| value(text, "_Shaders.WaterLens.Main", key).filter(|v| v.is_finite()).unwrap_or(default).clamp(0.0, max);
                 WaterLens { amount: get("Amount", 0.1, 1.0), time: get("Time", 180.0, 1200.0), mult_a: get("TimeMultA", 0.1, 2.0), mult_b: get("TimeMultB", 0.2, 2.0), viscosity: get("Viscosity", 0.05, 1.0) }
+            }),
+            legacy: value(text, "_Shaders.BloomLegacy.Status", "Enabled").is_some_and(|v| v > 0.5).then(|| {
+                // Held to 0.5..1.5 [engineering choice: a hand edit cannot black out or burn the picture].
+                let get = |part: &str, key: &str| value(text, &format!("_Shaders.BloomLegacy.{part}"), key).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.5, 1.5);
+                [[get("Exteriors", "OriginalIntensity"), get("Exteriors", "OriginalSaturation")], [get("Interiors", "OriginalIntensity"), get("Interiors", "OriginalSaturation")]]
             }),
         }
     }
@@ -315,7 +327,14 @@ fn apply(
     let bloom = BLOOM_INTENSITY * ratio;
     // NVR's sharpening off: the engine's own sharpening is the player's setting, kept.
     let sharpen = SHARPENING * look.sharpen.unwrap_or(1.0);
+    let grade = look.legacy.map_or(Vec4::new(1.0, 1.0, 0.0, 0.0), |l| {
+        let [i, s] = l[usize::from(interior)];
+        Vec4::new(i, s, 0.0, 0.0)
+    });
     for mut e in &mut cams {
+        if e.grade != grade {
+            e.grade = grade;
+        }
         let mut p = e.params;
         if p.z > 0.0 {
             p.z = bloom;
@@ -367,7 +386,7 @@ mod tests {
 
     #[test]
     fn missing_or_switched_off_nvr_settings_change_nothing() {
-        assert_eq!(NvrLook::parse(""), NvrLook { bloom: [1.0; 3], sharpen: None, fog: 0.0, cinema: None, water_lens: None });
+        assert_eq!(NvrLook::parse(""), NvrLook { bloom: [1.0; 3], sharpen: None, fog: 0.0, cinema: None, water_lens: None, legacy: None });
         let lens = "[_Shaders.WaterLens.Main]\nAmount = 0.1\nTime = 180.0\nTimeMultA = 0.1\nTimeMultB = 0.2\nViscosity = 0.05\n[_Shaders.WaterLens.Status]\nEnabled = true\n";
         assert_eq!(NvrLook::parse(lens).water_lens, Some(WaterLens { amount: 0.1, time: 180.0, mult_a: 0.1, mult_b: 0.2, viscosity: 0.05 }));
         assert_eq!(NvrLook::parse(&lens.replace("true", "false")).water_lens, None);
@@ -377,6 +396,23 @@ mod tests {
         let off = HIKIKOMORI.replace("[_Shaders.Bloom.Status]\nEnabled = true", "[_Shaders.Bloom.Status]\nEnabled = false");
         assert_eq!(NvrLook::parse(&off).bloom, [1.0; 3]);
         assert_eq!(value("[A]\nx = true\n[B]\nx = 2\n", "b", "X"), Some(2.0));
+    }
+
+    #[test]
+    fn bloom_legacy_grades_the_picture_only_when_on() {
+        let on = "[_Shaders.BloomLegacy.Exteriors]
+OriginalIntensity = 0.901
+OriginalSaturation = 1.102
+[_Shaders.BloomLegacy.Interiors]
+OriginalIntensity = 1.0
+OriginalSaturation = 9.0
+[_Shaders.BloomLegacy.Status]
+Enabled = true
+";
+        let l = NvrLook::parse(on).legacy.unwrap();
+        assert!((l[0][0] - 0.901).abs() < 1e-6 && (l[0][1] - 1.102).abs() < 1e-6);
+        assert_eq!(l[1], [1.0, 1.5], "held to 1.5");
+        assert_eq!(NvrLook::parse(&on.replace("Enabled = true", "Enabled = false")).legacy, None);
     }
 
     #[test]
