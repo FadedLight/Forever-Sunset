@@ -489,6 +489,7 @@ mod shared_table_tests {
         ("water-mirror", "Graphics"),
         ("quality", "Graphics"),
         ("texture-size-limit", "Graphics"),
+        ("gpu-memory", "Graphics"),
         ("volume-master", "Sound"),
         ("volume-music", "Sound"),
         ("volume-footstep", "Sound"),

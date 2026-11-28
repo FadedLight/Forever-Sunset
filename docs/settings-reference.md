@@ -1632,6 +1632,26 @@ graphics preset leaves the switch off. Enhanced turns it on.
   `iTexMipMapSkip` in the preset files, is not read: docs/spec-notes/quality-presets.md).
 - Registered in `engine/nvforever/src/memory_budget.rs`
 
+### `gpu-memory`: Graphics memory
+
+- On the page: Graphics memory the game plans for. Auto: what the driver reports free for it.
+  A size uses at most that, for sharing the card or testing a smaller one. Never above the
+  driver's.
+- In full: a list of Auto, 4 GB, 6 GB, 8 GB, 12 GB and 16 GB, kept as its name; Auto by
+  default [design: owner 2026-11-27]. The game reads the card's memory budget from the driver
+  at the start (`VK_EXT_memory_budget`: what the process can allocate before allocations may
+  fail or slow down [documented: Vulkan `VkPhysicalDeviceMemoryBudgetPropertiesEXT`]) and
+  sizes its caches to it: the unused models and textures each cache keeps grow with the
+  budget and the RAM past an 8 GB card and 16 GB of RAM (a 16 GB card with 32 GB of RAM keeps
+  twice as many, 4,096 for ten minutes; at most four times), shrink under them, and are
+  pressed near the budget. A size here takes the lower of the driver's budget and that size,
+  as the `NVF_PLAY_TEST_VRAM_MB` test aid does, so the caches, the texture size limit's Auto
+  and the steps that give memory back act as on a card of that size. It never raises the
+  budget past the driver's. Where the budget could not be read, a size is taken at its word,
+  at most 8 GB. The log says `memory budget: graphics memory <choice>: …` when it is taken.
+  Not a setting of the original's.
+- Registered in `engine/nvforever/src/memory_budget.rs`
+
 ### `occlusion-culling`: Occlusion culling
 
 - On the page: On: hidden objects are skipped before drawing. Helps when the GPU limits
