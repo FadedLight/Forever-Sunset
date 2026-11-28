@@ -57,6 +57,21 @@ pub struct NvrLook {
     /// scaled by NVR's Bloom, is the one bloom here [engineering choice: two blooms over each
     /// other blew the picture out].
     pub legacy: Option<[[f32; 2]; 2]>,
+    /// NVR's Precipitations when on: rain running on the lens while precipitation falls
+    /// (`cinema.rs`).
+    pub rain: Option<Rain>,
+}
+
+/// NVR's Precipitations settings [observed: Hikikomori NVR's `[_Shaders.Precipitations.Main]`
+/// Opacity 0.15, Refraction 1.85, Speed 1.5, VerticalScale 1.85 (and Bloom, Coloring, not
+/// used here)]. The file says nothing of the units; how each is used is ours (`cinema.rs`)
+/// [hypothesis].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rain {
+    pub opacity: f32,
+    pub refraction: f32,
+    pub speed: f32,
+    pub vertical_scale: f32,
 }
 
 /// NVR's Water Lens settings [observed: NVR's defaults file, `[_Shaders.WaterLens]`: "Short
@@ -95,7 +110,7 @@ pub struct Cinema {
 
 impl Default for NvrLook {
     fn default() -> Self {
-        NvrLook { bloom: [1.0; 3], sharpen: Some(1.0), fog: 0.0, cinema: None, water_lens: None, legacy: None }
+        NvrLook { bloom: [1.0; 3], sharpen: Some(1.0), fog: 0.0, cinema: None, water_lens: None, legacy: None, rain: None }
     }
 }
 
@@ -163,6 +178,10 @@ impl NvrLook {
                 // Held to 0.5..1.5 [engineering choice: a hand edit cannot black out or burn the picture].
                 let get = |part: &str, key: &str| value(text, &format!("_Shaders.BloomLegacy.{part}"), key).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.5, 1.5);
                 [[get("Exteriors", "OriginalIntensity"), get("Exteriors", "OriginalSaturation")], [get("Interiors", "OriginalIntensity"), get("Interiors", "OriginalSaturation")]]
+            }),
+            rain: value(text, "_Shaders.Precipitations.Status", "Enabled").is_some_and(|v| v > 0.5).then(|| {
+                let get = |key: &str, default: f32, max: f32| value(text, "_Shaders.Precipitations.Main", key).filter(|v| v.is_finite()).unwrap_or(default).clamp(0.0, max);
+                Rain { opacity: get("Opacity", 0.15, 1.0), refraction: get("Refraction", 1.0, 4.0), speed: get("Speed", 1.0, 4.0), vertical_scale: get("VerticalScale", 1.0, 4.0) }
             }),
         }
     }
@@ -386,7 +405,7 @@ mod tests {
 
     #[test]
     fn missing_or_switched_off_nvr_settings_change_nothing() {
-        assert_eq!(NvrLook::parse(""), NvrLook { bloom: [1.0; 3], sharpen: None, fog: 0.0, cinema: None, water_lens: None, legacy: None });
+        assert_eq!(NvrLook::parse(""), NvrLook { bloom: [1.0; 3], sharpen: None, fog: 0.0, cinema: None, water_lens: None, legacy: None, rain: None });
         let lens = "[_Shaders.WaterLens.Main]\nAmount = 0.1\nTime = 180.0\nTimeMultA = 0.1\nTimeMultB = 0.2\nViscosity = 0.05\n[_Shaders.WaterLens.Status]\nEnabled = true\n";
         assert_eq!(NvrLook::parse(lens).water_lens, Some(WaterLens { amount: 0.1, time: 180.0, mult_a: 0.1, mult_b: 0.2, viscosity: 0.05 }));
         assert_eq!(NvrLook::parse(&lens.replace("true", "false")).water_lens, None);

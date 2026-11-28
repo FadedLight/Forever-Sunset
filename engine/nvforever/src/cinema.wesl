@@ -11,6 +11,38 @@ struct Cinema {
     vignette: vec4<f32>,
     // Water drops: x left (1..0), y refraction, z run, w surfacing number.
     lens: vec4<f32>,
+    // Rain on the lens: x opacity, y refraction, z fall (time x speed), w streak length.
+    rain: vec4<f32>,
+}
+
+// Columns of rain streaks across the picture's height [engineering choice].
+const RAIN_COLUMNS: f32 = 90.0;
+
+// Rain streaks running down the lens: a uv offset in x and in y how much a streak covers here.
+// Own code: each column (hashed) may hold one streak falling at its own speed, thin, with a
+// fading tail above its head.
+fn rain_streaks(uv: vec2<f32>, aspect: f32) -> vec2<f32> {
+    let x = uv.x * aspect * RAIN_COLUMNS;
+    let col = i32(floor(x));
+    let h = cell_hash(vec2(col, 7), 11u);
+    if h.x < 0.55 {
+        return vec2(0.0);
+    }
+    let across = abs(fract(x) - 0.5) * 2.0;
+    let width = 0.12 + 0.1 * h.y;
+    if across > width {
+        return vec2(0.0);
+    }
+    let head = fract(h.z + cinema.rain.z * (0.6 + 0.8 * h.w));
+    let behind = head - uv.y;
+    let len = cinema.rain.w * (0.6 + 0.8 * h.y);
+    if behind < 0.0 || behind > len {
+        return vec2(0.0);
+    }
+    let along = 1.0 - behind / len;
+    let side = 1.0 - across / width;
+    let cover = along * side;
+    return vec2(sign(fract(x) - 0.5) * cover * cinema.rain.y, cover);
 }
 
 // One hash of a drop cell and the surfacing number, 0..1 (four values).
@@ -83,6 +115,12 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         uv = clamp(in.uv + w.xy, vec2(0.0), vec2(1.0));
         cover = w.z;
     }
+    var streak = 0.0;
+    if cinema.rain.x > 0.0 {
+        let s = rain_streaks(in.uv, dims.x / dims.y);
+        uv = clamp(uv + vec2(s.x, 0.0), vec2(0.0), vec2(1.0));
+        streak = s.y * cinema.rain.x;
+    }
     let src = textureSampleLevel(source, source_sampler, in.uv, 0.0);
     var c = textureSampleLevel(source, source_sampler, uv, 0.0).rgb;
     // From the centre, in units of the picture's height (round, whatever the aspect).
@@ -101,6 +139,8 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // A drop's rim catches a little light [engineering choice: 4 % lift at full cover, so a
     // drop reads as water on the lens and not only as a bend].
     c += vec3(0.04) * cover;
+    // A rain streak is a little lighter than what is behind it, by its opacity.
+    c = mix(c, c + vec3(0.12), streak);
 
     // The picture overlaid on itself (the overlay blend), mixed in by its strength: darks
     // darker, lights lighter, mid-grey unchanged.
