@@ -140,7 +140,7 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // drop reads as water on the lens and not only as a bend].
     c += vec3(0.04) * cover;
     // A rain streak is a little lighter than what is behind it, by its opacity.
-    c = mix(c, c + vec3(0.12), streak);
+    c = mix(c, c + vec3(0.6), streak);
 
     // The picture overlaid on itself (the overlay blend), mixed in by its strength: darks
     // darker, lights lighter, mid-grey unchanged.

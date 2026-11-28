@@ -86,10 +86,10 @@ pub fn rain_for(r: &crate::nvr_look::Rain, amount: f32, seconds: f32) -> Vec4 {
     if amount <= 0.0 {
         return Vec4::ZERO;
     }
-    // Refraction 1 bends the picture by about 2 pixels across 1080p's width; a streak at
+    // Refraction 1 bends the picture by about 7 pixels across 1080p's width; a streak at
     // vertical scale 1 is 6 % of the height; speed 1 crosses the screen in about a second
     // [engineering choice].
-    Vec4::new(r.opacity * amount, r.refraction * 0.0012, (seconds * r.speed) % 1000.0, r.vertical_scale * 0.06)
+    Vec4::new(r.opacity * amount, r.refraction * 0.0036, (seconds * r.speed) % 1000.0, r.vertical_scale * 0.06)
 }
 
 /// NVR's Water Lens "Time" read as frames at this rate [hypothesis: 180 makes the drops
