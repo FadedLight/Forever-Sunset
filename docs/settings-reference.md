@@ -569,6 +569,14 @@ Android-specific rows and HUD compatibility are documented in [the Android setti
 - More: docs/design/graphics-enhanced.md
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `clarity`: Clarity
+
+- On the page: On: what is darker than its surroundings is shaded a little deeper, so
+  shapes and shade read more clearly.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
 ## Display › Frame Generation and Latency
 
 ### `frame-generation`: Frame generation

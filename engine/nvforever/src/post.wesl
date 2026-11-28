@@ -9,6 +9,8 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 struct Post {
     // x: threshold, y: knee (softness), z: intensity (0: no bloom), w: sharpening (0..1).
     params: vec4<f32>,
+    // x: clarity (0: none); y, z, w unused (post.rs PostEffects::extra).
+    extra: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -123,6 +125,24 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let contrast = max(hi.r - lo.r, max(hi.g - lo.g, hi.b - lo.b));
         let amount = s * 0.25 * (1.0 - smoothstep(0.1, 0.6, contrast));
         c = clamp(c + (4.0 * c - n - w - e - so) * amount, lo * 0.85, hi * 1.15);
+    }
+    let k = post.extra.x;
+    if k > 0.0 {
+        // Clarity (Nuclear Sunset fork, own code): the pixel's luminance against the mean of
+        // two rings of samples 4 and 8 pixels out; where the pixel is darker than its
+        // surroundings it is taken further down by the strength, fading out in the bright
+        // tones, so shapes and shade read more clearly without bright halos.
+        var sum = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let a = f32(i) * 0.7853982;
+            let d = vec2(cos(a), sin(a));
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 4.0)), vec2(0), dims - 1), 0).rgb);
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 8.0)), vec2(0), dims - 1), 0).rgb);
+        }
+        let l = luminance(c);
+        let detail = min(l - sum / 16.0, 0.0);
+        let target = max(l + detail * k * (1.0 - smoothstep(0.3, 0.8, l)), 0.0);
+        c *= select(1.0, target / l, l > 1e-4);
     }
     if post.params.z > 0.0 {
         c += textureSampleLevel(glow, source_sampler, in.uv, 0.0).rgb * post.params.z;

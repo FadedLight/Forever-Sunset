@@ -47,6 +47,12 @@ pub const BLOOM_INTENSITY: f32 = 0.9;
 /// Sharpening strength (0..1) [engineering choice: brings back some of the detail the
 /// game's textures lose under multisampling and trilinear filtering, without rims].
 pub const SHARPENING: f32 = 0.5;
+/// Clarity strength (0..1): how far a pixel darker than its surroundings is taken further
+/// down (Nuclear Sunset fork; the owner's "Almost Makes You Wish For A Nuclear Sunset"
+/// look runs a clarity pass at 0.4 on the dark tones only [observed: its preset's
+/// ClarityStrength 0.4, ClarityDarkIntensity 0.4, ClarityLightIntensity 0]). Own code: an
+/// unsharp mask on luminance against a ring of samples, see post.wesl `composite`.
+pub const CLARITY: f32 = 0.4;
 
 /// Bloom and sharpening on a camera: x threshold, y knee, z bloom intensity (0 none),
 /// w sharpening (0 none).
@@ -54,6 +60,8 @@ pub const SHARPENING: f32 = 0.5;
 #[extract_app(bevy::render::RenderApp)]
 pub struct PostEffects {
     pub params: Vec4,
+    /// x: clarity (0 none, [`CLARITY`]); y, z, w unused.
+    pub extra: Vec4,
 }
 
 impl PostEffects {
@@ -68,7 +76,13 @@ impl PostEffects {
         } else {
             (BLOOM_THRESHOLD, BLOOM_KNEE, BLOOM_INTENSITY)
         };
-        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }) }
+        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), extra: Vec4::ZERO }
+    }
+
+    /// With the clarity pass on or off.
+    pub fn with_clarity(mut self, on: bool) -> Self {
+        self.extra.x = if on { CLARITY } else { 0.0 };
+        self
     }
 }
 
@@ -157,11 +171,13 @@ pub fn bright_pass(scale: f32) -> f32 {
 #[extract_app(bevy::render::RenderApp)]
 pub struct BrightPass {
     pub params: Vec4,
+    /// Unused here; the same layout as [`PostEffects`] (no clarity).
+    pub extra: Vec4,
 }
 
 impl Default for BrightPass {
     fn default() -> Self {
-        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP) }
+        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), extra: Vec4::ZERO }
     }
 }
 
@@ -452,8 +468,8 @@ pub(crate) fn post_pass(
     mut ctx: RenderContext,
 ) {
     let (target, index, effects, pv) = view.into_inner();
-    let (bloom, sharpen) = (effects.params.z > 0.0, effects.params.w > 0.0);
-    if (!bloom && !sharpen) || !crate::ssao::format_matches(target, pv.format) {
+    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0);
+    if (!bloom && !sharpen && !clarity) || !crate::ssao::format_matches(target, pv.format) {
         return;
     }
     let Some(binding) = uniforms.uniforms().binding() else { return };
