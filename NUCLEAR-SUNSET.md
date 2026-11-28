@@ -82,9 +82,17 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   from reading; a guess would look wrong. Needs tuning by eye against the original game.
 - **Cartographer presets**: done for bloom, sharpening, height fog, Cinema and Water Lens;
   the presets' other effects (and their NoPBR/Performance flags) are not used.
-- **Other NVR effects not ported**: Wet World (needs the material shaders, a screen-space try
-  was taken out), NVR's rain, Bloom Legacy, the Vanilla Tonemapper and its sky tweak, Vanilla
-  Plus AO's settings.
+- **Other NVR effects**: Bloom Legacy's grade (branch `feat/nvr-bloom-legacy`) and
+  Precipitations as rain on the lens (branch `feat/nvr-rain-lens`) are built. Tonemapping is
+  held back as ImageAdjust is (its values only make sense with NVR's own formula). **Wet World**
+  is next, planned as: a `wet` vec4 (amount, puddle colour) added to the sun-visibility view
+  uniform (`sun_visibility.rs` / `.wesl`, vendored bevy_pbr view bindings 39), the plumbing
+  switched on while Wet World is active even with Cloud and Terrain shadows off, filled from
+  `[_Shaders.WetWorld.Main]` (Increase, Decrease, PuddleCoeff_R/G/B) and the rain amount the
+  lens rain already tracks; then in `nif_material.wesl` and `terrain.wesl`, before lighting,
+  upward-facing surfaces darkened by the puddle colour and their roughness lowered by the
+  amount. NVR's rain particles, Bloom (Legacy's own bloom) and Vanilla Plus AO's settings
+  are not ported.
 - **The owner's "Almost Makes You Wish For A Nuclear Sunset" look as built-in passes**:
   FXAA, 16× anisotropic filtering, bloom and sharpening were there already; **Clarity** is
   built (Settings: Display > Clarity, branch `feat/rework-clarity`). Still open: Local
