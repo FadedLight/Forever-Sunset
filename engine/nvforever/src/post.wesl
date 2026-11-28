@@ -176,6 +176,9 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let target = max(l + detail * k * 2.5 * (1.0 - smoothstep(0.3, 0.8, l)), 0.0);
         c *= select(1.0, target / l, l > 1e-4);
     }
+    if post.extra.w > 0.0 {
+        c *= vec3(1.0, 0.4, 0.4);
+    }
     if post.params.z > 0.0 {
         c += textureSampleLevel(glow, source_sampler, in.uv, 0.0).rgb * post.params.z;
     }

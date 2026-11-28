@@ -100,6 +100,9 @@ impl PostEffects {
     pub fn with_detail(mut self, local_contrast: bool, bump: bool) -> Self {
         self.extra.y = if local_contrast { LOCAL_CONTRAST } else { 0.0 };
         self.extra.z = if bump { BUMP_DETAIL } else { 0.0 };
+        // Test aid: NVF_POST_DEBUG_TINT=1 tints the composite's output red, to see that the
+        // pass reaches the screen.
+        self.extra.w = if std::env::var_os("NVF_POST_DEBUG_TINT").is_some() { 1.0 } else { 0.0 };
         self
     }
 }
