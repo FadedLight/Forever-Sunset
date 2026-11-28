@@ -463,6 +463,8 @@ mod shared_table_tests {
         ("neon-glow", "Graphics"),
         ("sharpen", "Graphics"),
         ("clarity", "Graphics"),
+        ("local-contrast", "Graphics"),
+        ("bump-detail", "Graphics"),
         ("anisotropic", "Graphics"),
         ("authored-materials", "Graphics"),
         ("authored-reflections", "Graphics"),

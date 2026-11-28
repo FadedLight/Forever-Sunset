@@ -9,7 +9,7 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 struct Post {
     // x: threshold, y: knee (softness), z: intensity (0: no bloom), w: sharpening (0..1).
     params: vec4<f32>,
-    // x: clarity (0: none); y, z, w unused (post.rs PostEffects::extra).
+    // x: clarity (0: none), y: local contrast, z: bump detail; w unused (post.rs PostEffects::extra).
     extra: vec4<f32>,
 }
 
@@ -125,6 +125,38 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let contrast = max(hi.r - lo.r, max(hi.g - lo.g, hi.b - lo.b));
         let amount = s * 0.25 * (1.0 - smoothstep(0.1, 0.6, contrast));
         c = clamp(c + (4.0 * c - n - w - e - so) * amount, lo * 0.85, hi * 1.15);
+    }
+    let lc = post.extra.y;
+    if lc > 0.0 {
+        // Local contrast (Nuclear Sunset fork, own code): the luminance pushed away from the
+        // mean of a 5x5 neighbourhood's corners and edges, weighted down where the
+        // neighbourhood already spans a wide range (steep, so strong edges keep their look).
+        var m = 0.0;
+        var lo = 1e9;
+        var hi = -1e9;
+        for (var y = -2; y <= 2; y += 2) {
+            for (var x = -2; x <= 2; x += 2) {
+                let v = luminance(textureLoad(source, clamp(p + vec2(x, y), vec2(0), dims - 1), 0).rgb);
+                m += v;
+                lo = min(lo, v);
+                hi = max(hi, v);
+            }
+        }
+        m /= 9.0;
+        let l = luminance(c);
+        let weight = pow(1.0 - clamp(hi - lo, 0.0, 1.0), 12.0);
+        let target = max(l + (l - m) * lc * weight * 4.0, 0.0);
+        c *= select(1.0, target / l, l > 1e-4);
+    }
+    let bd = post.extra.z;
+    if bd > 0.0 {
+        // Bump detail (Nuclear Sunset fork, own code): a relief from the luminance's slope
+        // along the diagonal, as light from the upper left, small and only in flat areas.
+        let a = luminance(textureLoad(source, clamp(p + vec2(-1, -1), vec2(0), dims - 1), 0).rgb);
+        let b = luminance(textureLoad(source, clamp(p + vec2(1, 1), vec2(0), dims - 1), 0).rgb);
+        let l = luminance(c);
+        let relief = clamp((a - b) * bd * 0.5, -0.04, 0.04);
+        c *= select(1.0, max(l + relief, 0.0) / l, l > 1e-4);
     }
     let k = post.extra.x;
     if k > 0.0 {

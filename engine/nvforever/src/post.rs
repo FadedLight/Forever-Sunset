@@ -53,6 +53,16 @@ pub const SHARPENING: f32 = 0.5;
 /// ClarityStrength 0.4, ClarityDarkIntensity 0.4, ClarityLightIntensity 0]). Own code: an
 /// unsharp mask on luminance against a ring of samples, see post.wesl `composite`.
 pub const CLARITY: f32 = 0.4;
+/// Local contrast strength (0..1): the pixel's luminance pushed away from its
+/// neighbourhood's mean, less across strong edges (Nuclear Sunset fork; the owner's look
+/// runs a local-contrast pass at full strength with a steep edge weight [observed: its
+/// preset's LocalContrastCS Strength 1.0, WeightExponent 12]; own code, the strength here
+/// is ours: 0.25 by eye for the same kind of lift on a picture without ReShade's chain).
+pub const LOCAL_CONTRAST: f32 = 0.25;
+/// Bump detail strength: a light relief from the luminance's diagonal slope, so flat
+/// textures read with a little depth (Nuclear Sunset fork; the owner's look runs a bump
+/// mapping pass [observed: its preset's Bumpmapping EMBOSS 0.347, CONTRAST 0.4]; own code).
+pub const BUMP_DETAIL: f32 = 0.347;
 
 /// Bloom and sharpening on a camera: x threshold, y knee, z bloom intensity (0 none),
 /// w sharpening (0 none).
@@ -60,7 +70,8 @@ pub const CLARITY: f32 = 0.4;
 #[extract_app(bevy::render::RenderApp)]
 pub struct PostEffects {
     pub params: Vec4,
-    /// x: clarity (0 none, [`CLARITY`]); y, z, w unused.
+    /// x: clarity (0 none, [`CLARITY`]); y: local contrast ([`LOCAL_CONTRAST`]); z: bump
+    /// detail ([`BUMP_DETAIL`]); w unused.
     pub extra: Vec4,
 }
 
@@ -82,6 +93,13 @@ impl PostEffects {
     /// With the clarity pass on or off.
     pub fn with_clarity(mut self, on: bool) -> Self {
         self.extra.x = if on { CLARITY } else { 0.0 };
+        self
+    }
+
+    /// With the local contrast and bump detail passes on or off.
+    pub fn with_detail(mut self, local_contrast: bool, bump: bool) -> Self {
+        self.extra.y = if local_contrast { LOCAL_CONTRAST } else { 0.0 };
+        self.extra.z = if bump { BUMP_DETAIL } else { 0.0 };
         self
     }
 }
@@ -468,7 +486,7 @@ pub(crate) fn post_pass(
     mut ctx: RenderContext,
 ) {
     let (target, index, effects, pv) = view.into_inner();
-    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0);
+    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0 || effects.extra.y > 0.0 || effects.extra.z > 0.0);
     if (!bloom && !sharpen && !clarity) || !crate::ssao::format_matches(target, pv.format) {
         return;
     }
