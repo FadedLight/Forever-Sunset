@@ -456,7 +456,13 @@ fn glow_and_composite<C>(
     hdr: bool,
     label: &'static str,
 ) {
-    let Some(composite) = cache.get_render_pipeline(pv.composite) else { return };
+    let Some(composite) = cache.get_render_pipeline(pv.composite) else {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            info!("post pass: the composite pipeline is not ready ({label})");
+        }
+        return;
+    };
     let ids = if hdr { &pipelines.glow_hdr } else { &pipelines.glow };
     let glow: Option<Vec<_>> = ids.iter().map(|id| cache.get_render_pipeline(*id)).collect();
     let Some(glow) = glow else { return };
@@ -490,6 +496,16 @@ pub(crate) fn post_pass(
 ) {
     let (target, index, effects, pv) = view.into_inner();
     let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0 || effects.extra.y > 0.0 || effects.extra.z > 0.0);
+    // Once a run: what the pass met (a test aid for the Nuclear Sunset fork's look passes).
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        info!(
+            "post pass: first call: bloom {bloom}, sharpen {sharpen}, look passes {clarity}, view format {:?}, pass format {:?}, uniform bound {}",
+            target.main_texture_format(),
+            pv.format,
+            uniforms.uniforms().binding().is_some()
+        );
+    }
     if (!bloom && !sharpen && !clarity) || !crate::ssao::format_matches(target, pv.format) {
         return;
     }
@@ -516,6 +532,21 @@ pub(crate) fn bright_pass_hdr(
 
 #[cfg(test)]
 mod tests {
+    /// post.wesl parses and validates (a WGSL error, such as a reserved word for a name,
+    /// makes Bevy drop the whole post pipeline at run time and no unit test sees it: the
+    /// Nuclear Sunset fork's first clarity pass named a value `target` and every post
+    /// effect, bloom and sharpening too, silently went missing).
+    #[test]
+    fn the_post_shader_compiles() {
+        use wgpu::naga;
+        let src = include_str!("post.wesl");
+        let stand_in = "struct FullscreenVertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }";
+        let source = src.replace("import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;", stand_in);
+        assert_ne!(source, src, "post.wesl's import line");
+        let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
+    }
+
     use super::*;
     use fnv_world::imagespace::{Hdr, HDR_BRIGHT_SCALE};
 

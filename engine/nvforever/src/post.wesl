@@ -145,8 +145,8 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         m /= 9.0;
         let l = luminance(c);
         let weight = pow(1.0 - clamp(hi - lo, 0.0, 1.0), 12.0);
-        let target = max(l + (l - m) * lc * weight * 10.0, 0.0);
-        c *= select(1.0, target / l, l > 1e-4);
+        let goal = max(l + (l - m) * lc * weight * 2.0, 0.0);
+        c *= select(1.0, goal / l, l > 1e-4);
     }
     let bd = post.extra.z;
     if bd > 0.0 {
@@ -155,26 +155,26 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let a = luminance(textureLoad(source, clamp(p + vec2(-1, -1), vec2(0), dims - 1), 0).rgb);
         let b = luminance(textureLoad(source, clamp(p + vec2(1, 1), vec2(0), dims - 1), 0).rgb);
         let l = luminance(c);
-        let relief = clamp((a - b) * bd * 1.5, -0.04, 0.04);
+        let relief = clamp((a - b) * bd * 0.5, -0.03, 0.03);
         c *= select(1.0, max(l + relief, 0.0) / l, l > 1e-4);
     }
     let k = post.extra.x;
     if k > 0.0 {
         // Clarity (Nuclear Sunset fork, own code): the pixel's luminance against the mean of
-        // two rings of samples 10 and 20 pixels out; where the pixel is darker than its
+        // two rings of samples 6 and 12 pixels out; where the pixel is darker than its
         // surroundings it is taken further down by the strength, fading out in the bright
         // tones, so shapes and shade read more clearly without bright halos.
         var sum = 0.0;
         for (var i = 0; i < 8; i++) {
             let a = f32(i) * 0.7853982;
             let d = vec2(cos(a), sin(a));
-            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 10.0)), vec2(0), dims - 1), 0).rgb);
-            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 20.0)), vec2(0), dims - 1), 0).rgb);
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 6.0)), vec2(0), dims - 1), 0).rgb);
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 12.0)), vec2(0), dims - 1), 0).rgb);
         }
         let l = luminance(c);
         let detail = min(l - sum / 16.0, 0.0);
-        let target = max(l + detail * k * 2.5 * (1.0 - smoothstep(0.3, 0.8, l)), 0.0);
-        c *= select(1.0, target / l, l > 1e-4);
+        let goal = max(l + detail * k * (1.0 - smoothstep(0.3, 0.8, l)), 0.0);
+        c *= select(1.0, goal / l, l > 1e-4);
     }
     if post.extra.w > 0.0 {
         c *= vec3(1.0, 0.4, 0.4);
