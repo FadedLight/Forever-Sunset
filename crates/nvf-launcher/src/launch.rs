@@ -125,15 +125,21 @@ pub fn mo2_args(instance: &Path, check: &Mo2Check) -> Vec<String> {
 }
 
 /// Start `exe` with `start`'s arguments, in its own folder (it finds `schemas/` beside itself).
-pub fn spawn(exe: &Path, start: &Start) -> std::io::Result<Child> {
-    spawn_with(exe, start, &[])
+/// `mod_layers` are the enabled mod folders, lowest priority first. The game does not
+/// read `mod-order.txt`; these arguments are that list.
+pub fn spawn(exe: &Path, start: &Start, mod_layers: &[PathBuf]) -> std::io::Result<Child> {
+    spawn_with(exe, start, &[], mod_layers)
 }
 
-/// [`spawn`] with `extra` arguments first (an MO2 instance's, [`mo2_args`]).
-pub fn spawn_with(exe: &Path, start: &Start, extra: &[String]) -> std::io::Result<Child> {
+/// [`spawn`] with `extra` arguments first (an MO2 instance's, [`mo2_args`]; Nuclear Sunset fork).
+pub fn spawn_with(exe: &Path, start: &Start, extra: &[String], mod_layers: &[PathBuf]) -> std::io::Result<Child> {
     let mut c = Command::new(exe);
     c.args(extra);
     c.args(start.args());
+    for layer in mod_layers {
+        c.arg("--mod-layer");
+        c.arg(layer);
+    }
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
     }
