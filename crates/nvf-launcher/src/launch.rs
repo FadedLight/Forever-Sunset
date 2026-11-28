@@ -72,6 +72,9 @@ pub fn find_game(configured: Option<&Path>) -> Option<PathBuf> {
 /// it: the game folder MO2 names, the profiles it has and the chosen one's plugin count.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mo2Check {
+    /// The instance's own folder (the one holding ModOrganizer.ini), which may differ from
+    /// the folder picked (`fnv_install::mo2::resolve_instance`).
+    pub instance: PathBuf,
     /// The instance's game folder (`gamePath` of its ModOrganizer.ini), the one holding Data.
     pub game: PathBuf,
     /// Every profile of the instance, by folder name, sorted.
@@ -84,9 +87,19 @@ pub struct Mo2Check {
 
 /// Check a Mod Organizer 2 instance folder and profile (`profile` empty: the instance's
 /// own selected profile), in words a player can act on when something is wrong.
-pub fn check_mo2(instance: &Path, profile: &str) -> Result<Mo2Check, String> {
-    let ini = std::fs::read_to_string(instance.join(fnv_install::mo2::INI_FILE))
-        .map_err(|_| format!("No ModOrganizer.ini in {}: pick the folder that holds ModOrganizer.exe (a portable instance) or the instance's folder.", instance.display()))?;
+pub fn check_mo2(picked: &Path, profile: &str) -> Result<Mo2Check, String> {
+    check_mo2_in(picked, profile, fnv_install::mo2::global_instances_dir().as_deref())
+}
+
+/// [`check_mo2`] with the folder of global instances given (tests).
+fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<Mo2Check, String> {
+    let instance = &fnv_install::mo2::resolve_instance(picked, global).ok_or_else(|| {
+        format!(
+            "No Mod Organizer 2 instance found for {}: pick the folder that holds ModOrganizer.exe (a portable instance), or press Find it while MO2 is set to this instance (a global instance keeps its ModOrganizer.ini in %LOCALAPPDATA%\\ModOrganizer).",
+            picked.display()
+        )
+    })?;
+    let ini = fnv_install::mo2::read_ini(instance).ok_or_else(|| format!("{}'s ModOrganizer.ini could not be read.", instance.display()))?;
     let game = fnv_install::mo2::ini_game_path(&ini).ok_or("This Mod Organizer 2 instance names no game folder (gamePath).")?;
     // The profiles folder: the selected profile's parent, else the one upstream's `open`
     // falls back to (an only or "Default" profile), else the instance's `profiles`.
@@ -108,17 +121,18 @@ pub fn check_mo2(instance: &Path, profile: &str) -> Result<Mo2Check, String> {
     if !game.join("Data").is_dir() {
         return Err(format!("Mod Organizer 2's game folder {} has no Data folder.", game.display()));
     }
-    Ok(Mo2Check { game, profiles, profile: layout.profile_name(), plugins })
+    Ok(Mo2Check { instance: instance.clone(), game, profiles, profile: layout.profile_name(), plugins })
 }
 
 /// The game's arguments for playing through an MO2 instance and profile: its game folder's
 /// Data, the instance and the profile (the engine's `--data`, `--mo2`, `--profile`).
-pub fn mo2_args(instance: &Path, check: &Mo2Check) -> Vec<String> {
+/// `_picked` is the folder saved, kept for the callers; the instance used is the check's.
+pub fn mo2_args(_picked: &Path, check: &Mo2Check) -> Vec<String> {
     vec![
         "--data".into(),
         check.game.join("Data").display().to_string(),
         "--mo2".into(),
-        instance.display().to_string(),
+        check.instance.display().to_string(),
         "--profile".into(),
         check.profile.clone(),
     ]
@@ -270,6 +284,27 @@ mod tests {
         assert_eq!(&args[2..], ["--mo2".to_string(), inst.display().to_string(), "--profile".into(), "Modlist High".into()]);
         // A folder that is no instance says so in words a player can act on.
         assert!(check_mo2(&game, "").unwrap_err().contains("ModOrganizer.ini"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_global_instances_base_folder_finds_its_ini() {
+        let root = std::env::temp_dir().join(format!("nvf-launcher-mo2-global-{}", std::process::id()));
+        let (game, base, global) = (root.join("TTW Game"), root.join("MO2").join("INSTANCIA TTW"), root.join("AppData").join("ModOrganizer"));
+        std::fs::create_dir_all(game.join("Data")).unwrap();
+        for d in ["mods", "overwrite", "profiles/Default"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::fs::write(base.join("profiles/Default/modlist.txt"), "+A Mod\n").unwrap();
+        let inst = global.join("TTW");
+        std::fs::create_dir_all(&inst).unwrap();
+        let ini = format!("[General]\ngamePath={}\nselected_profile=Default\n[Settings]\nbase_directory={}\n", game.display(), base.display());
+        std::fs::write(inst.join("ModOrganizer.ini"), ini.replace('\\', "/")).unwrap();
+        let c = check_mo2_in(&base, "", Some(&global)).unwrap();
+        assert_eq!(c.instance, inst);
+        assert_eq!(c.profile, "Default");
+        assert!(mo2_args(&base, &c).contains(&inst.display().to_string()));
+        assert!(check_mo2_in(&base, "", None).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

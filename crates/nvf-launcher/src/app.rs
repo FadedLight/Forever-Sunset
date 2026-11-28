@@ -2487,7 +2487,7 @@ impl App {
     /// order, separators as headings) or its plugins (plugins.txt, load order), with a search
     /// box. Read only: MO2 owns the order, so it is changed there [design].
     fn mo2_mods_page(&mut self, ui: &mut egui::Ui, dir: &std::path::Path, check: &launch::Mo2Check) {
-        let layout = fnv_install::mo2::Layout::open(dir, Some(&check.profile)).ok();
+        let layout = fnv_install::mo2::Layout::open(&check.instance, Some(&check.profile)).ok();
         ui.horizontal(|ui| {
             ui.heading("Mods");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
