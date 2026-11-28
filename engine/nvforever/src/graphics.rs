@@ -1125,6 +1125,7 @@ fn apply(
         // FSR already runs its own RCAS sharpening; do not sharpen the picture twice.
         if g.bloom || g.clarity || g.local_contrast || g.bump_detail || (g.sharpen && fsr.is_none()) {
             e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail));
+            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}", g.bloom, g.sharpen && fsr.is_none(), g.clarity, g.local_contrast, g.bump_detail);
         } else {
             e.remove::<PostEffects>();
         }
