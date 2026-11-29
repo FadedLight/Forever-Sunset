@@ -103,8 +103,7 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   hunt lists.
 - **Scripts/AI**: the 8 extender functions once missing are all handled after the 2026-11-28
   sync (fnvtool `script stubs` over the profile: no unhandled script calls; 17 condition uses of
-  6 unnamed condition functions remain). Still open: the "setbaseform called on no reference"
-  loop in Hymn of The New West.esp, NS UI mods with 194 targets missing, Functional Post Game
+  6 unnamed condition functions remain). Still open: NS UI mods with 194 targets missing, Functional Post Game
   Ending's "overwritten" notice (a load-order question).
 - **A modlist bug, not ours**: NS.esm's version of the D.C. NPCs quest script (SCPT 0x79007E28 in
   this load order) has `if GetStage <quest> 225 GetStage <quest> 250 ||` (no `==`), which leaves
@@ -112,6 +111,12 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   left on the stack", every 5 s), as the original does with leftover values [observed by
   upstream: observer-checks.md check 32], so the rest of that game-mode block never runs in
   either. The fix belongs in NS.esm (`GetStage <quest> == 225 || GetStage <quest> == 250`).
+- **Another modlist data slip**: Hymn of The New West.esp's start script (SCPT 0xB402E563 here)
+  calls `GetFormFromMod "OldWorldBlues.esm" "116A6"`, a FormID Old World Blues does not have
+  (FalloutNV.esm's 167786 and Honest Hearts' 116A6 are persistent references and found), then
+  `SetBaseForm` on the null it gets: the "setbaseform called on no reference" warnings while
+  that menu-mode block runs. The original gets the same null [hypothesis: no such record], so
+  it is left as it is.
 - **Viewer screenshots** sometimes exit without writing the picture after a long delay (seen
   at 35–60 s); shorter delays work.
 
