@@ -103,7 +103,9 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   hunt lists.
 - **Scripts/AI**: the 8 extender functions once missing are all handled after the 2026-11-28
   sync (fnvtool `script stubs` over the profile: no unhandled script calls; 17 condition uses of
-  6 unnamed condition functions remain). Still open: NS UI mods with 194 targets missing, Functional Post Game
+  6 unnamed condition functions remain). NS UI mods: most of the "194 targets missing" counted lines for menus not opened in
+  that run; lines aiming inside a menu's templates now apply (branch `fix/uio-template-targets`).
+  Still open: Functional Post Game
   Ending's "overwritten" notice (a load-order question).
 - **A modlist bug, not ours**: NS.esm's version of the D.C. NPCs quest script (SCPT 0x79007E28 in
   this load order) has `if GetStage <quest> 225 GetStage <quest> 250 ||` (no `==`), which leaves
@@ -117,8 +119,8 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   `SetBaseForm` on the null it gets: the "setbaseform called on no reference" warnings while
   that menu-mode block runs. The original gets the same null [hypothesis: no such record], so
   it is left as it is.
-- **Viewer screenshots** sometimes exit without writing the picture after a long delay (seen
-  at 35–60 s); shorter delays work.
+- **Screenshots after long delays**: fixed (branch `fix/viewer-late-screenshot`): the frame
+  count doubled as "shot taken", so waits past 10,000 frames skipped the picture.
 
 ## Sync with upstream, 2026-11-27
 
