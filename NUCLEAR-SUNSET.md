@@ -101,10 +101,17 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   without collision there; needs the exact building), the Megaton deck (walkway checked: the
   player walks past the old wall), the 11 small overlaps and 4 floating items the Goodsprings
   hunt lists.
-- **Scripts/AI**: the 8 extender functions still missing (ySIGetTagTrait,
-  ClearModNVSEVars, cn, GetRespawn, NVRGetSetting, NVRSetSetting, NVRSetSettingS, UMON), the
-  "setbaseform called on no reference" loop in Hymn of The New West.esp, NS UI mods with 194
-  targets missing, Functional Post Game Ending's "overwritten" notice (a load-order question).
+- **Scripts/AI**: the 8 extender functions once missing are all handled after the 2026-11-28
+  sync (fnvtool `script stubs` over the profile: no unhandled script calls; 17 condition uses of
+  6 unnamed condition functions remain). Still open: the "setbaseform called on no reference"
+  loop in Hymn of The New West.esp, NS UI mods with 194 targets missing, Functional Post Game
+  Ending's "overwritten" notice (a load-order question).
+- **A modlist bug, not ours**: NS.esm's version of the D.C. NPCs quest script (SCPT 0x79007E28 in
+  this load order) has `if GetStage <quest> 225 GetStage <quest> 250 ||` (no `==`), which leaves
+  three values on the stack. NVForever stops the script there every time it runs ("3 values
+  left on the stack", every 5 s), as the original does with leftover values [observed by
+  upstream: observer-checks.md check 32], so the rest of that game-mode block never runs in
+  either. The fix belongs in NS.esm (`GetStage <quest> == 225 || GetStage <quest> == 250`).
 - **Viewer screenshots** sometimes exit without writing the picture after a long delay (seen
   at 35–60 s); shorter delays work.
 
