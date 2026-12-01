@@ -660,7 +660,7 @@ fn takes_keys(script: Option<Res<crate::script::ScriptState>>, tiles: Option<Res
 /// The rule of [`takes_keys`], by the scripts' open menu and the tiles' state: a box over the
 /// Pip-Boy holds its keys. Also read by the STATS page's own keys (`stats::prepare`).
 pub(crate) fn box_holds_keys(menu: Option<u16>, tiles: Option<&crate::tiles::stats_menu::StatsTiles>) -> bool {
-    menu == Some(menus::TUTORIAL) || tiles.is_some_and(|t| t.modal)
+    matches!(menu, Some(menus::TUTORIAL | menus::MESSAGE)) || tiles.is_some_and(|t| t.modal)
 }
 
 /// The menu code the Pip-Boy shows (`MenuMode`): its page's, or the repair list's or the

@@ -1211,6 +1211,9 @@ struct Core {
     clock: Clock,
     /// The game's clock was set and its periodic choice switched on.
     prepared: bool,
+    /// A script set the clock before the first think (VCG00 stage 0's `Set GameHour to
+    /// 23` on a new game, #5274): the start clock leaves that hour as it is.
+    script_hour: bool,
     /// The NPCs a load found seated, with their furniture (`Game::take_saved_seats`):
     /// each is put back on at once when it becomes a resident (#3991).
     saved_seats: HashMap<u32, u32>,
@@ -1676,6 +1679,7 @@ impl Residents {
             loaded_seen: BTreeSet::new(),
             clock,
             prepared: false,
+            script_hour: false,
             saved_seats: HashMap::new(),
             clock_text: String::new(),
             counts: [0; 4],
@@ -2443,6 +2447,9 @@ impl Core {
     /// console's `set GameHour to`).
     fn after_hour_jump(&mut self, game: &mut Game, nav: &NavState, world: &WorldData, streamer: &Streamer, mut phys: Option<&mut PhysState>) {
         let Some(jump) = game.take_hour_jump() else { return };
+        if !self.prepared {
+            self.script_hour = true;
+        }
         self.join(game);
         let doors = interiors_behind_doors(world, streamer, game.world.placed);
         let unseen = |p: fnv_nav::Place| !drawn(world, streamer, p.space, p.pos) && (streamer.buffer.holds(p.space, p.pos) || matches!(p.space, Space::Interior(c) if doors.contains(&c)));
@@ -3003,14 +3010,16 @@ impl Core {
             }
         }
         if !restored {
-            for (edid, v) in [(clock::GAME_HOUR, self.clock.hour.rem_euclid(24.0)), (clock::GAME_DAYS_PASSED, self.clock.days_passed)] {
+            // A script's hour from before this think stays (#5274); the day is the start's.
+            let hour = (!self.script_hour).then_some((clock::GAME_HOUR, self.clock.hour.rem_euclid(24.0)));
+            for (edid, v) in hour.into_iter().chain([(clock::GAME_DAYS_PASSED, self.clock.days_passed)]) {
                 if let Err(e) = set_global(game, edid, v) {
                     warn!("ai: {e}");
                 }
             }
         }
         if let Ok(c) = game.world.calendar() {
-            let whose = if restored { "the save's" } else { "the start clock's" };
+            let whose = if restored { "the save's" } else if self.script_hour { "the start clock's, with a script's hour" } else { "the start clock's" };
             info!("ai: the game's clock is {whose}: GameHour {:.3}, GameDaysPassed {:.3}", c.hour, c.days_passed);
         }
     }
@@ -4815,6 +4824,15 @@ mod tests {
             assert_eq!(g.world.global(FormId(0x201)).unwrap(), days);
             assert_eq!(g.cfg.package_interval, Some(PACKAGE_INTERVAL));
         }
+        // A new game whose script set the hour before the first think keeps that hour
+        // and still takes the start's day (#5274: VCG00 stage 0 sets 23:00).
+        let mut g = game(fnv_sim::World::new(forms, refs, Default::default()));
+        set_global(&mut g, clock::GAME_HOUR, 23.0).unwrap();
+        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: 12.0, days_passed: 5.0, rate: 0.0 }, 100.0, true).unwrap();
+        residents.core.script_hour = true;
+        residents.core.prepare(&mut g, false);
+        assert_eq!(g.world.global(FormId(0x200)).unwrap(), 23.0);
+        assert_eq!(g.world.global(FormId(0x201)).unwrap(), 5.0);
     }
 
     /// Out of a house and straight back: the residents seen in the street before are not

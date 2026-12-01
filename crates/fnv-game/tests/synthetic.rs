@@ -3203,6 +3203,37 @@ fn menu_mode(g: &mut Game, code: f64) -> f64 {
     g.call_function(&ctx, &[ArgValue::Value(Value::Num(code))]).num()
 }
 
+/// ShowMessage while the Pip-Boy is up opens the box over it (MenuMode 1 still holds), the
+/// Pip-Boy's page is the open menu again once the last box is answered, and CloseAllMenus
+/// closes both (#5265: the NCR Emergency Radio used from the ITEMS page).
+#[test]
+fn a_message_box_opens_over_the_pipboy_and_gives_it_back() {
+    use fnv_game::game::menus;
+    let f = fixture();
+    let mut g = game(&f);
+    g.open_menu(menus::INVENTORY);
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert_eq!((g.menu, g.menu_under), (Some(menus::MESSAGE), Some(menus::INVENTORY)));
+    assert_eq!((menu_mode(&mut g, 1001.0), menu_mode(&mut g, 1.0), menu_mode(&mut g, 1002.0)), (1.0, 1.0, 1.0));
+    // A second box waits behind the first; the Pip-Boy comes back after the last.
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert_eq!(g.close_menu(), Some(menus::MESSAGE));
+    assert_eq!((g.menu, g.menu_under), (Some(menus::MESSAGE), Some(menus::INVENTORY)));
+    assert_eq!(g.close_menu(), Some(menus::MESSAGE));
+    assert_eq!((g.menu, g.menu_under), (Some(menus::INVENTORY), None));
+    // The engine puts the Pip-Boy away under the box: the box stays, nothing comes back.
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert!(g.engine_menu_closed(menus::INVENTORY));
+    assert_eq!((g.menu, g.menu_under), (Some(menus::MESSAGE), None));
+    g.close_menu();
+    assert_eq!(g.menu, None);
+    // CloseAllMenus closes the box and the Pip-Boy under it.
+    g.open_menu(menus::STATS);
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert_eq!(g.close_all_menus(), vec![menus::MESSAGE, menus::STATS]);
+    assert_eq!((g.menu, g.menu_under), (None, None));
+}
+
 /// ShowTutorialMenu opens the tutorial menu (1059) over the Pip-Boy and gives the
 /// Pip-Boy back when it closes; MenuMode answers for both meanwhile; a second message is
 /// a second page; a message box waits for it.

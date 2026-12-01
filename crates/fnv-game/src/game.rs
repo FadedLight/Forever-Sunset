@@ -6048,9 +6048,11 @@ impl<'a> Game<'a> {
         self.jip_event(event, None, vec![fnv_script::vm::XVal::Num(f64::from(code))]);
     }
 
-    /// `ShowMessage` of a message box: it opens at once when no menu is open, otherwise
-    /// it waits until the open menu and the boxes shown before it are closed
-    /// [hypothesis]. While it is open, game time stops and MenuMode 1001 runs [observed:
+    /// `ShowMessage` of a message box: it opens at once when no menu is open, or over the
+    /// Pip-Boy, which is the open menu again once the last box is answered [observed: the
+    /// NCR Emergency Radio, used from the ITEMS page, asks from its quest's MenuMode block
+    /// and spawns its drop only while that block runs, #5265]; otherwise it waits until
+    /// the open menu and the boxes shown before it are closed [hypothesis]. While it is open, game time stops and MenuMode 1001 runs [observed:
     /// the pack plugins' boxes held GameMode, VCG00's countdown and the world clock,
     /// layer5-captures.md §10.1].
     pub fn show_box(&mut self, message: FormId) {
@@ -6070,6 +6072,13 @@ impl<'a> Game<'a> {
         self.queued.push(entry);
         self.boxes.push(message);
         if self.menu.is_none() {
+            self.open_menu(menus::MESSAGE);
+        } else if self.menu.is_some_and(menus::is_pipboy) && self.menu_under.is_none() {
+            // Over the Pip-Boy, which is open again once the boxes are answered, as under
+            // the tutorial menu: an aid item's script asks from its MenuMode block while
+            // the Pip-Boy stays up (#5265: the NCR Emergency Radio's "Call for NCR
+            // Support?") [hypothesis].
+            self.menu_under = self.menu.take();
             self.open_menu(menus::MESSAGE);
         }
     }
@@ -6242,6 +6251,11 @@ impl<'a> Game<'a> {
         self.jip_menu_event("menuclose", m);
         if !self.boxes.is_empty() {
             self.open_menu(menus::MESSAGE);
+        } else if m == menus::MESSAGE {
+            // The last box answered: the Pip-Boy it was shown over (`show_box_buttons`).
+            if let Some(under) = self.menu_under.take_if(|u| menus::is_pipboy(*u)) {
+                self.open_menu(under);
+            }
         }
         Some(m)
     }
@@ -6252,7 +6266,7 @@ impl<'a> Game<'a> {
     /// docs/spec-notes/tutorial-menu.md §4]. Returns the menus closed.
     pub fn close_all_menus(&mut self) -> Vec<u16> {
         let mut closed: Vec<u16> = self.close_menu().into_iter().collect();
-        if closed == [menus::TUTORIAL] && self.menu.is_some() {
+        if (closed == [menus::TUTORIAL] || closed == [menus::MESSAGE] && self.menu.is_some_and(menus::is_pipboy)) && self.menu.is_some() {
             closed.extend(self.close_menu());
         }
         closed
