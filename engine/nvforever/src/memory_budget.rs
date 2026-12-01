@@ -32,7 +32,12 @@
 //!
 //! **Keep limits** ([`nvf_assets::KeepLimits`], read by the release sweep each 2 s) scale
 //! down from five minutes and 2048 unused entries per cache on a machine with less than
-//! [`FULL_RAM_MB`] of RAM or [`FULL_VRAM_MB`] of GPU budget, by the smaller share ([`limits_for`]).
+//! [`FULL_RAM_MB`] of RAM or [`FULL_VRAM_MB`] of GPU budget, by the smaller share ([`limits_for`]),
+//! and grow past them by the same share, to [`MAX_KEEP_SCALE`] times the entries and
+//! [`MAX_KEEP_SECS_SCALE`] times the time, when both are read and both have room (a 16 GB
+//! card with 32 GB of RAM keeps 4,096 unused entries per cache for ten minutes) [design:
+//! owner 2026-11-27]. The settings page's Graphics memory row ([`GPU_MEMORY_KEY`]) caps the
+//! budget the game plans for at a size, never past the driver's.
 //! **Pressed** ([`pressed`], checked every 2 s, the GPU budget read again each time so other
 //! programs' use counts): when the process uses over 85 % of the GPU budget, or the machine
 //! has under 10 % of its RAM free, the sweep keeps [`PRESSED`] (unused entries go after
@@ -337,6 +342,99 @@ fn take_texture_limit(world: &mut World, limit: TextureLimit) {
     info!("memory budget: texture size limit {}: textures loaded from now on {size}; the automatic step down is {}", limit.name(), if auto { "on" } else { "off" });
 }
 
+/// The settings page's Graphics memory row (Graphics › Detail and Distance) [design: owner
+/// 2026-11-27, budgets that fit the card and "later plans include 8 GB card support"]: the
+/// most of the GPU budget the game plans for. Auto takes the budget the driver gives
+/// (`VK_EXT_memory_budget`, module notes); a size takes the lower of it and that size, as
+/// `NVF_PLAY_TEST_VRAM_MB` does, so the caches, the texture cap and the checks that give
+/// memory back all act as on a card of that size. It never raises the budget past the
+/// driver's: past it allocations may fail or slow down [documented: Vulkan
+/// `VkPhysicalDeviceMemoryBudgetPropertiesEXT`]. Kept in `NVForever.ini` `[Settings]` as
+/// its name (`gpu-memory=8 GB`).
+pub const GPU_MEMORY_KEY: &str = "gpu-memory";
+/// The row's note (within `nvf_play::settings::NOTE_BUDGET`).
+pub const GPU_MEMORY_NOTE: &str = "Graphics memory the game plans for. Auto: what the driver reports free for it. A size uses at most that, for sharing the card or testing a smaller one. Never above the driver's.";
+
+/// The Graphics memory row's choices ([`GPU_MEMORY_KEY`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GpuMemory {
+    #[default]
+    Auto,
+    /// At most this many GB of the driver's budget.
+    Gb(u64),
+}
+
+impl GpuMemory {
+    pub const ALL: [GpuMemory; 6] = [GpuMemory::Auto, GpuMemory::Gb(4), GpuMemory::Gb(6), GpuMemory::Gb(8), GpuMemory::Gb(12), GpuMemory::Gb(16)];
+
+    /// The name on the page and in the INI.
+    pub fn name(self) -> String {
+        match self {
+            GpuMemory::Auto => "Auto".to_string(),
+            GpuMemory::Gb(gb) => format!("{gb} GB"),
+        }
+    }
+
+    /// The choice an INI text names (any case, blanks around and inside it); `None`: not one.
+    pub fn parse(text: &str) -> Option<GpuMemory> {
+        let t: String = text.split_whitespace().collect();
+        GpuMemory::ALL.into_iter().find(|m| m.name().split_whitespace().collect::<String>().eq_ignore_ascii_case(&t))
+    }
+
+    /// The cap it puts on the budget, MB (`None`: Auto).
+    pub fn cap_mb(self) -> Option<u64> {
+        match self {
+            GpuMemory::Auto => None,
+            GpuMemory::Gb(gb) => Some(gb * 1024),
+        }
+    }
+}
+
+/// The GPU budget the game plans for: the driver's (`read`, `None` when not read) under the
+/// test aid's and the row's caps. With no budget read, a chosen size is taken at its word,
+/// but no more than [`FULL_VRAM_MB`], so a size chosen on a card that could not be read
+/// never grows the caches.
+pub fn planned_vram_mb(read: Option<u64>, aid: Option<u64>, row: GpuMemory) -> Option<u64> {
+    let row = row.cap_mb();
+    match read {
+        Some(_) => capped(capped(read, aid), row),
+        None => capped(aid, row.map(|r| r.min(FULL_VRAM_MB))),
+    }
+}
+
+/// Take the Graphics memory row's choice: the planned budget, the keep limits it gives (unless
+/// the caches are pressed now; they take them when let go) and the texture cap's Auto start
+/// worked out again.
+fn take_gpu_memory(world: &mut World, choice: GpuMemory) {
+    let Some(mut budget) = world.get_resource_mut::<MemoryBudget>() else { return };
+    budget.gpu_memory = choice;
+    let planned = planned_vram_mb(budget.read_vram_mb, budget.env_aid_vram, choice);
+    budget.vram_mb = planned;
+    budget.aid_vram = capped(budget.env_aid_vram, choice.cap_mb());
+    budget.base = limits_for(budget.ram_mb, planned);
+    let (base, pressed, texture_limit) = (budget.base, budget.pressed, budget.texture_limit);
+    if let Some(u) = budget.vram_use_mb.as_mut() {
+        u.1 = planned.unwrap_or(u.1);
+    }
+    let read = budget.read_vram_mb.map_or("not read".to_string(), |mb| format!("{mb} MB"));
+    let planned_text = planned.map_or("unknown".to_string(), |mb| format!("{mb} MB"));
+    info!("memory budget: graphics memory {}: the game plans for {planned_text} (the driver's budget {read}); caches keep unused models and textures {:.0} s, at most {} per cache", choice.name(), base.secs, base.max);
+    if !pressed {
+        world.insert_resource(base);
+    }
+    take_texture_limit(world, texture_limit);
+}
+
+fn gpu_memory_chosen(w: &World) -> String {
+    w.get_resource::<MemoryBudget>().map_or(GpuMemory::Auto, |b| b.gpu_memory).name()
+}
+
+fn pick_gpu_memory(w: &mut World, text: &str) -> bool {
+    let Some(choice) = GpuMemory::parse(text) else { return false };
+    take_gpu_memory(w, choice);
+    true
+}
+
 fn texture_limit_chosen(w: &World) -> String {
     w.get_resource::<MemoryBudget>().map_or(TextureLimit::Auto, |b| b.texture_limit).name().to_string()
 }
@@ -367,6 +465,18 @@ pub fn register_setting(app: &mut App, group: &'static str) {
         },
     );
     set_disabled_status(app, TEXTURE_LIMIT_KEY, |w| w.get_resource::<MemoryBudget>().is_some_and(|b| b.texture_env).then_some(TEXTURE_LIMIT_ENV_STATUS));
+    add_choice_list(
+        app,
+        Setting { key: GPU_MEMORY_KEY, group, label: "Graphics memory", note: GPU_MEMORY_NOTE, switches: "", get: |_| false, set: |_, _| {}, slider: None },
+        ChoiceList {
+            names: |_| GpuMemory::ALL.iter().map(|m| m.name()).collect(),
+            chosen: gpu_memory_chosen,
+            pick: pick_gpu_memory,
+            save: gpu_memory_chosen,
+            load: pick_gpu_memory,
+            ask_keep: false,
+        },
+    );
 }
 
 /// Which blocks the GPU allocator is asked for.
@@ -450,9 +560,18 @@ pub struct MemoryBudget {
     /// sysfs), which is not this process's to compare with the budget.
     pub vram_use_mb: Option<(u64, u64)>,
     pub ram_share: Option<f64>,
-    /// The test aids' caps (MB), applied again at each check.
+    /// The caps on the GPU budget (MB), applied again at each check: the lower of the test
+    /// aid's and the Graphics memory row's ([`GpuMemory`]).
     aid_vram: Option<u64>,
     aid_ram: Option<u64>,
+    /// The test aid's own GPU cap, the driver's budget as read at the start (MB, no caps)
+    /// and the machine's RAM (MB, the aid applied), for the Graphics memory row to work out
+    /// the planned budget again.
+    env_aid_vram: Option<u64>,
+    read_vram_mb: Option<u64>,
+    ram_mb: Option<u64>,
+    /// The Graphics memory row's choice.
+    pub gpu_memory: GpuMemory,
     /// The limits the budgets give, when not pressed.
     pub base: KeepLimits,
     pub pressed: bool,
@@ -487,14 +606,37 @@ impl Plugin for MemoryBudgetPlugin {
     }
 }
 
-/// The keep limits for `ram_mb` of RAM and `vram_mb` of GPU budget: full at
-/// [`FULL_RAM_MB`] / [`FULL_VRAM_MB`] and over, else by the smaller share, no lower than
-/// 30 s and 128 entries. An unknown budget does not count.
+/// The most the keep limits' entries grow by on a machine past [`FULL_RAM_MB`] and
+/// [`FULL_VRAM_MB`] [design: owner 2026-11-27, "make the game able to use more vram like
+/// detect how much the system has"; four times is a 32 GB card with 64 GB of RAM, past
+/// which more kept models and textures no longer change what a lap finds prepared].
+pub const MAX_KEEP_SCALE: f64 = 4.0;
+/// The most the keep limits' time grows by: ten minutes [design: a longer wait keeps what
+/// the player left behind long after they will be back].
+pub const MAX_KEEP_SECS_SCALE: f64 = 2.0;
+
+/// The share of the full keep limits `ram_mb` of RAM and `vram_mb` of GPU budget give: the
+/// smaller of the two against [`FULL_RAM_MB`] / [`FULL_VRAM_MB`]. Under 1 when either is
+/// short; over 1 (to [`MAX_KEEP_SCALE`]) only when both are known and both have room, so a
+/// budget that could not be read never grows the caches.
+pub fn keep_scale(ram_mb: Option<u64>, vram_mb: Option<u64>) -> f64 {
+    let share = |have: Option<u64>, full: u64| have.map(|h| h as f64 / full as f64);
+    let (ram, vram) = (share(ram_mb, FULL_RAM_MB), share(vram_mb, FULL_VRAM_MB));
+    let s = ram.unwrap_or(1.0).min(vram.unwrap_or(1.0));
+    if ram.is_none() || vram.is_none() {
+        s.min(1.0)
+    } else {
+        s.min(MAX_KEEP_SCALE)
+    }
+}
+
+/// The keep limits for `ram_mb` of RAM and `vram_mb` of GPU budget: the full limits times
+/// [`keep_scale`] (the time grown at most [`MAX_KEEP_SECS_SCALE`]), no lower than 30 s and
+/// 128 entries.
 pub fn limits_for(ram_mb: Option<u64>, vram_mb: Option<u64>) -> KeepLimits {
-    let share = |have: Option<u64>, full: u64| have.map_or(1.0, |h| (h as f64 / full as f64).min(1.0));
-    let s = share(ram_mb, FULL_RAM_MB).min(share(vram_mb, FULL_VRAM_MB));
+    let s = keep_scale(ram_mb, vram_mb);
     let full = KeepLimits::default();
-    KeepLimits { secs: (full.secs * s).round().max(MIN_LIMITS.secs), max: ((full.max as f64 * s).round() as usize).max(MIN_LIMITS.max) }
+    KeepLimits { secs: (full.secs * s.min(MAX_KEEP_SECS_SCALE)).round().max(MIN_LIMITS.secs), max: ((full.max as f64 * s).round() as usize).max(MIN_LIMITS.max) }
 }
 
 /// Whether the caches are pressed now, from each budget's share used with its
@@ -829,6 +971,11 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
         ram_share: ram_in_use,
         aid_vram,
         aid_ram,
+        env_aid_vram: aid_vram,
+        read_vram_mb: vram.as_ref().ok().map(|v| v.budget_mb),
+        ram_mb,
+        // Taken from the INI after this, as the texture row is.
+        gpu_memory: budget.gpu_memory,
         base,
         pressed: false,
         told: false,
@@ -1013,6 +1160,50 @@ mod texture_cap_tests {
     }
 
     #[test]
+    fn the_graphics_memory_row_lowers_the_planned_budget_and_never_raises_it() {
+        use super::{planned_vram_mb, GpuMemory, FULL_VRAM_MB};
+        assert_eq!(planned_vram_mb(Some(15_000), None, GpuMemory::Auto), Some(15_000), "Auto: the driver's");
+        assert_eq!(planned_vram_mb(Some(15_000), None, GpuMemory::Gb(8)), Some(8 * 1024), "a 16 GB card set to 8 GB");
+        assert_eq!(planned_vram_mb(Some(7_000), None, GpuMemory::Gb(16)), Some(7_000), "never past the driver's budget");
+        assert_eq!(planned_vram_mb(Some(15_000), Some(4_000), GpuMemory::Gb(8)), Some(4_000), "the test aid's lower cap wins");
+        assert_eq!(planned_vram_mb(None, None, GpuMemory::Auto), None, "nothing read, nothing said");
+        assert_eq!(planned_vram_mb(None, None, GpuMemory::Gb(6)), Some(6 * 1024), "not read: the size at its word");
+        assert_eq!(planned_vram_mb(None, None, GpuMemory::Gb(16)), Some(FULL_VRAM_MB), "not read: no more than full");
+        assert_eq!(GpuMemory::parse(" 8 gb "), Some(GpuMemory::Gb(8)));
+        assert_eq!(GpuMemory::parse("8GB"), Some(GpuMemory::Gb(8)));
+        assert_eq!(GpuMemory::parse("auto"), Some(GpuMemory::Auto));
+        assert_eq!(GpuMemory::parse("10 GB"), None);
+        for m in GpuMemory::ALL {
+            assert_eq!(GpuMemory::parse(&m.name()), Some(m));
+        }
+    }
+
+    #[test]
+    fn the_graphics_memory_row_is_a_list_that_resizes_the_caches() {
+        use super::{register_setting, GpuMemory, MemoryBudget, GPU_MEMORY_KEY, GPU_MEMORY_NOTE};
+        use bevy::prelude::App;
+        use nvf_assets::KeepLimits;
+        assert_eq!(nvf_play::settings::note_over_budget(GPU_MEMORY_NOTE), None);
+        let mut app = App::new();
+        app.insert_resource(MemoryBudget { read_vram_mb: Some(15_000), ram_mb: Some(32 * 1024), vram_mb: Some(15_000), ..Default::default() });
+        register_setting(&mut app, "Graphics");
+        let settings = app.world().resource::<nvf_play::settings::Settings>();
+        let i = settings.index(GPU_MEMORY_KEY).unwrap();
+        let list = settings.choices(i).expect("a list");
+        assert!((list.names)(app.world()).len() <= 7, "a list of 7 or fewer");
+        assert_eq!((list.save)(app.world()), "Auto");
+        let pick = list.pick;
+        assert!(pick(app.world_mut(), "8 GB"));
+        let b = app.world().resource::<MemoryBudget>();
+        assert_eq!((b.gpu_memory, b.vram_mb), (GpuMemory::Gb(8), Some(8 * 1024)));
+        assert_eq!(*app.world().resource::<KeepLimits>(), KeepLimits::default(), "8 GB: the full limits");
+        assert!(pick(app.world_mut(), "Auto"));
+        assert_eq!(app.world().resource::<MemoryBudget>().vram_mb, Some(15_000));
+        assert!(app.world().resource::<KeepLimits>().max > KeepLimits::default().max, "a 15 GB budget with 32 GB of RAM keeps more");
+        assert!(!pick(app.world_mut(), "lots"));
+    }
+
+    #[test]
     fn the_variable_decides_only_when_it_says_something() {
         use super::texture_env_decides;
         assert!(!texture_env_decides(None));
@@ -1070,8 +1261,14 @@ mod tests {
     #[test]
     fn keep_limits_scale_with_the_smaller_budget_share() {
         let full = KeepLimits::default();
-        assert_eq!(limits_for(Some(48 * 1024), Some(12 * 1024)), full, "the owner's machine");
+        assert_eq!(limits_for(Some(16 * 1024), Some(8 * 1024)), full, "an 8 GB card with 16 GB of RAM: full");
         assert_eq!(limits_for(None, None), full, "nothing read: as before");
+        assert_eq!(limits_for(Some(48 * 1024), None), full, "an unread GPU budget never grows the caches");
+        assert_eq!(limits_for(None, Some(16 * 1024)), full, "unread RAM never grows the caches");
+        assert_eq!(limits_for(Some(32 * 1024), Some(16 * 1024)), KeepLimits { secs: 600.0, max: 4096 }, "a 16 GB card with 32 GB of RAM: twice");
+        assert_eq!(limits_for(Some(16 * 1024), Some(16 * 1024)), full, "16 GB of RAM holds a 16 GB card to full");
+        assert_eq!(limits_for(Some(48 * 1024), Some(12 * 1024)), KeepLimits { secs: 450.0, max: 3072 }, "12 GB of budget with 48 GB of RAM");
+        assert_eq!(limits_for(Some(256 * 1024), Some(80 * 1024)), KeepLimits { secs: 600.0, max: 8192 }, "grown at most four times, ten minutes");
         assert_eq!(limits_for(Some(8 * 1024), None), KeepLimits { secs: 150.0, max: 1024 }, "8 GB of RAM: half");
         assert_eq!(limits_for(Some(32 * 1024), Some(4 * 1024)), KeepLimits { secs: 150.0, max: 1024 }, "a 4 GB card: half");
         assert_eq!(limits_for(Some(8 * 1024), Some(2 * 1024)), KeepLimits { secs: 75.0, max: 512 }, "the smaller share");
