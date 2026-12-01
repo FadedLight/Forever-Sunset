@@ -147,7 +147,7 @@ pub const JIP_NAMES: [&str; 1] = ["JIP NVSE Plugin"];
 /// The only other NS plugin asking (MAPMO) prints the version. Not reported: the plugins
 /// whose registered name no page gives (ITR, One111, ppNVSE, vheyes-nvse and the smaller
 /// ones): ext-version.md §6.
-pub const PLUGINS: [(&str, f64); 19] = [
+pub const PLUGINS: [(&str, f64); 20] = [
     ("JIP NVSE Plugin", JIP_VERSION),
     ("JIP LN NVSE", JIP_VERSION),
     ("ShowOffNVSE Plugin", 184.0),
@@ -172,6 +172,12 @@ pub const PLUGINS: [(&str, f64); 19] = [
     // "Engine Optimizations; version 100", "HighResLocalMaps; version 12" (#4491)].
     ("Engine Optimizations", 100.0),
     ("HighResLocalMaps", 12.0),
+    // FNV Mod Limit Fix registers "MLF" [documented: GetPluginVersion's list,
+    // ext-version.md §2a]. It lifts the original's cap on files open at once; NVForever
+    // has no such cap, so the work is the engine's own and mods' "Mod Limit Fix is not
+    // installed correctly" checks must pass [observed: a tester's start-up message box,
+    // 2026-11-27; design]. Its number is not read yet.
+    ("MLF", UNOBSERVED_VERSION),
 ];
 
 /// The version reported for a plugin the engine builds whose own number is neither
