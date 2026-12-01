@@ -1377,7 +1377,7 @@ fn register_graphics(app: &mut App) {
         Setting { key: CLOUDS_KEY, group: GROUP_GRAPHICS, label: "Volumetric clouds (experimental)", note: CLOUDS_NOTE, switches: "--graphics-only", get: |_| false, set: |_, _| {}, slider: None },
         ChoiceList { names: |_| CLOUD_CHOICES.iter().map(|c| (*c).to_string()).collect(), chosen: clouds_chosen, pick: take_clouds, save: clouds_chosen, load: take_clouds, ask_keep: false },
     );
-    let switches: [Switch; 28] = [
+    let switches: [Switch; 31] = [
         (
             "fine-shadows",
             "Longer sun shadows",
@@ -1443,6 +1443,30 @@ fn register_graphics(app: &mut App) {
             "--graphics",
             |w| w.resource::<Graphics>().sharpen,
             |w, on| w.resource_mut::<Graphics>().sharpen = on,
+        ),
+        (
+            "clarity",
+            "Clarity",
+            "On: what is darker than its surroundings is shaded a little deeper, so shapes and shade read more clearly.",
+            "--graphics",
+            |w| w.resource::<Graphics>().clarity,
+            |w, on| w.resource_mut::<Graphics>().clarity = on,
+        ),
+        (
+            "local-contrast",
+            "Local contrast",
+            "On: each pixel stands a little further from its surroundings where they are even, so surfaces read with more detail; strong edges keep their look.",
+            "--graphics",
+            |w| w.resource::<Graphics>().local_contrast,
+            |w, on| w.resource_mut::<Graphics>().local_contrast = on,
+        ),
+        (
+            "bump-detail",
+            "Bump detail",
+            "On: flat textures get a light relief, as if lit from the upper left, so they read with a little depth.",
+            "--graphics",
+            |w| w.resource::<Graphics>().bump_detail,
+            |w, on| w.resource_mut::<Graphics>().bump_detail = on,
         ),
         (
             "anisotropic",
@@ -1872,7 +1896,7 @@ fn register_pipeline_waits(app: &mut App) {
     // others.
     for key in [
         "anti-aliasing", "shadow-filter", "upscaler", "upscaler-quality", "ambient-occlusion",
-        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen",
+        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen", "clarity", "local-contrast", "bump-detail",
         "light-shafts", "water-reflections", "water-effects", "water-mirror", "sun-shadows", "grade",
         "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "cloud-shadows", "terrain-shadows", "heat-haze", CLOUDS_KEY, VOLUMETRIC_LIGHT_KEY, MESH_BLEND_KEY, "distant-lights",
         // ALC shadows' first point and spot light shadow views specialize their passes.
@@ -3491,6 +3515,9 @@ dlss-model=Preset K
             ("eye-adaptation", &["--graphics-only"]),
             ("neon-glow", &["--graphics-only"]),
             ("sharpen", &["--graphics"]),
+            ("clarity", &["--graphics"]),
+            ("local-contrast", &["--graphics"]),
+            ("bump-detail", &["--graphics"]),
             ("anisotropic", &["--graphics"]),
             (crate::graphics::AUTHORED_MATERIALS_KEY, &["--graphics-only"]),
             (crate::graphics::AUTHORED_REFLECTIONS_KEY, &["--graphics-only"]),

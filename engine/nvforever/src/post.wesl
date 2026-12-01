@@ -9,6 +9,10 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 struct Post {
     // x: threshold, y: knee (softness), z: intensity (0: no bloom), w: sharpening (0..1).
     params: vec4<f32>,
+    // x: clarity (0: none), y: local contrast, z: bump detail; w unused (post.rs PostEffects::extra).
+    extra: vec4<f32>,
+    // x: intensity, y: saturation of the picture before the bloom is added (1, 1: none).
+    grade: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -123,6 +127,64 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let contrast = max(hi.r - lo.r, max(hi.g - lo.g, hi.b - lo.b));
         let amount = s * 0.25 * (1.0 - smoothstep(0.1, 0.6, contrast));
         c = clamp(c + (4.0 * c - n - w - e - so) * amount, lo * 0.85, hi * 1.15);
+    }
+    let lc = post.extra.y;
+    if lc > 0.0 {
+        // Local contrast (Nuclear Sunset fork, own code): the luminance pushed away from the
+        // mean of a 5x5 neighbourhood's corners and edges, weighted down where the
+        // neighbourhood already spans a wide range (steep, so strong edges keep their look).
+        var m = 0.0;
+        var lo = 1e9;
+        var hi = -1e9;
+        for (var y = -2; y <= 2; y += 2) {
+            for (var x = -2; x <= 2; x += 2) {
+                let v = luminance(textureLoad(source, clamp(p + vec2(x, y), vec2(0), dims - 1), 0).rgb);
+                m += v;
+                lo = min(lo, v);
+                hi = max(hi, v);
+            }
+        }
+        m /= 9.0;
+        let l = luminance(c);
+        let weight = pow(1.0 - clamp(hi - lo, 0.0, 1.0), 12.0);
+        let goal = max(l + (l - m) * lc * weight * 2.0, 0.0);
+        c *= select(1.0, goal / l, l > 1e-4);
+    }
+    let bd = post.extra.z;
+    if bd > 0.0 {
+        // Bump detail (Nuclear Sunset fork, own code): a relief from the luminance's slope
+        // along the diagonal, as light from the upper left, small and only in flat areas.
+        let a = luminance(textureLoad(source, clamp(p + vec2(-1, -1), vec2(0), dims - 1), 0).rgb);
+        let b = luminance(textureLoad(source, clamp(p + vec2(1, 1), vec2(0), dims - 1), 0).rgb);
+        let l = luminance(c);
+        let relief = clamp((a - b) * bd * 0.5, -0.03, 0.03);
+        c *= select(1.0, max(l + relief, 0.0) / l, l > 1e-4);
+    }
+    let k = post.extra.x;
+    if k > 0.0 {
+        // Clarity (Nuclear Sunset fork, own code): the pixel's luminance against the mean of
+        // two rings of samples 6 and 12 pixels out; where the pixel is darker than its
+        // surroundings it is taken further down by the strength, fading out in the bright
+        // tones, so shapes and shade read more clearly without bright halos.
+        var sum = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let a = f32(i) * 0.7853982;
+            let d = vec2(cos(a), sin(a));
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 6.0)), vec2(0), dims - 1), 0).rgb);
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 12.0)), vec2(0), dims - 1), 0).rgb);
+        }
+        let l = luminance(c);
+        let detail = min(l - sum / 16.0, 0.0);
+        let goal = max(l + detail * k * (1.0 - smoothstep(0.3, 0.8, l)), 0.0);
+        c *= select(1.0, goal / l, l > 1e-4);
+    }
+    if post.extra.w > 0.0 {
+        c *= vec3(1.0, 0.4, 0.4);
+    }
+    if post.grade.x != 1.0 || post.grade.y != 1.0 {
+        // NVR's Bloom Legacy grades the picture under its bloom (Original Intensity and
+        // Original Saturation); own code: saturation about the luminance, then a scale.
+        c = max(mix(vec3(luminance(c)), c, post.grade.y), vec3(0.0)) * post.grade.x;
     }
     if post.params.z > 0.0 {
         c += textureSampleLevel(glow, source_sampler, in.uv, 0.0).rgb * post.params.z;

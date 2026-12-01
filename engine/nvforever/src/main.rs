@@ -3391,6 +3391,7 @@ fn screenshot_and_exit(
     mut frames: Local<u32>,
     mut elapsed: Local<f32>,
     mut ready_at: Local<Option<f32>>,
+    mut taken: Local<Option<f32>>,
     time: Res<Time>,
     args: Res<Args>,
     streamer: Res<Streamer>,
@@ -3414,7 +3415,11 @@ fn screenshot_and_exit(
     }
     let Some(r) = *ready_at else { return };
     // Pipelines compile during the first seconds; give them time after the last load.
-    if *frames < 10_000 && *elapsed >= r + args.screenshot_delay.max(0.0) {
+    // Whether the shot was asked for is its own value: the frame count used to double as it
+    // (set to 10,000 once taken), so a delay long enough to pass 10,000 frames on its own
+    // (35-60 s at a few hundred frames a second) exited without the picture [observed:
+    // NUCLEAR-SUNSET.md "Viewer screenshots"; Nuclear Sunset fork].
+    if taken.is_none() && *elapsed >= r + args.screenshot_delay.max(0.0) {
         if let Some(path) = &args.screenshot {
             for f in models.failures.iter().take(20) {
                 warn!("model: {f}");
@@ -3430,9 +3435,8 @@ fn screenshot_and_exit(
                 }
             }
         }
-        *frames = 10_000;
-        *ready_at = Some(*elapsed);
-    } else if *frames >= 10_000 && *elapsed >= r + 3.0 {
+        *taken = Some(*elapsed);
+    } else if taken.is_some_and(|at| *elapsed >= at + 3.0) {
         commands.write_message(AppExit::Success);
     }
 }

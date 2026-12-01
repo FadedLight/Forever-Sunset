@@ -612,6 +612,30 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: docs/design/graphics-enhanced.md
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `clarity`: Clarity
+
+- On the page: On: what is darker than its surroundings is shaded a little deeper, so
+  shapes and shade read more clearly.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `local-contrast`: Local contrast
+
+- On the page: On: each pixel stands a little further from its surroundings where they are
+  even, so surfaces read with more detail; strong edges keep their look.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bump-detail`: Bump detail
+
+- On the page: On: flat textures get a light relief, as if lit from the upper left, so they
+  read with a little depth.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
 ## Display › Frame Generation and Latency
 
 ### `frame-generation`: Frame generation

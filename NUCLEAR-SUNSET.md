@@ -81,24 +81,45 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   from reading; a guess would look wrong. Needs tuning by eye against the original game.
 - **Cartographer presets**: done for bloom, sharpening, height fog, Cinema and Water Lens;
   the presets' other effects (and their NoPBR/Performance flags) are not used.
-- **Other NVR effects not ported**: Wet World (needs the material shaders, a screen-space try
-  was taken out), NVR's rain, Bloom Legacy, the Vanilla Tonemapper and its sky tweak, Vanilla
-  Plus AO's settings.
+- **Other NVR effects**: Bloom Legacy's grade (branch `feat/nvr-bloom-legacy`) and
+  Precipitations as rain on the lens (branch `feat/nvr-rain-lens`) are built. Tonemapping is
+  held back as ImageAdjust is (its values only make sense with NVR's own formula). **Wet World**
+  is built (branch `feat/nvr-wet-world`): while it rains outdoors what faces up gets darker by
+  the puddle colour and glossier (a daytime rain run: the ground 12 % darker once wet, the sky
+  unchanged). Cartographer presets now sit over NVR's own file, so a section a preset leaves
+  out keeps NVR's setting. NVR's rain particles, Bloom Legacy's own bloom and Vanilla Plus AO's
+  settings are not ported.
 - **The owner's "Almost Makes You Wish For A Nuclear Sunset" look as built-in passes**:
-  Clarity ×2, Local Contrast, AmbientLight, bump detail, FXAA if needed, texture LOD bias
-  −0.6 / 16× anisotropy and the FalloutPrefs view distances. Not started.
+  FXAA, 16× anisotropic filtering, bloom and sharpening were there already; **Clarity** is
+  built (Settings: Display > Clarity, branch `feat/rework-clarity`). Still open: Local
+  Contrast, AmbientLight's adaptation, bump detail, the texture LOD bias −0.6 (wgpu samplers
+  have no LOD bias, so it needs a shader change) and the FalloutPrefs view distances.
 - **Prebaked ray-traced lighting** (ambient occlusion and bounce light only; the live
   shadows stay as they are), prototype in one interior and Megaton. Not started.
 - **Collision**: "a Goodsprings building with no collision" (the bug hunter finds no building
   without collision there; needs the exact building), the Megaton deck (walkway checked: the
   player walks past the old wall), the 11 small overlaps and 4 floating items the Goodsprings
   hunt lists.
-- **Scripts/AI**: the 8 extender functions still missing (ySIGetTagTrait,
-  ClearModNVSEVars, cn, GetRespawn, NVRGetSetting, NVRSetSetting, NVRSetSettingS, UMON), the
-  "setbaseform called on no reference" loop in Hymn of The New West.esp, NS UI mods with 194
-  targets missing, Functional Post Game Ending's "overwritten" notice (a load-order question).
-- **Viewer screenshots** sometimes exit without writing the picture after a long delay (seen
-  at 35–60 s); shorter delays work.
+- **Scripts/AI**: the 8 extender functions once missing are all handled after the 2026-11-28
+  sync (fnvtool `script stubs` over the profile: no unhandled script calls; 17 condition uses of
+  6 unnamed condition functions remain). NS UI mods: most of the "194 targets missing" counted lines for menus not opened in
+  that run; lines aiming inside a menu's templates now apply (branch `fix/uio-template-targets`).
+  Still open: Functional Post Game
+  Ending's "overwritten" notice (a load-order question).
+- **A modlist bug, not ours**: NS.esm's version of the D.C. NPCs quest script (SCPT 0x79007E28 in
+  this load order) has `if GetStage <quest> 225 GetStage <quest> 250 ||` (no `==`), which leaves
+  three values on the stack. NVForever stops the script there every time it runs ("3 values
+  left on the stack", every 5 s), as the original does with leftover values [observed by
+  upstream: observer-checks.md check 32], so the rest of that game-mode block never runs in
+  either. The fix belongs in NS.esm (`GetStage <quest> == 225 || GetStage <quest> == 250`).
+- **Another modlist data slip**: Hymn of The New West.esp's start script (SCPT 0xB402E563 here)
+  calls `GetFormFromMod "OldWorldBlues.esm" "116A6"`, a FormID Old World Blues does not have
+  (FalloutNV.esm's 167786 and Honest Hearts' 116A6 are persistent references and found), then
+  `SetBaseForm` on the null it gets: the "setbaseform called on no reference" warnings while
+  that menu-mode block runs. The original gets the same null [hypothesis: no such record], so
+  it is left as it is.
+- **Screenshots after long delays**: fixed (branch `fix/viewer-late-screenshot`): the frame
+  count doubled as "shot taken", so waits past 10,000 frames skipped the picture.
 
 ## Sync with upstream, 2026-11-27
 

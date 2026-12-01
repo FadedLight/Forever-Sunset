@@ -50,6 +50,64 @@ pub struct NvrLook {
     pub cinema: Option<Cinema>,
     /// NVR's Water Lens when on (water drops on the lens after surfacing, `cinema.rs`).
     pub water_lens: Option<WaterLens>,
+    /// NVR's Bloom Legacy when on: the picture's intensity and saturation under the bloom,
+    /// exteriors then interiors [observed: Hikikomori NVR's `[_Shaders.BloomLegacy.Exteriors]`
+    /// OriginalIntensity 0.901, OriginalSaturation 1.102; Interiors 1.0, 1.0]. Its own bloom
+    /// (BloomIntensity, WhiteCutOff, MiddleGray, Luminance) is not drawn: the enhanced Bloom,
+    /// scaled by NVR's Bloom, is the one bloom here [engineering choice: two blooms over each
+    /// other blew the picture out].
+    pub legacy: Option<[[f32; 2]; 2]>,
+    /// NVR's Precipitations when on: rain running on the lens while precipitation falls
+    /// (`cinema.rs`).
+    pub rain: Option<Rain>,
+    /// NVR's Wet World when on: surfaces wet while precipitation falls ([`wet_world`]).
+    pub wet: Option<WetWorld>,
+}
+
+/// NVR's Wet World settings [observed: Hikikomori NVR's `[_Shaders.WetWorld.Main]` Amount 0.0,
+/// Increase 100.0, Decrease 0.0, PuddleCoeff_R 0.72, _G 0.62, _B 0.48]. The file says nothing of
+/// the units; how each is used is ours [hypothesis]: Amount the wetness kept when dry, Increase
+/// how fast it wets (100: wet through in [`WET_IN_SECS`]), Decrease how fast it dries (0 read
+/// as unset: [`DRY_SECS`]), the puddle coefficients the colour a fully wet surface is
+/// multiplied by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WetWorld {
+    pub amount: f32,
+    pub increase: f32,
+    pub decrease: f32,
+    pub puddle: [f32; 3],
+}
+
+/// Seconds to get wet through at Increase 100 [engineering choice].
+pub const WET_IN_SECS: f32 = 20.0;
+/// Seconds to dry when Decrease is 0 or not given [engineering choice: a wet world that never
+/// dried would stay dark for good after one shower].
+pub const DRY_SECS: f32 = 120.0;
+
+impl WetWorld {
+    /// The wetness `dt` seconds on from `wet`, while precipitation falls or not.
+    pub fn step(&self, wet: f32, falling: bool, dt: f32) -> f32 {
+        let floor = self.amount.clamp(0.0, 1.0);
+        if falling {
+            let rate = (self.increase / 100.0).max(0.0) / WET_IN_SECS;
+            (wet + rate * dt).clamp(floor, 1.0)
+        } else {
+            let rate = if self.decrease > 0.0 { (self.decrease / 100.0) / WET_IN_SECS } else { 1.0 / DRY_SECS };
+            (wet - rate * dt).clamp(floor, 1.0)
+        }
+    }
+}
+
+/// NVR's Precipitations settings [observed: Hikikomori NVR's `[_Shaders.Precipitations.Main]`
+/// Opacity 0.15, Refraction 1.85, Speed 1.5, VerticalScale 1.85 (and Bloom, Coloring, not
+/// used here)]. The file says nothing of the units; how each is used is ours (`cinema.rs`)
+/// [hypothesis].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rain {
+    pub opacity: f32,
+    pub refraction: f32,
+    pub speed: f32,
+    pub vertical_scale: f32,
 }
 
 /// NVR's Water Lens settings [observed: NVR's defaults file, `[_Shaders.WaterLens]`: "Short
@@ -88,7 +146,7 @@ pub struct Cinema {
 
 impl Default for NvrLook {
     fn default() -> Self {
-        NvrLook { bloom: [1.0; 3], sharpen: Some(1.0), fog: 0.0, cinema: None, water_lens: None }
+        NvrLook { bloom: [1.0; 3], sharpen: Some(1.0), fog: 0.0, cinema: None, water_lens: None, legacy: None, rain: None, wet: None }
     }
 }
 
@@ -152,6 +210,24 @@ impl NvrLook {
                 let get = |key: &str, default: f32, max: f32| value(text, "_Shaders.WaterLens.Main", key).filter(|v| v.is_finite()).unwrap_or(default).clamp(0.0, max);
                 WaterLens { amount: get("Amount", 0.1, 1.0), time: get("Time", 180.0, 1200.0), mult_a: get("TimeMultA", 0.1, 2.0), mult_b: get("TimeMultB", 0.2, 2.0), viscosity: get("Viscosity", 0.05, 1.0) }
             }),
+            legacy: value(text, "_Shaders.BloomLegacy.Status", "Enabled").is_some_and(|v| v > 0.5).then(|| {
+                // Held to 0.5..1.5 [engineering choice: a hand edit cannot black out or burn the picture].
+                let get = |part: &str, key: &str| value(text, &format!("_Shaders.BloomLegacy.{part}"), key).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.5, 1.5);
+                [[get("Exteriors", "OriginalIntensity"), get("Exteriors", "OriginalSaturation")], [get("Interiors", "OriginalIntensity"), get("Interiors", "OriginalSaturation")]]
+            }),
+            rain: value(text, "_Shaders.Precipitations.Status", "Enabled").is_some_and(|v| v > 0.5).then(|| {
+                let get = |key: &str, default: f32, max: f32| value(text, "_Shaders.Precipitations.Main", key).filter(|v| v.is_finite()).unwrap_or(default).clamp(0.0, max);
+                Rain { opacity: get("Opacity", 0.15, 1.0), refraction: get("Refraction", 1.0, 4.0), speed: get("Speed", 1.0, 4.0), vertical_scale: get("VerticalScale", 1.0, 4.0) }
+            }),
+            wet: value(text, "_Shaders.WetWorld.Status", "Enabled").is_some_and(|v| v > 0.5).then(|| {
+                let get = |key: &str, default: f32, max: f32| value(text, "_Shaders.WetWorld.Main", key).filter(|v| v.is_finite()).unwrap_or(default).clamp(0.0, max);
+                WetWorld {
+                    amount: get("Amount", 0.0, 1.0),
+                    increase: get("Increase", 100.0, 1000.0),
+                    decrease: get("Decrease", 0.0, 1000.0),
+                    puddle: [get("PuddleCoeff_R", 0.72, 1.0), get("PuddleCoeff_G", 0.62, 1.0), get("PuddleCoeff_B", 0.48, 1.0)],
+                }
+            }),
         }
     }
 
@@ -210,6 +286,7 @@ pub struct NvrLookPlugin;
 impl Plugin for NvrLookPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostUpdate, (load, follow_place, apply).chain().after(crate::post::image_space_glow));
+        app.add_systems(PostUpdate, wet_world.after(follow_place));
     }
 }
 
@@ -240,7 +317,12 @@ fn follow_place(
     let preset = cartographer_preset(map, place.0.as_deref(), place.1);
     let text = preset.as_ref().and_then(|p| data.read(&format!("{CARTOGRAPHER_PRESETS}\\{p}.ini"))).map(|b| String::from_utf8_lossy(&b).into_owned());
     let (look, from) = match (&text, &sources.base) {
-        (Some(t), _) => (NvrLook::parse(t), format!("Cartographer preset {}", preset.as_deref().unwrap_or("?"))),
+        // The preset's sections first, then NVR's own file: a section the preset leaves out
+        // (Wet World, Precipitations, Bloom Legacy in Hikikomori's presets) keeps NVR's
+        // setting instead of falling to "off" (`value` takes the first match) [hypothesis:
+        // a preset changes what it names; Nuclear Sunset fork].
+        (Some(t), Some(b)) => (NvrLook::parse(&format!("{t}\n{b}")), format!("Cartographer preset {} over {NVR_SETTINGS}", preset.as_deref().unwrap_or("?"))),
+        (Some(t), None) => (NvrLook::parse(t), format!("Cartographer preset {}", preset.as_deref().unwrap_or("?"))),
         (None, Some(b)) => (NvrLook::parse(b), NVR_SETTINGS.to_string()),
         (None, None) => return,
     };
@@ -315,7 +397,14 @@ fn apply(
     let bloom = BLOOM_INTENSITY * ratio;
     // NVR's sharpening off: the engine's own sharpening is the player's setting, kept.
     let sharpen = SHARPENING * look.sharpen.unwrap_or(1.0);
+    let grade = look.legacy.map_or(Vec4::new(1.0, 1.0, 0.0, 0.0), |l| {
+        let [i, s] = l[usize::from(interior)];
+        Vec4::new(i, s, 0.0, 0.0)
+    });
     for mut e in &mut cams {
+        if e.grade != grade {
+            e.grade = grade;
+        }
         let mut p = e.params;
         if p.z > 0.0 {
             p.z = bloom;
@@ -326,6 +415,38 @@ fn apply(
         if p != e.params {
             e.params = p;
         }
+    }
+}
+
+/// Wet World: the world gets wet while precipitation falls outdoors and dries after, and the
+/// wetness goes to the sun visibility's uniform (`sun_visibility.rs`), which the lighting reads.
+/// Indoors nothing is wet.
+fn wet_world(
+    look: Option<Res<NvrLook>>,
+    weather: Option<Res<crate::weather_fx::WeatherFx>>,
+    sky: Option<Res<crate::sky::SkyState>>,
+    time: Res<Time>,
+    vis: Option<ResMut<crate::sun_visibility::SunVisibility>>,
+    mut wet: Local<f32>,
+) {
+    let Some(mut vis) = vis else { return };
+    let Some(w) = look.as_deref().and_then(|l| l.wet) else {
+        if vis.wet != Vec4::ZERO {
+            vis.wet = Vec4::ZERO;
+        }
+        return;
+    };
+    let falling = weather.as_deref().is_some_and(|f| f.falling());
+    *wet = w.step(*wet, falling, time.delta_secs());
+    let indoors = sky.as_deref().is_some_and(|s| s.interior.is_some());
+    let now = if indoors || *wet <= 0.0 { Vec4::ZERO } else { Vec4::new(*wet, w.puddle[0], w.puddle[1], w.puddle[2]) };
+    // Once each way across half wet: what the lighting is told (a test aid's line).
+    let half = now.x >= 0.5;
+    if half != (vis.wet.x >= 0.5) {
+        info!("wet world: {} (wetness {:.2}, precipitation {}, indoors {indoors}, sun visibility plumbing {})", if half { "wet" } else { "drying" }, now.x, falling, vis.active() || half);
+    }
+    if vis.wet != now {
+        vis.wet = now;
     }
 }
 
@@ -367,7 +488,7 @@ mod tests {
 
     #[test]
     fn missing_or_switched_off_nvr_settings_change_nothing() {
-        assert_eq!(NvrLook::parse(""), NvrLook { bloom: [1.0; 3], sharpen: None, fog: 0.0, cinema: None, water_lens: None });
+        assert_eq!(NvrLook::parse(""), NvrLook { bloom: [1.0; 3], sharpen: None, fog: 0.0, cinema: None, water_lens: None, legacy: None, rain: None, wet: None });
         let lens = "[_Shaders.WaterLens.Main]\nAmount = 0.1\nTime = 180.0\nTimeMultA = 0.1\nTimeMultB = 0.2\nViscosity = 0.05\n[_Shaders.WaterLens.Status]\nEnabled = true\n";
         assert_eq!(NvrLook::parse(lens).water_lens, Some(WaterLens { amount: 0.1, time: 180.0, mult_a: 0.1, mult_b: 0.2, viscosity: 0.05 }));
         assert_eq!(NvrLook::parse(&lens.replace("true", "false")).water_lens, None);
@@ -377,6 +498,37 @@ mod tests {
         let off = HIKIKOMORI.replace("[_Shaders.Bloom.Status]\nEnabled = true", "[_Shaders.Bloom.Status]\nEnabled = false");
         assert_eq!(NvrLook::parse(&off).bloom, [1.0; 3]);
         assert_eq!(value("[A]\nx = true\n[B]\nx = 2\n", "b", "X"), Some(2.0));
+    }
+
+    #[test]
+    fn wet_world_wets_in_rain_and_dries_after() {
+        let text = "[_Shaders.WetWorld.Main]\nAmount = 0.0\nDecrease = 0.0\nIncrease = 100.0\nPuddleCoeff_B = 0.48\nPuddleCoeff_G = 0.62\nPuddleCoeff_R = 0.72\n[_Shaders.WetWorld.Status]\nEnabled = true\n";
+        let w = NvrLook::parse(text).wet.unwrap();
+        assert_eq!(w.puddle, [0.72, 0.62, 0.48]);
+        let half = w.step(0.0, true, WET_IN_SECS / 2.0);
+        assert!((half - 0.5).abs() < 1e-5, "{half}");
+        assert_eq!(w.step(half, true, WET_IN_SECS), 1.0);
+        let drier = w.step(1.0, false, DRY_SECS / 2.0);
+        assert!((drier - 0.5).abs() < 1e-5, "{drier}");
+        assert_eq!(w.step(drier, false, DRY_SECS), 0.0);
+        assert_eq!(NvrLook::parse(&text.replace("Enabled = true", "Enabled = false")).wet, None);
+    }
+
+    #[test]
+    fn bloom_legacy_grades_the_picture_only_when_on() {
+        let on = "[_Shaders.BloomLegacy.Exteriors]
+OriginalIntensity = 0.901
+OriginalSaturation = 1.102
+[_Shaders.BloomLegacy.Interiors]
+OriginalIntensity = 1.0
+OriginalSaturation = 9.0
+[_Shaders.BloomLegacy.Status]
+Enabled = true
+";
+        let l = NvrLook::parse(on).legacy.unwrap();
+        assert!((l[0][0] - 0.901).abs() < 1e-6 && (l[0][1] - 1.102).abs() < 1e-6);
+        assert_eq!(l[1], [1.0, 1.5], "held to 1.5");
+        assert_eq!(NvrLook::parse(&on.replace("Enabled = true", "Enabled = false")).legacy, None);
     }
 
     #[test]

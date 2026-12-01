@@ -193,6 +193,11 @@ pub struct Graphics {
     /// Strip's neon at night, `post.rs` `BrightPass`; on in vanilla).
     pub neon_glow: bool,
     pub sharpen: bool,
+    /// Clarity (Nuclear Sunset fork, `post.rs` [`crate::post::CLARITY`]).
+    pub clarity: bool,
+    /// Local contrast and bump detail (Nuclear Sunset fork, `post.rs`).
+    pub local_contrast: bool,
+    pub bump_detail: bool,
     pub anisotropic: bool,
     pub screen_aa: ScreenAa,
     /// The requested temporal upscaler (`upscaler.rs`), the one setting for FSR and DLSS. What
@@ -357,6 +362,9 @@ impl Graphics {
             eye_adaptation: true,
             neon_glow: true,
             sharpen: on,
+            clarity: on,
+            local_contrast: on,
+            bump_detail: on,
             anisotropic: on,
             // Anti-aliasing after the picture is the other choice to multisampling, not
             // part of the enhanced look: temporal softens textures while the view moves,
@@ -429,6 +437,9 @@ impl Graphics {
             "neon-glow" => &mut self.neon_glow,
             "water-mirror" => &mut self.water_mirror,
             "sharpen" => &mut self.sharpen,
+            "clarity" => &mut self.clarity,
+            "local-contrast" => &mut self.local_contrast,
+            "bump-detail" => &mut self.bump_detail,
             "anisotropic" => &mut self.anisotropic,
             "light-shafts" => &mut self.light_shafts,
             "water-reflections" => &mut self.water_reflections,
@@ -1170,8 +1181,9 @@ fn apply(
             e.remove::<AmbientOcclusion>();
         }
         // FSR already runs its own RCAS sharpening; do not sharpen the picture twice.
-        if g.bloom || (g.sharpen && fsr.is_none()) {
-            e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow));
+        if g.bloom || g.clarity || g.local_contrast || g.bump_detail || (g.sharpen && fsr.is_none()) {
+            e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail));
+            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}", g.bloom, g.sharpen && fsr.is_none(), g.clarity, g.local_contrast, g.bump_detail);
         } else {
             e.remove::<PostEffects>();
         }
