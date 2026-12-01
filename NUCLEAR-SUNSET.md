@@ -1,7 +1,7 @@
 # NVForever for Nuclear Sunset (FNV + TTW)
 
-This branch is NVForever upstream `main` as of 2026-11-27 (commit `2b7e51a`, after tag `v0.8.1`;
-first built on `v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
+This branch is NVForever upstream `main` as of 2026-12-01 (commit `5e96104`; first built on
+`v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
 Mod Organizer 2) start and play. The charter in `CLAUDE.md` still holds: clean room, every claim
 tagged `[documented]`, `[observed]` or `[hypothesis]`, no game data in the repository.
 
@@ -39,6 +39,29 @@ NVForever launcher from the same folder: its updater puts upstream's files there
 NVForever never writes into the game folder, the MO2 folders or `Documents\My Games\FalloutNV`.
 
 ## Changelog
+
+**2026-12-01** (upstream sync; see "Sync with upstream, 2026-12-01" below)
+- Synced with upstream `main` again: 771 commits since 2026-11-28 (two merges, nothing
+  rewritten). New from upstream among them: screen-space bounce light (SSGI), better ambient
+  occlusion, Physical lighting fixes, a Steam Deck preset, AMD FSR SDK downloads, a world
+  decal limit row, original-save import on Load Game, `.nvse` co-save import, Co-op fixes,
+  aiming down the sights reworked, and many quest, script and AI fixes.
+- **Sneaking on a controller no longer sticks**: DisableControl now holds the control back
+  on the gamepad too, so Enhanced Movement's sneak toggle isn't undone by the button.
+- **Bigger caches on bigger cards**: with more than 8 GB of video memory and 16 GB of RAM
+  the model and texture caches grow with the card (up to 4x). New row **Graphics memory**
+  (Auto, 4 to 16 GB) caps it; never above what the driver offers.
+- **Lake Mead's underwater fog is teal again, not black**: NS Weather zeroes the lake's water
+  colours; an all-black water colour now falls back to the earlier definition's.
+- **The "Almost Makes You Wish For A Nuclear Sunset" look as built-in rows**: Clarity, Local
+  contrast and Bump detail (Settings > Display).
+- **More NVR effects**: Bloom Legacy's grade, rain on the lens while it rains, and Wet World
+  (what faces up gets darker and glossier in rain). Cartographer's area presets now sit over
+  NVR's own file, so a section a preset leaves out keeps NVR's setting.
+- UIO menu lines that aim inside a menu's templates now apply; viewer screenshots after long
+  waits are taken; FNV Mod Limit Fix shows as installed (the engine has no open-file cap).
+- **Launcher**: build `2026.12.01`. Its Update button still installs only this fork's
+  releases; upstream's updater changes (case-only renames) are in.
 
 **2026-11-27** (upstream sync; see "Sync with upstream, 2026-11-27" below)
 - Synced with upstream `main` (577 commits, merged, nothing rewritten). New from upstream
@@ -81,19 +104,19 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   from reading; a guess would look wrong. Needs tuning by eye against the original game.
 - **Cartographer presets**: done for bloom, sharpening, height fog, Cinema and Water Lens;
   the presets' other effects (and their NoPBR/Performance flags) are not used.
-- **Other NVR effects**: Bloom Legacy's grade (branch `feat/nvr-bloom-legacy`) and
-  Precipitations as rain on the lens (branch `feat/nvr-rain-lens`) are built. Tonemapping is
+- **Other NVR effects**: Bloom Legacy's grade and Precipitations as rain on the lens are
+  built. Tonemapping is
   held back as ImageAdjust is (its values only make sense with NVR's own formula). **Wet World**
-  is built (branch `feat/nvr-wet-world`): while it rains outdoors what faces up gets darker by
+  is built: while it rains outdoors what faces up gets darker by
   the puddle colour and glossier (a daytime rain run: the ground 12 % darker once wet, the sky
   unchanged). Cartographer presets now sit over NVR's own file, so a section a preset leaves
   out keeps NVR's setting. NVR's rain particles, Bloom Legacy's own bloom and Vanilla Plus AO's
   settings are not ported.
 - **The owner's "Almost Makes You Wish For A Nuclear Sunset" look as built-in passes**:
-  FXAA, 16× anisotropic filtering, bloom and sharpening were there already; **Clarity** is
-  built (Settings: Display > Clarity, branch `feat/rework-clarity`). Still open: Local
-  Contrast, AmbientLight's adaptation, bump detail, the texture LOD bias −0.6 (wgpu samplers
-  have no LOD bias, so it needs a shader change) and the FalloutPrefs view distances.
+  FXAA, 16× anisotropic filtering, bloom and sharpening were there already; **Clarity**,
+  **Local contrast** and **Bump detail** are built (Settings > Display; strength sliders are
+  next). The texture LOD bias is already −1 with DLSS/TAA. Still open: AmbientLight's
+  adaptation and the FalloutPrefs view distances.
 - **Prebaked ray-traced lighting** (ambient occlusion and bounce light only; the live
   shadows stay as they are), prototype in one interior and Megaton. Not started.
 - **Collision**: "a Goodsprings building with no collision" (the bug hunter finds no building
@@ -103,7 +126,7 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
 - **Scripts/AI**: the 8 extender functions once missing are all handled after the 2026-11-28
   sync (fnvtool `script stubs` over the profile: no unhandled script calls; 17 condition uses of
   6 unnamed condition functions remain). NS UI mods: most of the "194 targets missing" counted lines for menus not opened in
-  that run; lines aiming inside a menu's templates now apply (branch `fix/uio-template-targets`).
+  that run; lines aiming inside a menu's templates now apply.
   Still open: Functional Post Game
   Ending's "overwritten" notice (a load-order question).
 - **A modlist bug, not ours**: NS.esm's version of the D.C. NPCs quest script (SCPT 0x79007E28 in
@@ -118,8 +141,19 @@ In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was 
   `SetBaseForm` on the null it gets: the "setbaseform called on no reference" warnings while
   that menu-mode block runs. The original gets the same null [hypothesis: no such record], so
   it is left as it is.
-- **Screenshots after long delays**: fixed (branch `fix/viewer-late-screenshot`): the frame
-  count doubled as "shot taken", so waits past 10,000 frames skipped the picture.
+
+## Sync with upstream, 2026-12-01
+
+Upstream `main` (`5e96104`) was merged in two steps: `eff93b6` (349 commits, merged
+2026-11-29, committed 2026-12-01) and then the 422 after it. Conflicts, all settled by keeping
+both sides: the graphics plugin list (upstream's new SSGI pass beside this fork's NVR look,
+height fog and Cinema passes), the Detail and Distance row order (upstream's `decal-limit`
+beside this fork's `texture-size-limit` and `gpu-memory`), fnv-phys `World` (upstream's
+`place_ref_body` for Co-op beside the bug hunter's `ref_boxes`), the gamepad control check
+(upstream's hold/double-tap resolver after the DisableControl block) and the engine settings
+switch count. The fork's lines against upstream were compared file by file before and after
+the merge: the same 58 files, the same line counts, so nothing was dropped. The launcher's
+update, news and GitHub addresses still all point at this fork.
 
 ## Sync with upstream, 2026-11-27
 

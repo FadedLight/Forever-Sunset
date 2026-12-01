@@ -23,7 +23,7 @@ pub const DOWNLOADS: &str = "https://github.com/FadedLight/NVForever-NuclearSuns
 /// The fork's release tags start with this.
 pub const TAG_PREFIX: &str = "ns-";
 /// This build, as its release tag names it without [`TAG_PREFIX`].
-pub const BUILD: &str = "2026.11.27";
+pub const BUILD: &str = "2026.12.01";
 
 /// The version a release tag names: `ns-2026.11.27` -> `2026.11.27` (`v…` as upstream's).
 pub fn version_of_tag(tag: &str) -> &str {
@@ -39,7 +39,7 @@ mod tests {
         assert_eq!(version_of_tag("ns-2026.11.27"), "2026.11.27");
         assert_eq!(version_of_tag("v0.8.1"), "0.8.1");
         assert!(crate::news::is_newer(version_of_tag("ns-2026.11.27.2"), "2026.11.27"));
-        assert!(crate::news::is_newer(version_of_tag("ns-2026.12.1"), BUILD));
+        assert!(crate::news::is_newer(version_of_tag("ns-2026.12.2"), BUILD));
         // The first two fork releases used a letter; they read as older than any later one.
         assert!(!crate::news::is_newer(version_of_tag("ns-2026.11.25b"), BUILD));
     }
