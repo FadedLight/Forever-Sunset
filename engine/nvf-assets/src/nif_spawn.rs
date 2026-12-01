@@ -1371,8 +1371,7 @@ pub const SOLID_CORE_CUT: f32 = 0.85;
 pub const SOLID_CORE_CUT_THIN: f32 = 0.98;
 
 /// Whether a blended shape may have a solid core ([`solid_core`]) by what its file says, the
-/// cheap part of the question (the base texture's alpha is asked by nvforever `solid_cores.rs`,
-/// and only while cores are wanted): it blends SRC_ALPHA / INV_SRC_ALPHA, is lit, its shader
+/// cheap part of the question (the base texture's alpha is asked by nvforever `solid_cores.rs`): it blends SRC_ALPHA / INV_SRC_ALPHA, is lit, its shader
 /// writes depth ("ZBuffer_Write"), it has a base texture, and nothing but that texture sets
 /// its alpha: material alpha 1, no vertex alpha, no vertex-alpha cut, no alpha animation, no
 /// view-angle falloff, and it is no decal, hair, skin, refracting shape, window reflection or
@@ -1562,7 +1561,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     let env = shape_env(props, aids).and_then(|e| {
         let cube = textures.texture(&crate::texture::cube_path(&e.cube), true)?;
         let mask = e.mask.as_deref().filter(|_| has_uv).and_then(|m| textures.texture(m, false));
-        let mode = crate::env_map::mask_mode(mask.is_some(), aids.no_mask, has_uv && normal.is_some() && !unmasked)?;
+        let mode = crate::env_map::mask_mode(mask.is_some(), aids.no_mask_for(e.window), has_uv && normal.is_some() && !unmasked)?;
         // The normal-alpha variant reads the game's own normal map, bound in the mask's
         // slot: an authored set may replace the drawn normal map later (`crate::authored`).
         let mask = if mode == crate::env_map::MaskMode::NormalAlpha { normal.clone() } else { mask };
@@ -1602,6 +1601,9 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     // the Authored materials setting; the same shapes as a set's height map
     // (`crate::authored::height_gate`), and none at a game depth of 0 (the development
     // switch, `crate::authored::game_parallax_depth`). Loaded only for a shape that may draw it.
+    // Never on skin, eyes or hair (#5134): their shading reads its maps at the unshifted
+    // coordinates (the skin's curvature and tint, the eye's own iris shift), and a set's
+    // height map never reaches skin or hair either (`crate::authored::shape_eligible`).
     let game_slot = game_height_slot(props).filter(|_| crate::authored::game_parallax_depth() > 0.0);
     let game_height_wanted = game_slot.is_some()
         && has_uv
@@ -1609,7 +1611,10 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
         && props.refraction.is_none()
         && crate::authored::height_alpha(alpha_mode, crate::authored::parallax_mask()).is_ok()
         && !props.double_sided
-        && !props.decal;
+        && !props.decal
+        && !props.skin
+        && !props.eye
+        && !props.hair;
     // The final normal is chosen before the tangents are settled: a set's `_n` or `_p`, or the
     // game's height map, on a shape without a normal map needs tangents on the drawn mesh,
     // given here from `tangents` (kept, stored or generated, as for the game's normal map).
@@ -3320,12 +3325,12 @@ mod tests {
         assert_eq!(props.textures.first().map(String::as_str), Some("textures\\w.dds"));
     }
 
-    /// The normal-alpha debug variant binds the game's own normal map as the mask (read by
-    /// its alpha), so an authored set that replaces the drawn normal map later
-    /// (`crate::authored::apply`) cannot change what the comparison reads. Fixtures written
-    /// for the test; the mesh keeps its own tangents.
+    /// The normal-alpha rule (the default for shapes without the window flag since #4783)
+    /// binds the game's own normal map as the mask (read by its alpha), so an authored set
+    /// that replaces the drawn normal map later (`crate::authored::apply`) cannot change
+    /// what it reads. Fixtures written for the test; the mesh keeps its own tangents.
     #[test]
-    fn normal_alpha_variant_binds_the_legacy_normal_as_mask() {
+    fn normal_alpha_rule_binds_the_legacy_normal_as_mask() {
         let mut tri = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         tri.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         tri.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]]);
@@ -3337,13 +3342,13 @@ mod tests {
             textures: texture_set(&["w.dds", "w_n.dds", "", "", "textures\\effects\\shinydull_e.dds", ""]),
             ..default()
         };
-        let variant = crate::env_map::EnvAids { no_mask: crate::env_map::NoMask::NormalAlpha, ..default() };
-        let (m, _) = shape_material_inner(&whiskey, &mut tri.clone(), &mut AllTextures, Tangents::Keep, &variant);
-        assert_eq!(m.extension.env.y, 2.0, "read by alpha");
+        let (m, _) = shape_material_inner(&whiskey, &mut tri.clone(), &mut AllTextures, Tangents::Keep, &crate::env_map::EnvAids::default());
+        assert_eq!(m.extension.env.y, 2.0, "by default: read by alpha");
         assert!(m.base.normal_map_texture.is_some());
         assert_eq!(m.extension.env_mask, m.base.normal_map_texture, "the legacy normal map is the mask");
-        let (full, _) = shape_material_inner(&whiskey, &mut tri, &mut AllTextures, Tangents::Keep, &crate::env_map::EnvAids::default());
-        assert_eq!((full.extension.env.y, full.extension.env_mask.is_none()), (0.0, true), "by default: no mask, full strength");
+        let variant = crate::env_map::EnvAids { no_mask: crate::env_map::NoMask::Full, ..default() };
+        let (full, _) = shape_material_inner(&whiskey, &mut tri, &mut AllTextures, Tangents::Keep, &variant);
+        assert_eq!((full.extension.env.y, full.extension.env_mask.is_none()), (0.0, true), "the full variant: no mask, full strength");
     }
 
     /// The lounge chair's set-up (`furniture\loungechair_tops.nif`): a seat shape with a
@@ -3649,6 +3654,31 @@ mod tests {
         assert!(mesh.attribute(Mesh::ATTRIBUTE_TANGENT).is_none(), "no tangents could be made");
         assert!(m.base.depth_map.is_none());
         assert!(!source.asked.iter().any(|(p, _)| p.ends_with("floor_p.dds")), "slot 3 not asked for: {:?}", source.asked);
+    }
+
+    /// #5134: skin, eye and hair shapes take no game height map, flag and slot 3 or not; the
+    /// file is not even asked for.
+    #[test]
+    fn skin_eyes_and_hair_take_no_game_height_map() {
+        if crate::authored::game_parallax_depth() <= 0.0 {
+            return;
+        }
+        let textures = vec![r"textures\test\body.dds".into(), r"textures\test\body_n.dds".into(), String::new(), r"textures\test\body_p.dds".into()];
+        let base = Props { textures, parallax: true, ..Default::default() };
+        for (what, props) in [
+            ("skin", Props { skin: true, ..base.clone() }),
+            ("eye", Props { eye: true, ..base.clone() }),
+            ("hair", Props { hair: true, ..base.clone() }),
+        ] {
+            let mut source = RecordTextures::default();
+            let (m, _) = shape_material_with(&props, &mut crate::texture::bc5_tests::triangle(), &mut source, Tangents::Generate);
+            assert!(m.base.depth_map.is_none(), "{what}");
+            assert!(!source.asked.iter().any(|(p, _)| p.ends_with("body_p.dds")), "{what}: slot 3 not asked for: {:?}", source.asked);
+        }
+        // The same set on an ordinary shape draws it.
+        let mut source = RecordTextures::default();
+        let (m, _) = shape_material_with(&base, &mut crate::texture::bc5_tests::triangle(), &mut source, Tangents::Generate);
+        assert!(m.base.depth_map.is_some());
     }
 
     #[test]
