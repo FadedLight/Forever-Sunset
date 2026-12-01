@@ -76,7 +76,6 @@ NVForever never writes into the game folder, the MO2 folders or `Documents\My Ga
 
 In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was tried):
 
-- **Underwater fog at Lake Mead is black** (logged colour 0, 0, 0): not looked into yet.
 - **NVR ImageAdjust**: held back. Hikikomori's values (brightness 14.5, negative colour
   multipliers) only make sense with NVR's own formula, which the clean-room rule keeps us
   from reading; a guess would look wrong. Needs tuning by eye against the original game.
