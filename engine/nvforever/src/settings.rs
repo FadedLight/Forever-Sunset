@@ -949,6 +949,9 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("physics-rate", "the play mode's physics, which a benchmark does not run"),
     (FRAME_GENERATION_KEY, "every benchmark draws without generated frames"),
     (FRAMES_KEY, "every benchmark draws without generated frames"),
+    // The fork's two memory rows (memory_budget.rs), listed by the play mode only.
+    ("texture-size-limit", "the machine's own memory budget: a benchmark keeps it automatic"),
+    ("gpu-memory", "the machine's own memory budget: a benchmark keeps it automatic"),
     ("language", "the game's interface, which a benchmark does not draw"),
     ("menu-font", "the game's interface, which a benchmark does not draw"),
     ("sneak-gauges", "the game's interface, which a benchmark does not draw"),

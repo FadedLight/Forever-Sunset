@@ -3,8 +3,8 @@
 //! [design: Light 2026-12-02].
 //!
 //! `NVF_HOT_SHADERS=<the repository's engine folder>` turns it on (dev_aids.rs: a release build
-//! has none of it). The game looks at the shader files of [`CRATES`] at most every
-//! [`POLL_EVERY`]; a changed one is read again into every loaded [`Shader`] of that path, and
+//! has none of it). A thread of its own looks at the shader files of [`CRATES`]
+//! every [`POLL_EVERY`] (on the main thread each look held a frame); a changed one is read again into every loaded [`Shader`] of that path, and
 //! Bevy rebuilds the pipelines that use it. The start's files are taken as what the game was
 //! built with. A shader that does not compile logs Bevy's error and its pass is not drawn until
 //! a good save. A shader that gains an import the game has not loaded needs a restart.
@@ -13,11 +13,13 @@ use bevy::prelude::*;
 use bevy::shader::Shader;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::{Duration, SystemTime};
 
 /// The variable that names the engine folder.
 pub const VAR: &str = "NVF_HOT_SHADERS";
-/// The files are looked at no more often than this, in real time (a stat of each).
+/// The real time between two looks at the files (a stat of each).
 pub const POLL_EVERY: Duration = Duration::from_millis(500);
 /// The crates whose shaders are embedded: folder and crate name.
 const CRATES: [(&str, &str); 3] = [("nvforever", "nvforever"), ("nvf-assets", "nvf_assets"), ("nvf-play", "nvf_play")];
@@ -29,7 +31,22 @@ impl Plugin for HotShadersPlugin {
         let Some(engine) = crate::dev_aids::var_os(VAR).map(PathBuf::from) else { return };
         let files = scan(&engine);
         info!("hot shaders: {} files under {}", files.len(), engine.display());
-        app.insert_resource(HotShaders { engine, files, looked: Instant::now() }).add_systems(Update, poll);
+        let (send, scans) = sync_channel(1);
+        let folder = engine.clone();
+        // Ends with the game: the send fails once the resource is gone.
+        let watcher = std::thread::Builder::new().name("hot shaders".into()).spawn(move || {
+            loop {
+                std::thread::sleep(POLL_EVERY);
+                if send.send(scan(&folder)).is_err() {
+                    return;
+                }
+            }
+        });
+        if let Err(e) = watcher {
+            warn!("hot shaders: no thread to look at the files: {e}");
+            return;
+        }
+        app.insert_resource(HotShaders { engine, files, scans: Mutex::new(scans) }).add_systems(Update, poll);
     }
 }
 
@@ -39,7 +56,8 @@ type Stamp = (SystemTime, u64);
 struct HotShaders {
     engine: PathBuf,
     files: HashMap<PathBuf, Stamp>,
-    looked: Instant,
+    /// The watcher thread's looks.
+    scans: Mutex<Receiver<HashMap<PathBuf, Stamp>>>,
 }
 
 /// The shader files of [`CRATES`] under `engine`, with their stamps.
@@ -81,11 +99,7 @@ fn replaced(old: &Shader, text: String) -> Shader {
 }
 
 fn poll(mut hot: ResMut<HotShaders>, mut shaders: ResMut<Assets<Shader>>) {
-    if hot.looked.elapsed() < POLL_EVERY {
-        return;
-    }
-    hot.looked = Instant::now();
-    let now = scan(&hot.engine);
+    let Some(now) = hot.scans.lock().ok().and_then(|s| s.try_recv().ok()) else { return };
     let changed: Vec<PathBuf> = now.iter().filter(|(p, s)| hot.files.get(*p) != Some(*s)).map(|(p, _)| p.clone()).collect();
     hot.files = now;
     for file in changed {
@@ -119,9 +133,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Assets::<Shader>::default());
         let handle = app.world_mut().resource_mut::<Assets<Shader>>().add(Shader::from_wesl("const A = 1;", "embedded://nvforever/sub/a.wesl"));
-        let past = Instant::now().checked_sub(POLL_EVERY).unwrap_or_else(Instant::now);
-        app.insert_resource(HotShaders { files: scan(&engine), engine: engine.clone(), looked: past }).add_systems(Update, poll);
+        let (send, scans) = sync_channel(1);
+        app.insert_resource(HotShaders { files: scan(&engine), engine: engine.clone(), scans: Mutex::new(scans) }).add_systems(Update, poll);
         std::fs::write(&file, "const A = 1; const B = 2;").unwrap();
+        send.send(scan(&engine)).unwrap();
         app.update();
         let shader = app.world().resource::<Assets<Shader>>().get(&handle).unwrap().clone();
         assert!(format!("{:?}", shader.source).contains("const B = 2"), "{:?}", shader.source);
