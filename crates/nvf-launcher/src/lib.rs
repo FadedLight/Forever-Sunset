@@ -2,6 +2,7 @@
 
 #[cfg(feature = "desktop")]
 mod app;
+pub mod bench;
 pub mod catalog;
 pub mod display;
 pub mod fork;
