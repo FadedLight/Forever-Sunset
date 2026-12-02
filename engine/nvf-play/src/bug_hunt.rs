@@ -298,6 +298,19 @@ fn rest_gap(ground: &mut dyn Ground, form_id: u32, x: f32, y: f32, bottom: f32, 
     ground.gap_below(form_id, x, y, bottom + lift, 2000.0 + lift).map(|g| g - lift + 1.0)
 }
 
+/// Whether a model with drawn box `b` stands on one of `others`: one whose top is within
+/// [`STATIC_GAP`] under `b`'s bottom (or up to [`REST_PROBE`] into it) and that lies under the
+/// middle half of `b`'s footprint. For statics only: a loose item needs collision to rest on.
+pub fn rests_on_drawn<'a>(b: &Bounds, others: impl Iterator<Item = &'a Bounds>) -> bool {
+    let c = b.center();
+    let (qx, qy) = (b.size()[0] * 0.25, b.size()[1] * 0.25);
+    others.into_iter().any(|o| {
+        let top_ok = o.max[2] >= b.min[2] - STATIC_GAP && o.max[2] <= b.min[2] + REST_PROBE && o.min[2] < b.min[2];
+        let under = o.min[0] <= c[0] + qx && o.max[0] >= c[0] - qx && o.min[1] <= c[1] + qy && o.max[1] >= c[1] - qy;
+        top_ok && under
+    })
+}
+
 /// Highest a floating check's ray starts over a model's bottom, game units [design].
 pub const REST_PROBE: f32 = 32.0;
 
@@ -488,7 +501,15 @@ fn hunt(
     {
         let mut g = PhysGround { q: phys.world.queries() };
         for s in &seen {
-            findings.extend(check(s, exterior, &mut g));
+            let mut f = check(s, exterior, &mut g);
+            // A static over the terrain that stands on another drawn model (a pile of planks on
+            // a crate or a rock without collision) does not float: physics' rays see only
+            // collision [observed 2026-12-02: Goodsprings WoodPlanksGroup05 0017B643 stacked
+            // on 0017B642, both reported floating].
+            if s.sig == *b"STAT" && f.iter().any(|x| x.kind == Kind::Floating) && rests_on_drawn(&s.drawn, drawn.iter().filter(|(id, _)| **id != s.form_id).map(|(_, b)| b)) {
+                f.retain(|x| x.kind != Kind::Floating);
+            }
+            findings.extend(f);
         }
     }
     findings.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.form_id.cmp(&b.form_id)));
@@ -551,6 +572,19 @@ fn draw(h: Res<BugHunt>, mut gizmos: Gizmos) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A static stacked on another drawn model rests on it; one beside it, far under it or
+    /// wholly over it does not count (Goodsprings' plank piles, 2026-12-02).
+    #[test]
+    fn a_static_on_another_drawn_model_rests_on_it() {
+        let planks = Bounds { min: [0.0, 0.0, 100.0], max: [100.0, 60.0, 130.0] };
+        let under = Bounds { min: [10.0, 5.0, 60.0], max: [90.0, 55.0, 95.0] };
+        let beside = Bounds { min: [300.0, 0.0, 60.0], max: [400.0, 60.0, 98.0] };
+        let deep = Bounds { min: [10.0, 5.0, 0.0], max: [90.0, 55.0, 50.0] };
+        let above = Bounds { min: [10.0, 5.0, 140.0], max: [90.0, 55.0, 160.0] };
+        assert!(rests_on_drawn(&planks, [under].iter()));
+        assert!(!rests_on_drawn(&planks, [beside, deep, above].iter()));
+    }
 
     /// Flat terrain at z 0 and, optionally, a shelf at `shelf` under every point.
     struct Flat {
