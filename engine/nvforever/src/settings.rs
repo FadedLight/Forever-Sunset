@@ -1674,6 +1674,65 @@ fn register_graphics(app: &mut App) {
         shafts_status(w.get_resource::<AirWanted>().is_some_and(|a| a.0), aid, w.get_resource::<AirStrengthSetting>().copied().unwrap_or_default().0)
     });
     add_setting(app, Setting::slider(VOLUMETRIC_LIGHT_STRENGTH_KEY, GROUP_GRAPHICS, "Volumetric light strength", VOLUMETRIC_LIGHT_STRENGTH_NOTE, air_strength_slider()));
+    // The post passes' strengths (Nuclear Sunset fork; post.rs `PostStrength`), each greyed
+    // while its switch is off (`settings_layout::NEEDS`).
+    for (i, (key, label, note)) in POST_STRENGTH_ROWS.into_iter().enumerate() {
+        add_setting(app, Setting::slider(key, GROUP_GRAPHICS, label, note, post_strength_slider(i)));
+    }
+}
+
+/// The post passes' strength rows, in `PostStrength`'s field order ([`strength_field`]):
+/// key, label and note.
+pub(crate) const POST_STRENGTH_ROWS: [(&str, &str, &str); 5] = [
+    ("bloom-strength", "Bloom strength", "How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%."),
+    ("sharpen-strength", "Sharpening strength", "How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%."),
+    ("clarity-strength", "Clarity strength", "How strongly Clarity deepens the shade: 100% as tuned, 0% none, up to 200%."),
+    ("local-contrast-strength", "Local contrast strength", "How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%."),
+    ("bump-detail-strength", "Bump detail strength", "How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%."),
+];
+
+/// Strength row `i`'s slider: the part strength / 2 (0..=1) in steps of 0.025 (5 %), shown as
+/// 0 to 200 %, read from and written to `PostStrength` (made when it is not there yet: the
+/// INI is read before every plugin's resource may exist). A slider's parts are plain `fn`s,
+/// so each row has its own pair.
+fn post_strength_slider(i: usize) -> Slider {
+    macro_rules! parts {
+        ($($n:literal),*) => {
+            match i {
+                $($n => (
+                    (|w: &World| strength_field(&w.get_resource::<crate::post::PostStrength>().copied().unwrap_or_default(), $n) / crate::post::STRENGTH_MAX) as fn(&World) -> f32,
+                    (|w: &mut World, v: f32| set_strength(w, $n, v * crate::post::STRENGTH_MAX)) as fn(&mut World, f32),
+                ),)*
+                _ => unreachable!("PostStrength has five strengths"),
+            }
+        };
+    }
+    let (get, set) = parts!(0, 1, 2, 3, 4);
+    Slider { get, set, min: 0.0, step: 0.025, shown: Some(|v| format!("{:.0}%", v * crate::post::STRENGTH_MAX * 100.0)) }
+}
+
+/// `PostStrength`'s field by its index (bloom, sharpen, clarity, local contrast, bump detail).
+fn strength_field(s: &crate::post::PostStrength, i: usize) -> f32 {
+    [s.bloom, s.sharpen, s.clarity, s.local_contrast, s.bump_detail][i]
+}
+
+/// Set `PostStrength`'s field `i` to `v` (to the thousandth, as the INI keeps it).
+fn set_strength(w: &mut World, i: usize, v: f32) {
+    let mut s = w.get_resource::<crate::post::PostStrength>().copied().unwrap_or_default();
+    let v = to_thousandth(v.clamp(0.0, crate::post::STRENGTH_MAX));
+    match i {
+        0 => s.bloom = v,
+        1 => s.sharpen = v,
+        2 => s.clarity = v,
+        3 => s.local_contrast = v,
+        _ => s.bump_detail = v,
+    }
+    match w.get_resource_mut::<crate::post::PostStrength>() {
+        Some(mut r) => {
+            r.set_if_neq(s);
+        }
+        None => w.insert_resource(s),
+    }
 }
 
 /// Why the Sun shafts row cannot apply: the light in the air is wanted (so drawn on this device)

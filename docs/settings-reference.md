@@ -612,11 +612,27 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: docs/design/graphics-enhanced.md
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `sharpen-strength`: Sharpening strength
+
+- On the page: How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Sharpening is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `clarity`: Clarity
 
 - On the page: On: what is darker than its surroundings is shaded a little deeper, so
   shapes and shade read more clearly.
 - Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-strength`: Clarity strength
+
+- On the page: How strongly Clarity deepens the shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
@@ -628,11 +644,27 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `local-contrast-strength`: Local contrast strength
+
+- On the page: How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Local contrast is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `bump-detail`: Bump detail
 
 - On the page: On: flat textures get a light relief, as if lit from the upper left, so they
   read with a little depth.
 - Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bump-detail-strength`: Bump detail strength
+
+- On the page: How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Bump detail is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
@@ -1509,6 +1541,14 @@ below cover them all.
   into its surroundings, on top of the game's own image space.
 - Command-line switches: `--graphics`
 - More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bloom-strength`: Bloom strength
+
+- On the page: How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Bloom is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `grade`: Colour grade

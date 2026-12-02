@@ -206,6 +206,8 @@ mod stealth_field;
 mod stray_commands;
 mod nvr_look;
 mod height_fog;
+// The live tune file (docs/hot-tune.md).
+mod hot_tune;
 mod cinema;
 mod post;
 mod quality;

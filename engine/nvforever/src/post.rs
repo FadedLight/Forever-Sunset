@@ -110,6 +110,44 @@ impl PostEffects {
     }
 }
 
+/// The player's strengths of the enhanced post passes, each a factor on the engine's own
+/// strength (1: as built, 0: none, up to [`STRENGTH_MAX`]): the strength sliders
+/// (settings.rs) and the live tune file (hot_tune.rs) set them; `graphics.rs` builds
+/// [`PostEffects`] with them and `nvr_look.rs` scales NVR's bloom and sharpening by them
+/// [design: Nuclear Sunset fork, Light 2026-11-29].
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct PostStrength {
+    pub bloom: f32,
+    pub sharpen: f32,
+    pub clarity: f32,
+    pub local_contrast: f32,
+    pub bump_detail: f32,
+}
+
+impl Default for PostStrength {
+    fn default() -> Self {
+        PostStrength { bloom: 1.0, sharpen: 1.0, clarity: 1.0, local_contrast: 1.0, bump_detail: 1.0 }
+    }
+}
+
+/// The top of a strength factor.
+pub const STRENGTH_MAX: f32 = 2.0;
+
+impl PostEffects {
+    /// These effects at the player's strengths: bloom, sharpening (at most 1, as the
+    /// composite takes it), clarity, local contrast and bump detail scaled; a pass that is
+    /// off stays off.
+    pub fn scaled(mut self, s: &PostStrength) -> Self {
+        let f = |v: f32| v.clamp(0.0, STRENGTH_MAX);
+        self.params.z *= f(s.bloom);
+        self.params.w = (self.params.w * f(s.sharpen)).min(1.0);
+        self.extra.x *= f(s.clarity);
+        self.extra.y *= f(s.local_contrast);
+        self.extra.z *= f(s.bump_detail);
+        self
+    }
+}
+
 fn effective_glow_intensity(base: f32, physical: bool, interior: bool) -> f32 {
     if physical && interior { base * 0.60 } else { base }
 }
@@ -295,6 +333,7 @@ impl Plugin for PostPlugin {
             ExtractComponentPlugin::<BrightPass>::default(),
             UniformComponentPlugin::<BrightPass>::default(),
         ))
+        .init_resource::<PostStrength>()
         .add_systems(PostUpdate, image_space_glow);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app

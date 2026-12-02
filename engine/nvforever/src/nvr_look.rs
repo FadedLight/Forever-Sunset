@@ -383,8 +383,12 @@ fn apply(
     sky: Option<Res<crate::sky::SkyState>>,
     mut cams: Query<&mut PostEffects>,
     mut glows: Query<&mut bevy::post_process::bloom::Bloom, With<crate::post::ImageSpaceGlow>>,
+    strength: Option<Res<crate::post::PostStrength>>,
 ) {
     let Some(look) = look else { return };
+    // The player's Bloom and Sharpening strengths on top of NVR's (post.rs `PostStrength`).
+    let strength = strength.as_deref().copied().unwrap_or_default();
+    let (bloom_strength, sharpen_strength) = (strength.bloom.clamp(0.0, crate::post::STRENGTH_MAX), strength.sharpen.clamp(0.0, crate::post::STRENGTH_MAX));
     let (day, interior) = sky.as_deref().map_or((1.0, false), |s| (smoothstep(-2.0, 3.0, s.sun_elevation()), s.interior.is_some()));
     let ratio = look.bloom_now(day, interior);
     // `image_space_glow` writes the strength afresh every frame it has the sky (and only
@@ -394,9 +398,9 @@ fn apply(
             b.intensity *= ratio;
         }
     }
-    let bloom = BLOOM_INTENSITY * ratio;
+    let bloom = BLOOM_INTENSITY * ratio * bloom_strength;
     // NVR's sharpening off: the engine's own sharpening is the player's setting, kept.
-    let sharpen = SHARPENING * look.sharpen.unwrap_or(1.0);
+    let sharpen = SHARPENING * look.sharpen.unwrap_or(1.0) * sharpen_strength;
     let grade = look.legacy.map_or(Vec4::new(1.0, 1.0, 0.0, 0.0), |l| {
         let [i, s] = l[usize::from(interior)];
         Vec4::new(i, s, 0.0, 0.0)
