@@ -208,6 +208,9 @@ mod nvr_look;
 mod height_fog;
 // The live tune file (docs/hot-tune.md).
 mod hot_tune;
+// Live shader reload (docs/hot-tune.md), developer builds only.
+#[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+mod hot_shaders;
 mod cinema;
 mod post;
 mod quality;

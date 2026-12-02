@@ -21,9 +21,14 @@ The same values are the strength sliders in Settings (Display and Graphics), so 
 sets shows there and is saved with the settings. A line the game cannot read is skipped with a
 `tune:` line in the log; a name taken out of the file keeps its last value.
 
-## Shaders and Rust code
+## Shaders (developer builds)
 
-Not live yet. Bevy's shader watcher (`bevy/file_watcher`, `bevy/embedded_watcher`) pulls in the
-`notify` crate, whose CC0-1.0 licence `deny.toml` does not list; it waits on that decision.
-Code and shader changes rebuild with `nvf quick` (release-quick: incremental, rust-lld,
-sccache), tens of seconds for a one-file edit in the engine.
+A build with the developer aids (`--features dev-aids`, as `nvf quick` makes) reads saved shaders
+again while it runs, when `NVF_HOT_SHADERS` names the repository's `engine` folder
+(`engine/nvforever/src/hot_shaders.rs`): the `.wesl` and `.wgsl` files of nvforever, nvf-assets
+and nvf-play are looked at twice a second. A shader that does not compile logs the error and its
+pass is not drawn until a good save; a new import needs a restart. No extra dependency.
+
+## Rust code
+
+Code changes rebuild with `nvf quick` (release-quick: incremental, rust-lld, sccache).

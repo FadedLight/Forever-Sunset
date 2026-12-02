@@ -130,6 +130,7 @@ pub mod menu;
 pub mod menu_shapes;
 pub mod mod_log;
 pub mod bug_hunt;
+pub mod sweep;
 pub mod bug_log;
 pub mod mod_list;
 pub mod gas_traps;
@@ -537,6 +538,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(mod_list::ModListPlugin)
             .add_plugins(bug_log::BugLogPlugin)
             .add_plugins(bug_hunt::BugHuntPlugin)
+            .add_plugins(sweep::SweepPlugin)
             .add_plugins(editor::EditorPlugin)
             .add_plugins(location_markers::LocationMarkersPlugin)
             .add_plugins(collision_view::CollisionViewPlugin)

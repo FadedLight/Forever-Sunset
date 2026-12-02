@@ -30,6 +30,15 @@ Notes about problems, kept with where you stood when you wrote them.
 
 Source: `engine/nvf-play/src/bug_log.rs`.
 
+## Sweep (`NVF_PLAY_TEST_SWEEP`)
+
+The game plays through an area by itself, watched: `NVF_PLAY_TEST_SWEEP=<columns>x<rows>[:<spacing>[:<speed>]]`
+with `--play` (exteriors; `engine/nvf-play/src/sweep.rs`). From the start it flies with ToggleCollision and
+the stick held forward to each spot of a grid, is set down, walks and looks round with collision on, runs
+the bug hunter there and goes on. A line on screen shows the spot, the check and the findings so far. The
+report (`<home>\bug-hunt\sweep-<unix>.md`) lists the findings, slow loads, falls, missing ground and every
+frame over 50 ms; then the game closes. Use a home folder of its own (`NVFOREVER_HOME`).
+
 ## Bug Hunter (console `bughunt`)
 
 Scans the loaded world for collision and clipping problems and writes a report.
