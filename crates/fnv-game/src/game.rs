@@ -4018,10 +4018,10 @@ impl<'a> Game<'a> {
         let table = &data.table;
         let mut ex = Exec { game: self, unit, locals, ctx, seconds: None };
         let mut vm = Vm::new(table, &mut ex, opts);
-        let r = match resume {
+        let r = crate::script_times::timed(std::ptr::from_ref(unit) as usize, || unit.key(), || match resume {
             Some(at) => vm.resume(stmts, at),
             None => vm.run(stmts),
-        };
+        });
         let wait = vm.take_wait();
         self.close_run();
         self.depth -= 1;
@@ -4733,7 +4733,7 @@ impl<'a> Game<'a> {
                     }
                 }
                 if result.is_ok() {
-                    if let Err(e) = vm.run(&block.body) {
+                    if let Err(e) = crate::script_times::timed(std::ptr::from_ref(unit) as usize, || unit.key(), || vm.run(&block.body)) {
                         result = Err(e.to_string());
                     }
                 }
@@ -5511,34 +5511,34 @@ impl<'a> Game<'a> {
         self.sync_player_level();
         // JIP's SetGameMainLoopCallback functions due this frame (task J6), then xNVSE's
         // delayed calls.
-        self.run_main_loop();
+        crate::script_times::part("main loop", || self.run_main_loop());
         // JIP's key-down and key-up events of the keys the engine says are held.
-        self.jip_keys();
-        self.run_delayed();
+        crate::script_times::part("jip keys", || self.jip_keys());
+        crate::script_times::part("delayed calls", || self.run_delayed());
         // CacheUI's loops, tile scripts and typewriters; vheyes-nvse's moon fade, deferred
         // 3D refreshes and queued console command; kNVSE's SetAnimCurrentTime calls.
-        self.small_tick();
+        crate::script_times::part("small tick", || self.small_tick());
         self.vheyes_tick();
-        self.knvse_tick();
+        crate::script_times::part("knvse tick", || self.knvse_tick());
         self.advance_first_person_menu_clock();
         // kNVSE's AnimGroupOverride folders: which hold for each actor.
-        self.anim_folders_tick();
+        crate::script_times::part("anim folders", || self.anim_folders_tick());
         // ppNVSE's CallLoop functions due (`crate::nvse_pp`).
-        self.run_pp_loops();
+        crate::script_times::part("pp loops", || self.run_pp_loops());
         self.run_box_callback();
         self.track_velocity();
         self.run_due_snippets();
-        self.itr_tick();
+        crate::script_times::part("itr tick", || self.itr_tick());
         let (dt, frame) = (self.cfg.frame_seconds, self.frame);
         self.gaps.sounds.tick(dt, frame);
-        self.projectiles_tick(dt as f32);
+        crate::script_times::part("projectiles", || self.projectiles_tick(dt as f32));
         // InsertNode's nodes in models drawn since (`crate::nvse_jippp`), before the
         // per-frame handlers that move them.
-        self.insert_runtime_nodes();
-        self.jg_event(crate::nvse_jip3::JgEvent::RenderUpdate, None);
-        self.hud_tick();
-        self.lu3_tick();
-        self.sup7_tick();
+        crate::script_times::part("runtime nodes", || self.insert_runtime_nodes());
+        crate::script_times::part("render update events", || self.jg_event(crate::nvse_jip3::JgEvent::RenderUpdate, None));
+        crate::script_times::part("hud tick", || self.hud_tick());
+        crate::script_times::part("lu3 tick", || self.lu3_tick());
+        crate::script_times::part("sup7 tick", || self.sup7_tick());
         // SUP's HUD bars: their visibility conditions and fades (`crate::ui_hudbar`).
         crate::ui_hudbar::tick(self);
         self.expire_aux_timers();
@@ -5563,7 +5563,7 @@ impl<'a> Game<'a> {
             self.run_challenge_rewards();
         }
         // In menu mode too: a note taken in the container menu files at once.
-        self.file_carried_notes();
+        crate::script_times::part("carried notes", || self.file_carried_notes());
         if self.loading {
             self.side_blocks(menus::LOADING);
             return;
@@ -5598,7 +5598,7 @@ impl<'a> Game<'a> {
         }
         // `MoveToMarkerWithFade` moves whose fade out has ended.
         crate::functions::refs::finish_fade_moves(self);
-        self.jip13_tick();
+        crate::script_times::part("jip13 tick", || self.jip13_tick());
         // Without an engine taking them (a headless run) the lists are kept short.
         if self.script_looks.disabled_after_fade.len() > 256 {
             self.script_looks.disabled_after_fade.drain(..128);
@@ -5643,7 +5643,7 @@ impl<'a> Game<'a> {
             }
         }
         if world_logic {
-            self.combat_blocks();
+            crate::script_times::part("combat blocks", || self.combat_blocks());
             // Activate children whose delay passed (`crate::traps`).
             self.activate_due_children();
             // Fighting NPCs take up the weapon their combat style allows (`crate::style_weapon`).
@@ -5695,7 +5695,7 @@ impl<'a> Game<'a> {
             }
             self.run_event(key, script, ev, subject, RunCtx { quest: Some(q), ..Default::default() });
         }
-        let mut active = if scripts && world_logic { self.active_refs() } else { Vec::new() };
+        let mut active = if scripts && world_logic { crate::script_times::part("active refs", || self.active_refs()) } else { Vec::new() };
         // A guest's doctor runs here while it sees to the guest (`crate::coop_services`).
         let own = if scripts { self.guest_own_refs_due(dt) } else { Vec::new() };
         for r in &own {
@@ -5704,7 +5704,7 @@ impl<'a> Game<'a> {
             }
         }
         // Doors opened or closed since the last frame, by anyone (OnOpen, OnClose).
-        self.watch_doors(&active);
+        crate::script_times::part("watch doors", || self.watch_doors(&active));
         for r in active {
             if held(self) {
                 break;
@@ -5726,7 +5726,7 @@ impl<'a> Game<'a> {
             }
         }
         let holder = FormId::PLAYER_REF;
-        for (item, script) in if scripts { self.carried_scripts(holder, ev) } else { Vec::new() } {
+        for (item, script) in if scripts { crate::script_times::part("carried scripts", || self.carried_scripts(holder, ev)) } else { Vec::new() } {
             if held(self) {
                 break;
             }
@@ -5746,9 +5746,9 @@ impl<'a> Game<'a> {
         }
         // Abilities and worn enchantments follow the loaded actors and what they wear,
         // menus included (an item equipped in the Pip-Boy).
-        self.sync_loaded_actor_effects();
+        crate::script_times::part("loaded actor effects", || self.sync_loaded_actor_effects());
         if !in_menu {
-            self.update_effects(dt);
+            crate::script_times::part("effects", || self.update_effects(dt));
             self.tick_man_on_fire(dt);
             self.tick_concussions();
             self.tick_radiation(dt);
@@ -5756,7 +5756,7 @@ impl<'a> Game<'a> {
             self.tick_knockouts(dt);
             self.update_speech(dt);
             self.apply_rotations(dt);
-            self.companions_sneak();
+            crate::script_times::part("companions sneak", || self.companions_sneak());
         } else {
             // The companion wheel's reply goes on behind it (`crate::companion_wheel`).
             self.update_wheel_line(dt);
@@ -5767,7 +5767,7 @@ impl<'a> Game<'a> {
         if self.menu.is_none() {
             self.update_dialogue(dt);
             if world_logic {
-                self.tick_packages();
+                crate::script_times::part("packages", || self.tick_packages());
             }
             self.update_image_modifiers(dt);
         }

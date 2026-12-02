@@ -2315,6 +2315,35 @@ fn start_menu_frames(rt: &mut Runtime) {
     info!("scripts: the start menu's MenuMode 1013 blocks ran {START_MENU_FRAMES} frames before the game, as under the original's main menu");
 }
 
+/// `NVF_PLAY_TEST_SCRIPT_TIMES=<seconds>`: every that many real seconds, the scripts and parts of
+/// the tick that took the most time since (`fnv_game::script_times`). Measuring only.
+fn log_script_times() {
+    use std::sync::{Mutex, OnceLock};
+    static EVERY: OnceLock<Option<f64>> = OnceLock::new();
+    static LAST: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    let every = EVERY.get_or_init(|| {
+        let every = std::env::var("NVF_PLAY_TEST_SCRIPT_TIMES").ok()?.trim().parse::<f64>().ok().filter(|v| *v > 0.0)?;
+        fnv_game::script_times::enable();
+        Some(every)
+    });
+    let Some(every) = *every else { return };
+    let Ok(mut last) = LAST.lock() else { return };
+    let (since, frames) = last.get_or_insert_with(|| (Instant::now(), 0));
+    *frames += 1;
+    let seconds = since.elapsed().as_secs_f64();
+    if seconds < every {
+        return;
+    }
+    let frames = f64::from(std::mem::take(frames));
+    *since = Instant::now();
+    let all = fnv_game::script_times::take();
+    let total: f64 = all.iter().map(|t| t.seconds).sum();
+    info!("script times: {seconds:.1} s, {frames:.0} frames, {:.3} ms a frame in {} scripts and parts", total * 1e3 / frames, all.len());
+    for t in all.iter().take(25) {
+        info!("script times: {:.3} ms a frame, {:.1} calls a frame, longest {:.1} ms: {}", t.seconds * 1e3 / frames, f64::from(t.calls) / frames, t.longest * 1e3, t.name);
+    }
+}
+
 /// One frame of scripts, then their effects.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_scripts(
@@ -2734,6 +2763,7 @@ pub(crate) fn run_scripts(
             .filter(|(_, t)| *t > 0.0)
             .collect();
         with_ray_caster(&mut phys, &play.0, location.world, || rt.game.tick());
+        log_script_times();
         apply_pushes(&mut rt.game, &mut phys);
         rt.ticked = true;
         crate::aid::after_tick(rt, aid_from);
