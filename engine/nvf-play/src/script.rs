@@ -277,6 +277,12 @@ impl ScriptState {
     pub fn pending_game_waiting(&self) -> bool {
         self.pending_game.is_some()
     }
+
+    /// A restored save's LoadGame and PostLoadGame events or its Script Runner load
+    /// files are still to run (under the start's screen, `crate::loading`).
+    pub fn load_moments_pending(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.loaded_pending.is_some() || rt.load_files)
+    }
 }
 
 /// The running game and what the engine side remembers between frames.
@@ -2344,6 +2350,58 @@ fn log_script_times() {
     }
 }
 
+/// The original's main menu is its start menu: its MenuMode 1013 blocks run there
+/// before the game, where MCM mods add themselves to MCM's list; NVForever comes
+/// straight into the game, so a second of them runs first (fnv_game, module notes). Then
+/// a loaded save's LoadGame and PostLoadGame events. Once, in the first script frame, or
+/// under the start's loading screen for a save ([`ScriptState::load_moments_pending`]).
+fn come_through(rt: &mut Runtime) {
+    if rt.came_through {
+        return;
+    }
+    rt.came_through = true;
+    // A run that begins in a save ran them before the save was read (`run_scripts`).
+    if !std::mem::take(&mut rt.start_frames_before_load) {
+        start_menu_frames(rt);
+    }
+    if let Some(path) = rt.loaded_pending.take() {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let n = rt.game.dispatch_event("LoadGame", vec![fnv_script::vm::XVal::Str(name)], None) + rt.game.dispatch_event("PostLoadGame", vec![fnv_script::vm::XVal::Num(1.0)], None);
+        info!("scripts: LoadGame and PostLoadGame after the start menu's frames ({n} handlers ran)");
+        // Its Script Runner files wait for the player's models, as a new game's do.
+        rt.load_files = true;
+        rt.game.scene.watch(FormId::PLAYER_REF);
+    }
+}
+
+/// The new game's files run once the player's models are in place, as in the
+/// original, where a new game's scripts start with the player loaded [observed: B42
+/// Inertia's `ln_B42Inertia.txt` asks `Player.GetNifScale "NeckController" 2` one
+/// frame after it runs; on NVForever's first frame the first-person tree was not yet
+/// told, the answer was 0 and its "Install latest Compatibility Skeleton" box showed,
+/// log nvforever-20261125-152502-11852.log; from a save the same question reads 1,
+/// log nvforever-20261125-153358-7876.log]. At most NEW_GAME_FILES_WAIT frames. A
+/// save's load files likewise.
+fn runner_start_files(rt: &mut Runtime) {
+    if !(rt.new_game_files || rt.load_files) {
+        return;
+    }
+    let ready = !rt.game.scene.uses_separate_player_models() || rt.game.scene.has_tree(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::FirstPerson);
+    rt.new_game_files_waited += 1;
+    if ready || rt.new_game_files_waited > NEW_GAME_FILES_WAIT {
+        if !ready {
+            info!("script runner: new game files run without the player's first-person model after {NEW_GAME_FILES_WAIT} frames");
+        }
+        rt.new_game_files_waited = 0;
+        if std::mem::take(&mut rt.load_files) {
+            log_script_runner(rt.game.run_script_runner(Moment::Load), Moment::Load);
+        }
+        if std::mem::take(&mut rt.new_game_files) {
+            log_script_runner(rt.game.run_script_runner(Moment::NewGame), Moment::NewGame);
+        }
+    }
+}
+
 /// One frame of scripts, then their effects.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_scripts(
@@ -2555,6 +2613,18 @@ pub(crate) fn run_scripts(
         if screen.active() {
             if let Some(rt) = st.rt.as_mut() {
                 rt.game.loading = true;
+                // A loaded save's LoadGame and PostLoadGame handlers and its Script Runner
+                // load files run under the start's screen once all else is in
+                // (`crate::loading`, `Loading::mods_turn`): seconds of mods' setup
+                // (RefreshAnimData, FileExists, CompileScript) froze the first frames
+                // after the screen before [the owner's tester, 2026-12-03: "the game
+                // loads in and then I have to wait for it to load up a second time"].
+                if screen.mods_turn && !paused.0 {
+                    with_world(rt, &mut sim, |rt| {
+                        come_through(rt);
+                        runner_start_files(rt);
+                    });
+                }
             }
         }
         return;
@@ -2641,21 +2711,7 @@ pub(crate) fn run_scripts(
         // The original's main menu is its start menu: its MenuMode 1013 blocks run there
         // before the game, where MCM mods add themselves to MCM's list; NVForever comes
         // straight into the game, so a second of them runs first (fnv_game, module notes).
-        if !rt.came_through {
-            rt.came_through = true;
-            // A run that begins in a save ran them before the save was read (`run_scripts`).
-            if !std::mem::take(&mut rt.start_frames_before_load) {
-                start_menu_frames(rt);
-            }
-            if let Some(path) = rt.loaded_pending.take() {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let n = rt.game.dispatch_event("LoadGame", vec![fnv_script::vm::XVal::Str(name)], None) + rt.game.dispatch_event("PostLoadGame", vec![fnv_script::vm::XVal::Num(1.0)], None);
-                info!("scripts: LoadGame and PostLoadGame after the start menu's frames ({n} handlers ran)");
-                // Its Script Runner files wait for the player's models, as a new game's do.
-                rt.load_files = true;
-                rt.game.scene.watch(FormId::PLAYER_REF);
-            }
-        }
+        come_through(rt);
         rt.observe_inventory();
         let aid_from = rt.game.events.len();
         for &(item, limb) in &used {
@@ -2680,23 +2736,7 @@ pub(crate) fn run_scripts(
         // told, the answer was 0 and its "Install latest Compatibility Skeleton" box showed,
         // log nvforever-20261125-152502-11852.log; from a save the same question reads 1,
         // log nvforever-20261125-153358-7876.log]. At most NEW_GAME_FILES_WAIT frames.
-        if rt.new_game_files || rt.load_files {
-            let ready = !rt.game.scene.uses_separate_player_models()
-                || rt.game.scene.has_tree(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::FirstPerson);
-            rt.new_game_files_waited += 1;
-            if ready || rt.new_game_files_waited > NEW_GAME_FILES_WAIT {
-                if !ready {
-                    info!("script runner: new game files run without the player's first-person model after {NEW_GAME_FILES_WAIT} frames");
-                }
-                rt.new_game_files_waited = 0;
-                if std::mem::take(&mut rt.load_files) {
-                    log_script_runner(rt.game.run_script_runner(Moment::Load), Moment::Load);
-                }
-                if std::mem::take(&mut rt.new_game_files) {
-                    log_script_runner(rt.game.run_script_runner(Moment::NewGame), Moment::NewGame);
-                }
-            }
-        }
+        runner_start_files(rt);
         if std::mem::take(&mut rt.opening_pending) {
             // The extender's NewGame event as the new game begins; a `--cell` start is
             // the console's CenterOnCell from the main menu, which runs none
