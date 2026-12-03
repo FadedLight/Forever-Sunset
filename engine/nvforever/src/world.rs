@@ -489,7 +489,7 @@ pub fn stream(
     let tile = terrain.settings.tile;
     {
         let _span = info_span!("world::cell_read_ahead").entered();
-        read_ahead(&world, &mut streamer, centre, r + 1, tile, &mut models);
+        read_ahead(&world, &mut streamer, centre, r + 1, tile, &mut models, now);
     }
 
     // Before the start square is in (or behind a loading screen) cells are drawn whole in
@@ -820,6 +820,12 @@ pub struct CellAhead {
     /// (model path, alternate textures) of the references drawn as static models.
     models: Vec<(String, Vec<AltTexture>)>,
     terrain: Option<TerrainPrep>,
+    /// Its landscape textures' files (diffuse and normal map), read on the worker thread by
+    /// their texture cache keys and handed to the cache when the reading is taken in
+    /// (Nuclear Sunset fork: read when the cell was drawn they held frames 15-90 ms on the
+    /// main thread at every crossing [observed 2026-12-03, Arefu, `profile hitch` and the
+    /// main thread's stacks]).
+    textures: Vec<(String, Vec<u8>)>,
     /// Its models were found all prepared.
     ready: bool,
 }
@@ -911,9 +917,9 @@ fn loaded_models(_: &LoadOrder, _: &Placement, base: &BaseObject) -> bool {
 /// Start reading ahead the cells within `ring` steps of `centre` that are not drawn or
 /// read yet; take in the readings done and send their models to be prepared; forget
 /// cells far beyond the ring.
-fn read_ahead(world: &WorldData, streamer: &mut Streamer, centre: (i32, i32), ring: i32, tile: f32, models: &mut ModelCtx) {
+fn read_ahead(world: &WorldData, streamer: &mut Streamer, centre: (i32, i32), ring: i32, tile: f32, models: &mut ModelCtx, now: f64) {
     let Streamer { ahead, loaded, spawning, hide, .. } = streamer;
-    let area = AheadArea { centre, inner: 0, ring, start: true, deadline: None };
+    let area = AheadArea { now, centre, inner: 0, ring, start: true, deadline: None };
     read_ahead_cells(world, ahead, area, |c| loaded.contains_key(c) || spawning.contains_key(c), hide, loaded_models, tile, models);
 }
 
@@ -923,6 +929,8 @@ fn read_ahead(world: &WorldData, streamer: &mut Streamer, centre: (i32, i32), ri
 /// frame).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AheadArea {
+    /// Real seconds now, for the texture cache's files read ahead (`TextureCache::offer`).
+    pub now: f64,
     pub centre: (i32, i32),
     pub inner: i32,
     pub ring: i32,
@@ -936,7 +944,7 @@ pub(crate) struct AheadArea {
 /// prepared; forget cells far beyond the ring.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_ahead_cells(world: &WorldData, ahead: &mut ReadAhead, area: AheadArea, skip: impl Fn(&(i32, i32)) -> bool, hide: &[String], filter: ModelFilter, tile: f32, models: &mut ModelCtx) {
-    let AheadArea { centre, inner, ring, start, deadline } = area;
+    let AheadArea { now, centre, inner, ring, start, deadline } = area;
     let late = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
     if ahead.world != world.world {
         *ahead = ReadAhead { world: world.world, ..default() };
@@ -967,12 +975,11 @@ pub(crate) fn read_ahead_cells(world: &WorldData, ahead: &mut ReadAhead, area: A
             let around = world.land_ids(c);
             let (spec, draw) = (nvf_play::smooth_terrain::spec(), crate::terrain_lod::first_draw());
             let (lo, schema, index, hide) = (world.lo, world.schema, world.index, hide.to_vec());
+            let data = (*models.data).clone();
             let task = nvf_assets::read_pool::read_pool().spawn(async move {
-                CellAhead {
-                    models: cell_models(lo, schema, index, &refs, &hide, filter),
-                    terrain: land.and_then(|l| prepare_terrain(lo, schema, l, c, tile, around, spec, draw)),
-                    ready: false,
-                }
+                let terrain = land.and_then(|l| prepare_terrain(lo, schema, l, c, tile, around, spec, draw));
+                let textures = terrain.as_ref().map_or_else(Vec::new, |t| land_texture_files(lo, schema, &data, t.texture_ids()));
+                CellAhead { models: cell_models(lo, schema, index, &refs, &hide, filter), terrain, textures, ready: false }
             });
             ahead.listing.insert(c, task);
         }
@@ -986,12 +993,38 @@ pub(crate) fn read_ahead_cells(world: &WorldData, ahead: &mut ReadAhead, area: A
         None => true,
     });
     for (c, mut a) in done {
+        for (path, bytes) in std::mem::take(&mut a.textures) {
+            models.textures.offer(path, bytes, now);
+        }
         // Past the deadline its models are asked for when the cell is (`cell_ready`).
         if !late() {
             a.ready = models.models_ready(a.models.iter().map(|(p, s)| (p.as_str(), s.as_slice())));
         }
         ahead.listed.insert(c, a);
     }
+}
+
+/// The files of the landscape textures `ids` draw (diffuse and normal map, default texture
+/// for `None`), each once, keyed as the texture cache loads them. Runs on a worker thread.
+fn land_texture_files(lo: &LoadOrder, schema: &EsmSchema, data: &nvf_assets::GameData, ids: impl Iterator<Item = Option<u32>>) -> Vec<(String, Vec<u8>)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        let (diffuse, normal) = match id {
+            None => (Some(fnv_world::land::DEFAULT_DIFFUSE.to_string()), Some(fnv_world::land::DEFAULT_NORMAL.to_string())),
+            Some(id) => fnv_world::land::land_texture(lo, schema, id).map_or((None, None), |t| (t.diffuse, t.normal)),
+        };
+        for raw in [diffuse, normal].into_iter().flatten() {
+            let path = nvf_assets::texture::resolved_path(&raw, |p| data.vfs.exists(p));
+            if let Some(bytes) = data.read(&path) {
+                out.push((path, bytes));
+            }
+        }
+    }
+    out
 }
 
 /// Whether the cell `c`'s models are all prepared, so it can be drawn without reading a
@@ -1206,6 +1239,7 @@ pub fn read_ahead_under_hold(
     mut models: ModelCtx,
     terrain: Option<Res<crate::terrain::TerrainSettings>>,
     loading: Option<Res<nvf_play::loading::Loading>>,
+    time: Res<Time<Real>>,
 ) {
     let held = loading.is_some_and(|l| l.starting() && l.world_held());
     let (Some(terrain), Ok(cam)) = (terrain, camera.single()) else { return };
@@ -1215,7 +1249,7 @@ pub fn read_ahead_under_hold(
     let g = bevy_to_game(cam.translation());
     let centre = streamer.arrival.unwrap_or_else(|| cell_of(g.x, g.y));
     let ring = streamer.radius + 1;
-    read_ahead(&world, &mut streamer, centre, ring, terrain.tile, &mut models);
+    read_ahead(&world, &mut streamer, centre, ring, terrain.tile, &mut models, time.elapsed_secs_f64());
     let ahead = &mut streamer.ahead;
     let cells = ahead.listing.len() + ahead.listed.len();
     if ahead.start.held == 0 && cells > 0 {
