@@ -1,6 +1,6 @@
 # NVForever for Nuclear Sunset (FNV + TTW)
 
-This branch is NVForever upstream `main` as of 2026-12-01 (commit `5e96104`; first built on
+This branch is NVForever upstream `v0.9.0` (2026-12-02, commit `a7f5fb5`; first built on
 `v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
 Mod Organizer 2) start and play. The charter in `CLAUDE.md` still holds: clean room, every claim
 tagged `[documented]`, `[observed]` or `[hypothesis]`, no game data in the repository.
@@ -39,6 +39,22 @@ NVForever launcher from the same folder: its updater puts upstream's files there
 NVForever never writes into the game folder, the MO2 folders or `Documents\My Games\FalloutNV`.
 
 ## Changelog
+
+**2026-12-02** (upstream `v0.9.0` merged; the full list is under "Bug fix list" below)
+- Synced with upstream **v0.9.0** (84 commits, no conflicts); this fork's `main` matches
+  upstream's exactly.
+- **Rivers and lakes no longer look milky gray** (the Potomac under Arefu's bridge): the
+  water's mirror drew the sky but no land since a depth prepass was added to it.
+- **Fewer stutters**: people's outfit textures and a cell's ground textures are read ahead on
+  worker threads; route searches are faster.
+- **The rest of the owner's ReShade look built in**: Ambient light, Clarity 2 and Depth cues,
+  each a switch with a strength slider, and **Whole rework look** turns all six look passes
+  on or off together. Strength sliders for Bloom, Sharpening, Clarity, Local contrast and Bump
+  detail, and a tune file (`nvforever-tune.ini`) that changes them while the game runs.
+- **Bloom on lamps fixed**: bright lights no longer bloom many times too strongly or show a
+  grid round them with HDR output.
+- **Debug tools**: the sweep (the game flies itself round an area and checks each spot), live
+  shader reload in developer builds, and where the scripts' time goes (`NVF_PLAY_TEST_SCRIPT_TIMES`).
 
 **2026-12-01** (upstream sync; see "Sync with upstream, 2026-12-01" below)
 - Synced with upstream `main` again: 771 commits since 2026-11-28 (two merges, nothing
@@ -95,52 +111,95 @@ NVForever never writes into the game folder, the MO2 folders or `Documents\My Ga
 - NVR's look now follows **Cartographer's preset per area** (Capital Wasteland → DCWorld,
   the Pitt, Dead Money, Point Lookout, the Strip…) instead of one look everywhere (49).
 
-## Not finished yet
+## Bug fix list
 
-In progress or queued, in order (see LOCAL-CHANGES.md and FIXES.md for what was tried):
+Status words as in the release notes below: **verified** = seen working in a game run (log line,
+screenshot or measurement named here); **built** = compiles and its tests pass in the fork's CI,
+not yet seen in a run. Numbers 1-49 are the notes in
+[LOCAL-CHANGES.md](docs/nuclear-sunset/LOCAL-CHANGES.md); the rest are listed with their commit.
 
-- **NVR ImageAdjust**: held back. Hikikomori's values (brightness 14.5, negative colour
-  multipliers) only make sense with NVR's own formula, which the clean-room rule keeps us
-  from reading; a guess would look wrong. Needs tuning by eye against the original game.
-- **Cartographer presets**: done for bloom, sharpening, height fog, Cinema and Water Lens;
-  the presets' other effects (and their NoPBR/Performance flags) are not used.
-- **Other NVR effects**: Bloom Legacy's grade and Precipitations as rain on the lens are
-  built. Tonemapping is
-  held back as ImageAdjust is (its values only make sense with NVR's own formula). **Wet World**
-  is built: while it rains outdoors what faces up gets darker by
-  the puddle colour and glossier (a daytime rain run: the ground 12 % darker once wet, the sky
-  unchanged). Cartographer presets now sit over NVR's own file, so a section a preset leaves
-  out keeps NVR's setting. NVR's rain particles, Bloom Legacy's own bloom and Vanilla Plus AO's
-  settings are not ported.
-- **The owner's "Almost Makes You Wish For A Nuclear Sunset" look as built-in passes**:
-  FXAA, 16× anisotropic filtering, bloom and sharpening were there already; **Clarity**,
-  **Local contrast** and **Bump detail** are built (Settings > Display; strength sliders are
-  next). The texture LOD bias is already −1 with DLSS/TAA. Still open: AmbientLight's
-  adaptation and the FalloutPrefs view distances.
-- **Prebaked ray-traced lighting** (ambient occlusion and bounce light only; the live
-  shadows stay as they are), prototype in one interior and Megaton. Not started.
-- **Collision**: "a Goodsprings building with no collision" (the bug hunter finds no building
-  without collision there; needs the exact building), the Megaton deck (walkway checked: the
-  player walks past the old wall), the 11 small overlaps and 4 floating items the Goodsprings
-  hunt lists.
-- **Scripts/AI**: the 8 extender functions once missing are all handled after the 2026-11-28
-  sync (fnvtool `script stubs` over the profile: no unhandled script calls; 17 condition uses of
-  6 unnamed condition functions remain). NS UI mods: most of the "194 targets missing" counted lines for menus not opened in
-  that run; lines aiming inside a menu's templates now apply.
-  Still open: Functional Post Game
-  Ending's "overwritten" notice (a load-order question).
-- **A modlist bug, not ours**: NS.esm's version of the D.C. NPCs quest script (SCPT 0x79007E28 in
-  this load order) has `if GetStage <quest> 225 GetStage <quest> 250 ||` (no `==`), which leaves
-  three values on the stack. NVForever stops the script there every time it runs ("3 values
-  left on the stack", every 5 s), as the original does with leftover values [observed by
-  upstream: observer-checks.md check 32], so the rest of that game-mode block never runs in
-  either. The fix belongs in NS.esm (`GetStage <quest> == 225 || GetStage <quest> == 250`).
-- **Another modlist data slip**: Hymn of The New West.esp's start script (SCPT 0xB402E563 here)
-  calls `GetFormFromMod "OldWorldBlues.esm" "116A6"`, a FormID Old World Blues does not have
-  (FalloutNV.esm's 167786 and Honest Hearts' 116A6 are persistent references and found), then
-  `SetBaseForm` on the null it gets: the "setbaseform called on no reference" warnings while
-  that menu-mode block runs. The original gets the same null [hypothesis: no such record], so
-  it is left as it is.
+### Fixed (this fork)
+
+| What | Commit | Status |
+|---|---|---|
+| Synced with upstream v0.9.0; fork `main` identical to upstream | `186cc9f` | **verified**: fork CI all six jobs green on `0ec2f00` |
+| Rivers and lakes milky gray: the water mirror drew the sky without the land (depth prepass) | `3dcca4a` | **verified**: Arefu river, release build, full screen 1080p |
+| Stutter: people's alternate outfit texture sets read on the main thread (up to 150 ms) | `70a438a` | **verified**: worst texture read in an Arefu fly-through 988 → 91 ms |
+| Stutter: ground textures read when a cell is drawn (frames up to 64 ms) | `70a438a` | **verified**: cell loading on the main thread 1.3-4.3 s → 0.3 s a run; terrain texture frames under 5 ms |
+| Stutter: route searches of 2,000-3,500 units expanded 60,000-340,000 triangles | `70a438a` | **verified**: search time in long frames halved (1,964 → 969 ms a run) |
+| Route searches: a fast hasher for the search's per-triangle maps | `b530ca8` | built |
+| Benchmark settings test failed on the fork's memory rows (CI "engine" red) | `0ec2f00` | **verified**: CI green |
+| Developer shader reload looked at the disk on the main thread (frames of ~33 ms) | `0ec2f00` | **verified**: Megaton slowest frame 33 → 19 ms with it off |
+| Bloom many times too strong round lamps, grid pattern with HDR output | `a0100c6` | **verified**: Megaton string lights |
+| Look: Ambient light, Clarity 2, Depth cues, Whole rework look switch | `1b1811b` | **verified**: Arefu and Megaton photos off/on, +0.5 ms GPU |
+| Look: strength sliders for five post passes, live tune file | `020f892` | built (sliders not yet photographed at 0/100/200 %) |
+| Upstream #5274 VCG00 start hour, #5265 message box over the Pip-Boy, #5266 NPC furniture position | `0dccb40` | built, not seen in a run |
+| Bug hunter: a static resting on another drawn model is not called floating | `f8657b4` | built |
+| Sweep tool and script timing (debug tools) | `c807769`, `b530ca8` | **verified** (used for the measurements above) |
+| Everything before 2026-12-02 | notes 1-49 | see the release notes below and the changelog above |
+
+### Still to do
+
+Measured 2026-12-02/03 on an RTX 4060 Ti and Ryzen 7 5800XT, full screen 1920x1080, Fallout 3
+saves, frame generation off.
+
+**Frame rate and stutters**
+- **Megaton is limited by the main thread** (about 77 % busy; 13 ms frames, GPU only 35-49 %
+  busy): scripts take about 28 % of it in a conversation and 13 % walking about; physics 7 %.
+- **Arefu is limited by the GPU** (16-17 ms; opaque pass 6 ms, depth prepass 3, volumetric
+  trace 3, the water mirror's clouds 2.2 ms).
+- Route searches still reach 140-175 ms when a goal is unreachable or very far (the search runs
+  to its 400,000-triangle limit), several times a run.
+- Freezes of 1.5-4.8 s right after a load or a fast fly-in that no game code accounts for
+  (likely shaders being prepared); the start menu's 60 MenuMode frames run in one frame after
+  the loading screen.
+- Textures still read on the main thread: actor parts not prepared ahead, particle systems,
+  shot effects, decals, distant trees, grass models.
+- A conversation's first frame costs about 50 ms (the dialogue menu is built and the
+  depth-of-field shader prepared then); prepare both behind the loading screen.
+- Use spare video memory (memory_budget.rs): keep assets until the 85 % pressure check on cards
+  with room, and read further ahead.
+- A new `nvf score` baseline (last one 65.3 %, 2026-11-25, stale).
+
+**Picture**
+- **Far mountains flat orange/white**: the haze over far land saturates; Outdoor Fog Distance
+  x4 and Volumetric light off do not cure it (Arefu, looking west). Parked 2026-12-03.
+- Field of view showed 95° in some Goodsprings runs against 75° elsewhere; not explained.
+- The FPS counter covers the clock mod's text; an "HP: 0/100" label shows over rocks under the
+  crosshair.
+- NVR ImageAdjust and Tonemapping are held back (their values only make sense with NVR's own
+  formula, which the clean-room rule keeps us from reading); NVR rain particles, Vanilla Plus AO
+  settings and the FalloutPrefs view distances are not ported.
+- Cartographer presets: bloom, sharpening, height fog, Cinema and Water Lens are used; their
+  other effects are not.
+- Prebaked ray-traced lighting (ambient occlusion and bounce light) for 8 GB cards: not started.
+
+**Gameplay, scripts and collision**
+- Check in game: upstream #5274, #5265 and #5266 (built only); the five strength sliders at
+  0, 100 and 200 %.
+- Collision: about 170 RockCanyon12/19 rocks without collision at Arefu come from the modlist's
+  meshes (Optimization Patch 03); "a Goodsprings building with no collision" needs the exact
+  building; the 11 small overlaps and 4 floating items the Goodsprings hunt lists; about 100
+  sweep findings at Arefu not yet sorted.
+- Scripts/AI: `script stubs` must stay at 0 unhandled after each merge; 17 condition uses of 6
+  unnamed condition functions remain; Functional Post Game Ending's "overwritten" notice (a
+  load-order question).
+- More than 255 plugins: upstream #1758 (64-bit form IDs) is on its owner's "do not start"
+  hold; Nuclear Sunset loads 251 of 255. FNV Mod Limit Fix shows as installed.
+- Fallout 3 / TTW run-through (start, Vault 101, Megaton, travel between the wastelands).
+- Blocked: the prone torso stretch needs a save where the player is prone; other modlists'
+  start popups (The Frontier, STARS, MAPMO) need the tester's files.
+- CI: the licence/advisory job turns red on its own when a library gets a new security notice
+  or is pulled; it clears when the next upstream sync bumps the library.
+
+**Modlist bugs, not ours** (left as they are)
+- NS.esm's D.C. NPCs quest script (SCPT 0x79007E28 here) has `if GetStage <quest> 225 GetStage
+  <quest> 250 ||` (no `==`), which leaves three values on the stack, so NVForever stops it there
+  every 5 s as the original does [observed by upstream: observer-checks.md check 32]. The fix
+  belongs in NS.esm.
+- Hymn of The New West.esp's start script (SCPT 0xB402E563 here) asks Old World Blues for a
+  FormID it does not have (`116A6`), then calls `SetBaseForm` on the null: the "setbaseform
+  called on no reference" warnings [hypothesis: no such record].
 
 ## Sync with upstream, 2026-12-01
 
