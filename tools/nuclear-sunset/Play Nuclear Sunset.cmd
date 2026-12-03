@@ -1,10 +1,10 @@
 @echo off
 rem Start Nuclear Sunset on NVForever (this fork's build). Edit the two lines below, then run.
-rem   MO2     = your Nuclear Sunset Mod Organizer 2 instance folder
-rem   PROFILE = the MO2 profile to play
+rem   MO2     = your Nuclear Sunset Mod Organizer 2 folder (the one that holds ModOrganizer.exe)
+rem   PROFILE = the MO2 profile to play, exactly as MO2 shows it (a folder under MO2\profiles)
 setlocal
-set "MO2=C:\Modlists\NuclearSunset"
-set "PROFILE=Hikikomori NVR High"
+set "MO2=D:\Modlists\NuclearSunset"
+set "PROFILE=D - Hikikomori NVR High"
 
 set "HERE=%~dp0"
 set "NVF_REPORTS=0"

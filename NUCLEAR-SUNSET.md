@@ -13,24 +13,54 @@ tagged `[documented]`, `[observed]` or `[hypothesis]`, no game data in the repos
 
 ## Install and play
 
-1. Have Nuclear Sunset installed through Wabbajack/Mod Organizer 2 as usual (its stock
-   game folder, `[NoDelete] Stock New Vegas`, and a profile).
-2. Download the newest `NVForever-ns-*.zip` (before 2026-11-27: `NVForever-NuclearSunset-*.zip`) from this fork's
-   [releases](https://github.com/FadedLight/NVForever-NuclearSunset/releases) and unpack it
-   anywhere **outside** the game and MO2 folders.
-3. Edit the paths at the top of `Play Nuclear Sunset.cmd` in the zip (your MO2 instance and
-   profile name), then run it. It starts the game with
-   `--data "<MO2>\[NoDelete] Stock New Vegas\Data" --mo2 "<MO2>" --profile "<profile>"`.
-4. Once, add Nuclear Sunset's start quest to NVForever's own settings: in
-   `Documents\My Games\NVForever\NVForever.ini` (made at the first start) add a `[General]`
-   section with `sCharGenQuest=0x001FFFF8`. Without it a new game starts at Doc Mitchell's
-   instead of TTW's start.
+You need Nuclear Sunset already installed with Wabbajack (it is a Mod Organizer 2 install).
+NVForever only reads it; it never changes your game or MO2 folders.
 
-**Or with the launcher** (`nvforever-launcher.exe`): on its **Game folder** page, in the
-**Mod Organizer 2** card, click **Find it** (or **Browse…** to the folder that holds
-ModOrganizer.exe), pick the profile, **Save**. Play and Continue then start the game through
-that profile; MO2 does not need to run. The **Mods** page then lists the profile's mods (with
-MO2's separators) and plugins, read only: reorder them in MO2.
+1. **Unzip** the newest `NVForever-ns-*.zip` from this fork's [releases](https://github.com/FadedLight/NVForever-NuclearSunset/releases) to a folder of its own,
+   **not** inside the game or the MO2 folder. Example: `C:\Games\NVForever-NS`.
+2. **Start `nvforever-launcher.exe`** from that folder and open the **GAME FOLDER** page.
+3. In the **Mod Organizer 2** card, click **Find it**. If that finds nothing, click
+   **Browse…** and pick your Nuclear Sunset folder: the one that holds `ModOrganizer.exe`
+   (the folder you installed Nuclear Sunset to with Wabbajack, for example
+   `D:\Modlists\NuclearSunset`).
+4. Pick your **profile** from the list. These are Nuclear Sunset's own profile names, the
+   ones MO2 shows top left, for example `D - Hikikomori NVR High`.
+5. On the same page, set **New game start** to **TTW on**. This makes a new game start
+   with Tale of Two Wastelands' opening instead of Doc Mitchell's. (This replaces the old
+   step of editing `NVForever.ini` by hand.)
+6. Click **Save**, then **Play**. MO2 does not need to be open.
+
+**Without the launcher**: open `Play Nuclear Sunset.cmd` in Notepad and change the two
+`set` lines at the top to your own folder and profile, for example:
+
+```
+set "MO2=D:\Modlists\NuclearSunset"
+set "PROFILE=D - Hikikomori NVR High"
+```
+
+`MO2` is the folder that holds `ModOrganizer.exe`; `PROFILE` is the profile's name exactly as
+MO2 shows it (it is also the folder name under `<MO2>\profiles\`). Save, then double-click
+the `.cmd`. For a TTW start, do step 5 in the launcher once, or add this to
+`Documents\My Games\NVForever\NVForever.ini` (made at the first start):
+
+```
+[General]
+sCharGenQuest=001FFFF8
+sIntroMovie=
+```
+
+**See what the game is doing**: since NVForever 0.9.0 the game opens without a console
+window. Add `--console` to show one: `"Play Nuclear Sunset.cmd" --console`, or put
+`--console` after the exe's path in a shortcut. Every run is also logged in
+`Documents\My Games\NVForever\logs\`.
+
+**The rework look** (Clarity, Local contrast, Bump detail, Ambient light, Clarity 2, Depth
+cues) is off by default: Settings > Graphics > **Whole rework look**, each with its own
+strength slider.
+
+**Reporting bugs**: press **F8** in game, then **N** to write a note (Enter saves); it is kept
+with where you stood in `Documents\My Games\NVForever\bug-log.jsonl`. Send that file and the
+newest log from `Documents\My Games\NVForever\logs\`.
 
 The launcher's **Update** button installs only this fork's releases
 (`NVForever-ns-<date>-x86_64-pc-windows-msvc.zip`), never upstream's. Don't run an upstream
