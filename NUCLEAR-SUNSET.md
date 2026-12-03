@@ -70,6 +70,23 @@ NVForever never writes into the game folder, the MO2 folders or `Documents\My Ga
 
 ## Changelog
 
+**2026-12-03, second build** (`ns-2026.12.03.2`; testers' reports from the first)
+- **No more Dead Money, Honest Hearts, Big MT or Lonesome Road weather in the Mojave** (nor
+  the Pitt's or Anchorage's in the Capital Wasteland). Desert Natural Weathers resets its DLC
+  weathers itself, but the engine gave its script a wrong climate ID, so it skipped the reset.
+  The same fix corrects record IDs every mod reads through script functions.
+- **The seam across the sky after 15 minutes is gone**: a weather's whole-sky picture no longer
+  scrolls like a cloud layer under Cloud Upgrade.
+- **Realtime Pip-Boy Map** (key **F**) raises the map, lowers it again and gives the controls
+  back; before, the Pip-Boy stayed up and Tab did nothing until a reload.
+- **Keybinder's "same keybind to multiple vanilla controls" box** no longer shows at every
+  start (there was no duplicate; the engine erred on an empty list).
+- **No wait after the loading screen**: a save's mods' load scripts now run behind it.
+- **Lucky 38**: the tower no longer shows its day and night models on top of each other.
+- **Tumbleweeds** stuck against something are no longer pushed by the wind, and their spin
+  dies down.
+- **Launcher**: build `2026.12.03.2`.
+
 **2026-12-02** (upstream `v0.9.0` merged; the full list is under "Bug fix list" below)
 - Synced with upstream **v0.9.0** (84 commits, no conflicts); this fork's `main` matches
   upstream's exactly.
@@ -167,6 +184,14 @@ not yet seen in a run. Numbers 1-49 are the notes in
 | Upstream #5274 VCG00 start hour, #5265 message box over the Pip-Boy, #5266 NPC furniture position | `0dccb40` | built, not seen in a run |
 | Bug hunter: a static resting on another drawn model is not called floating | `f8657b4` | built |
 | Sweep tool and script timing (debug tools) | `c807769`, `b530ca8` | **verified** (used for the measurements above) |
+| DLC weathers in the Mojave and Capital Wasteland: script record fields read FormIDs file-local, so DNW's handler saw a wrong climate and never reset its DLC weather globals | `f24e824` | **verified**: Goodsprings and Capital Wasteland logs, only the area's weathers roll after the reset |
+| Sky seam after ~15 min: ONAM-0 panorama cloud layers scrolled under CloudUpgrade.ini | `f24e824` | **verified**: 18-minute Goodsprings run under FalloutWeather8, layer speeds 0 |
+| Realtime Pip-Boy Map stuck up: a play-once clip's time ran past its end | `f24e824` | **verified**: F raises and lowers the map, controls back, Tab opens the Pip-Boy |
+| Keybinder duplicate-controls box at every start: Ar_Find in ar_Null erred | `f24e824` | **verified**: no box in the runs since |
+| DNW's reset rolled ~40 weathers in one frame | `16c9b9d` | **verified**: one roll in the log |
+| Wait after the loading screen: a save's load scripts ran after it | `f2728cb` | **verified**: they finish under the screen; longest frame after it 0.25 s |
+| Lucky 38 day and night tower imposters drawn together: imposters' scripts never ran | `ed71ccb` | **verified**: log shows each hidden at its time of day |
+| Tumbleweeds spinning in place | `3d9a823` | built (none got stuck in the test run) |
 | Everything before 2026-12-02 | notes 1-49 | see the release notes below and the changelog above |
 
 ### Still to do
@@ -196,6 +221,8 @@ saves, frame generation off.
 - **Far mountains flat orange/white**: the haze over far land saturates; Outdoor Fog Distance
   x4 and Volumetric light off do not cure it (Arefu, looking west). Parked 2026-12-03.
 - Field of view showed 95° in some Goodsprings runs against 75° elsewhere; not explained.
+- Testers: blood spray too bright at night, truck metal too bright at night, Goodsprings
+  windmills too bright from a distance; not reproduced yet (screenshots asked for).
 - The FPS counter covers the clock mod's text; an "HP: 0/100" label shows over rocks under the
   crosshair.
 - NVR ImageAdjust and Tonemapping are held back (their values only make sense with NVR's own
