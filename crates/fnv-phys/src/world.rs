@@ -971,6 +971,23 @@ impl PhysWorld {
         n
     }
 
+    /// Slow the spin of a reference's awake wind-blown bodies by at most `rate` radians a
+    /// second each second (the wind's settle, `nvforever::tumble`). Returns how many.
+    pub fn slow_spin(&mut self, form_id: u32, rate: f32, dt: f32) -> usize {
+        let Some(bodies) = self.wind.get(&form_id) else { return 0 };
+        let mut n = 0;
+        for &b in bodies {
+            let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic() && !x.is_sleeping()) else { continue };
+            let w = body.angvel();
+            let l = w.length();
+            if l > 0.0 {
+                body.set_angvel(w * ((l - (rate * dt).max(0.0)).max(0.0) / l), false);
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Strike a reference's dynamic body at `at` with `impulse` (mass × game units per
     /// second), as a shot that hits loose clutter does (combat) [design]: the body nearest
     /// to `at` gains `impulse ÷ mass` of speed, at most `max_dv`, and is turned as a blow
