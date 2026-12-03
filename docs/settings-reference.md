@@ -668,6 +668,61 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `ambient-light`: Ambient light
+
+- On the page: On: a soft light gathered from the surroundings lies over the picture, more where they
+  are bright, with a little more colour in dull tones.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ambient-light-strength`: Ambient light strength
+
+- On the page: How strongly Ambient light glows: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Ambient light is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-wide`: Clarity 2
+
+- On the page: On: a second, wider clarity on the mid tones, so larger shapes read more clearly.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-wide-strength`: Clarity 2 strength
+
+- On the page: How strongly Clarity 2 deepens the mid tones: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity 2 is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `depth-cues`: Depth cues
+
+- On the page: On: what lies below its surroundings is shaded a little, so the edges between near and
+  far shapes read more clearly.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `depth-cues-strength`: Depth cues strength
+
+- On the page: How strongly Depth cues shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Depth cues is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `rework-look`: Whole rework look
+
+- On the page: On: Clarity, Local contrast, Bump detail, Ambient light, Clarity 2 and Depth cues all on;
+  off: all off. Each can still be set on its own. Shows on while all six are on.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
 ## Display › Frame Generation and Latency
 
 ### `frame-generation`: Frame generation
