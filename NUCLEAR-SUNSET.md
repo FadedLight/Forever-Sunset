@@ -53,6 +53,7 @@ NVForever never writes into the game folder, the MO2 folders or `Documents\My Ga
   detail, and a tune file (`nvforever-tune.ini`) that changes them while the game runs.
 - **Bloom on lamps fixed**: bright lights no longer bloom many times too strongly or show a
   grid round them with HDR output.
+- **Launcher**: build `2026.12.03` (release `ns-2026.12.03`); its Update button still installs only this fork's releases.
 - **Debug tools**: the sweep (the game flies itself round an area and checks each spot), live
   shader reload in developer builds, and where the scripts' time goes (`NVF_PLAY_TEST_SCRIPT_TIMES`).
 
