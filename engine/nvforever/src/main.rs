@@ -3334,10 +3334,10 @@ fn sky_follows_game(mut sim: ResMut<nvf_play::sim::SimState>, mut sky: ResMut<sk
         sky.keep_weather_once();
     }
     // The weather lists' gating globals as the scripts set them (VStoryEventHooverDamBattleStarted).
-    for id in sky.gate_globals() {
-        if let Ok(v) = sim.world.global(fnv_sim::FormId(id)) {
-            sky.set_live_global(id, v);
-        }
+    // Read-only first, so `SkyState` is not marked changed in frames without a change.
+    let gates: Vec<(u32, f32)> = sky.gate_globals().into_iter().filter_map(|id| sim.world.global(fnv_sim::FormId(id)).ok().map(|v| (id, v))).collect();
+    if gates.iter().any(|&(id, v)| sky.live_global(id) != Some(v)) {
+        sky.set_live_globals(gates);
     }
     if sky.time_scale > 0.0 || args.still_sky {
         return;

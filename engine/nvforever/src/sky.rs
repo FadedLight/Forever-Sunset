@@ -1097,6 +1097,25 @@ impl SkyState {
         }
     }
 
+    /// A gating global's value as last read from the simulation.
+    pub fn live_global(&self, id: u32) -> Option<f32> {
+        self.live_globals.get(&id).copied()
+    }
+
+    /// Several gating globals as one frame of the simulation has them; the lists are
+    /// looked at once after all of them. Desert Natural Weathers zeroes some fifty
+    /// globals and sets its own back in one handler, and one roll per global showed
+    /// forty weathers in a frame [observed: Nuclear Sunset, 2026-12-03].
+    pub fn set_live_globals(&mut self, values: impl IntoIterator<Item = (u32, f32)>) {
+        let mut changed = false;
+        for (id, v) in values {
+            changed |= self.live_globals.insert(id, v) != Some(v);
+        }
+        if changed {
+            self.follow_climate(!self.clock_seen);
+        }
+    }
+
     /// The list followed now: the region's or the climate's, and its name.
     fn list(&self) -> (&[Choice], String) {
         match self.source {
