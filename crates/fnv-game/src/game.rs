@@ -2175,6 +2175,14 @@ pub struct Game<'a> {
     /// Forms added to form lists at run time.
     pub form_lists: BTreeMap<FormId, Vec<FormId>>,
     pub loaded_cells: BTreeSet<FormId>,
+    /// References the engine draws as imposters (nvforever `imposters.rs`: listed by an
+    /// imposter region the camera stands in, drawn at any distance). Their per-frame blocks
+    /// run as those of references in loaded cells do ([`Game::active_refs`]) [hypothesis:
+    /// the original runs an object script while its reference's 3D is loaded, and an
+    /// imposter's is; Lucky 38 Exterior Remastered swaps its day and night tower imposters
+    /// by their own GameMode blocks, and without them both stood at one spot and
+    /// z-fought]. Set by the engine whenever the drawn set changes; not saved.
+    pub imposter_refs: BTreeSet<FormId>,
     pub(crate) placed_effect_actors: Option<crate::abilities::PlacedEffectActors<'a>>,
     /// Scripted references a script moved (they may have left their authored cell).
     pub moved: BTreeSet<FormId>,
@@ -3345,6 +3353,7 @@ impl<'a> Game<'a> {
             coop_kills: crate::coop_kills::CoopKills::default(),
             form_lists: BTreeMap::new(),
             loaded_cells: BTreeSet::new(),
+            imposter_refs: BTreeSet::new(),
             placed_effect_actors: None,
             moved: BTreeSet::new(),
             teleported: BTreeSet::new(),
@@ -6904,8 +6913,20 @@ impl<'a> Game<'a> {
     /// export: object scripts run even for disabled references; observed: capture job
     /// `od_09a_disabled_ref_script`, a disabled skull's timer kept falling]. OnLoad at a cell
     /// load runs for disabled references too (`Game::set_loaded`).
+    /// Imposters the engine draws ([`Game::imposter_refs`]) run theirs too.
     fn active_refs(&self) -> Vec<FormId> {
-        self.scripted_refs_in(&self.loaded_cells)
+        let mut out = self.scripted_refs_in(&self.loaded_cells);
+        if self.imposter_refs.is_empty() {
+            return out;
+        }
+        let near: BTreeSet<FormId> = out.iter().copied().collect();
+        let far = self.imposter_refs.iter().copied().filter(|r| !near.contains(r) && self.ref_script(*r).is_some() && self.world.peek(*r).is_none_or(|s| !s.deleted()));
+        let before = out.len();
+        out.extend(far);
+        if out.len() != before {
+            out.sort();
+        }
+        out
     }
 
     /// Whether `r` is an actor scripted only through its template: its base has no script
