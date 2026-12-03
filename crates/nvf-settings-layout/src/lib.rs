@@ -179,7 +179,7 @@ pub const SECTIONS: &[Section] = &[
     section("Gameplay", Some("Co-op"), &["coop", "coop-connection", "coop-router-port", "coop-relay", "coop-ask", "name-tags", "name-tag-near", "name-tag-far", "kill-in-conversation"]),
     section("Display", Some("Screen"), &["monitor", "resolution", "hdr-output", "borderless", "split-layout"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate"]),
-    section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength"]),
+    section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength", "ambient-light", "ambient-light-strength", "clarity-wide", "clarity-wide-strength", "depth-cues", "depth-cues-strength", "rework-look"]),
     section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction"]),
     section("Display", Some("Interface"), &["language", "menu-font", "sneak-gauges", "caravan-tips", "dynamic-crosshair", "crosshair-style", "location-load-screens", "ui-scale", "menu-scale"]),
     section("Display", Some("Colours"), &["hud-colour", "hud-red", "hud-green", "hud-blue", "pipboy-colour", "pipboy-red", "pipboy-green", "pipboy-blue"]),
@@ -1112,6 +1112,9 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("clarity-strength", "clarity", "Needs Clarity."),
     ("local-contrast-strength", "local-contrast", "Needs Local Contrast."),
     ("bump-detail-strength", "bump-detail", "Needs Bump Detail."),
+    ("ambient-light-strength", "ambient-light", "Needs Ambient Light."),
+    ("clarity-wide-strength", "clarity-wide", "Needs Clarity 2."),
+    ("depth-cues-strength", "depth-cues", "Needs Depth Cues."),
     ("grass-distance", "grass", "Needs Grass."),
     // #3322: the terrain parallax draws the authored height maps.
     ("terrain-parallax", "authored-materials", "Needs Authored Materials."),

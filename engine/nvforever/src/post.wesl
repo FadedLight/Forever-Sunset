@@ -13,6 +13,8 @@ struct Post {
     extra: vec4<f32>,
     // x: intensity, y: saturation of the picture before the bloom is added (1, 1: none).
     grade: vec4<f32>,
+    // x: ambient light, y: wider clarity, z: depth cues (0: none); w unused (post.rs PostEffects::look).
+    look: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -181,6 +183,68 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let detail = min(l - sum / 16.0, 0.0);
         let goal = max(l + detail * k * (1.0 - smoothstep(0.3, 0.8, l)), 0.0);
         c *= select(1.0, goal / l, l > 1e-4);
+    }
+    let dc = post.look.z;
+    if dc > 0.0 {
+        // Depth cues (Nuclear Sunset fork, own code): the luminance against a small blurred
+        // copy of its surroundings (two rings, 3 and 6 pixels out); a pixel below them is
+        // shaded down and one above them lifted a little less, so the edges between shapes
+        // at different depths read more clearly.
+        var sum = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let a = f32(i) * 0.7853982 + 0.3926991;
+            let d = vec2(cos(a), sin(a));
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 3.0)), vec2(0), dims - 1), 0).rgb);
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 6.0)), vec2(0), dims - 1), 0).rgb);
+        }
+        let l = luminance(c);
+        let d = l - sum / 16.0;
+        let shade = clamp(select(d * 0.5, d, d < 0.0) * dc, -0.08, 0.04);
+        c *= select(1.0, max(l + shade, 0.0) / l, l > 1e-4);
+    }
+    let cw = post.look.y;
+    if cw > 0.0 {
+        // The second clarity (Nuclear Sunset fork, own code): as Clarity over a wider
+        // neighbourhood (rings 10 and 20 pixels out), only darkening, and only on the mid
+        // tones (blended in between a fifth of the way in from 50 and from 205 of 255, in
+        // display terms).
+        var sum = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let a = f32(i) * 0.7853982;
+            let d = vec2(cos(a), sin(a));
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 10.0)), vec2(0), dims - 1), 0).rgb);
+            sum += luminance(textureLoad(source, clamp(p + vec2<i32>(round(d * 20.0)), vec2(0), dims - 1), 0).rgb);
+        }
+        let l = luminance(c);
+        let shown = pow(clamp(l, 0.0, 1.0), 1.0 / 2.2);
+        let mid = smoothstep(0.196, 0.196 + 0.2 * 0.6, shown) * (1.0 - smoothstep(0.804 - 0.2 * 0.6, 0.804, shown));
+        let detail = min(l - sum / 16.0, 0.0);
+        let goal = max(l + detail * cw * mid, 0.0);
+        c *= select(1.0, goal / l, l > 1e-4);
+    }
+    let al = post.look.x;
+    if al > 0.0 {
+        // Ambient light (Nuclear Sunset fork, own code): the light of a wide neighbourhood
+        // (sixteen samples on two rings 24 and 64 pixels out) over a low threshold, laid over
+        // the picture as a screen in its own colour, less where the pixel is bright already;
+        // then a light vibrance that lifts the saturation of the dull colours most.
+        var gather = vec3(0.0);
+        for (var i = 0; i < 8; i++) {
+            let a = f32(i) * 0.7853982 + 0.1963495;
+            let d = vec2(cos(a), sin(a));
+            gather += textureLoad(source, clamp(p + vec2<i32>(round(d * 24.0)), vec2(0), dims - 1), 0).rgb;
+            gather += textureLoad(source, clamp(p + vec2<i32>(round(d * 64.0)), vec2(0), dims - 1), 0).rgb;
+        }
+        gather /= 16.0;
+        let g = luminance(gather);
+        let over = max(g - 0.06, 0.0) / max(g, 1e-4);
+        let light = gather * over * al;
+        let l = luminance(c);
+        c = c + light * (1.0 - smoothstep(0.2, 1.0, l));
+        let hi = max(c.r, max(c.g, c.b));
+        let lo = min(c.r, min(c.g, c.b));
+        let sat = select(0.0, (hi - lo) / hi, hi > 1e-4);
+        c = max(mix(vec3(luminance(c)), c, 1.0 + al * 0.35 * (1.0 - sat)), vec3(0.0));
     }
     if post.extra.w > 0.0 {
         c *= vec3(1.0, 0.4, 0.4);

@@ -1531,7 +1531,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         Setting { key: CLOUDS_KEY, group: GROUP_GRAPHICS, label: "Volumetric clouds (experimental)", note: CLOUDS_NOTE, switches: "--graphics-only", get: |_| false, set: |_, _| {}, slider: None },
         ChoiceList { names: |_| CLOUD_CHOICES.iter().map(|c| (*c).to_string()).collect(), chosen: clouds_chosen, pick: take_clouds, save: clouds_chosen, load: take_clouds, ask_keep: false },
     );
-    let switches: [Switch; 31] = [
+    let switches: [Switch; 35] = [
         (
             "fine-shadows",
             "Longer sun shadows",
@@ -1621,6 +1621,44 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             "--graphics",
             |w| w.resource::<Graphics>().bump_detail,
             |w, on| w.resource_mut::<Graphics>().bump_detail = on,
+        ),
+        (
+            "ambient-light",
+            "Ambient light",
+            "On: a soft light gathered from the surroundings lies over the picture, more where they are bright, with a little more colour in dull tones.",
+            "--graphics",
+            |w| w.resource::<Graphics>().ambient_light,
+            |w, on| w.resource_mut::<Graphics>().ambient_light = on,
+        ),
+        (
+            "clarity-wide",
+            "Clarity 2",
+            "On: a second, wider clarity on the mid tones, so larger shapes read more clearly.",
+            "--graphics",
+            |w| w.resource::<Graphics>().clarity_wide,
+            |w, on| w.resource_mut::<Graphics>().clarity_wide = on,
+        ),
+        (
+            "depth-cues",
+            "Depth cues",
+            "On: what lies below its surroundings is shaded a little, so the edges between near and far shapes read more clearly.",
+            "--graphics",
+            |w| w.resource::<Graphics>().depth_cues,
+            |w, on| w.resource_mut::<Graphics>().depth_cues = on,
+        ),
+        (
+            "rework-look",
+            "Whole rework look",
+            "On: Clarity, Local contrast, Bump detail, Ambient light, Clarity 2 and Depth cues all on; off: all off. Each can still be set on its own.",
+            "--graphics",
+            |w| {
+                let g = w.resource::<Graphics>();
+                g.clarity && g.local_contrast && g.bump_detail && g.ambient_light && g.clarity_wide && g.depth_cues
+            },
+            |w, on| {
+                let mut g = w.resource_mut::<Graphics>();
+                (g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues) = (on, on, on, on, on, on);
+            },
         ),
         (
             "anisotropic",
@@ -1837,12 +1875,15 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
 
 /// The post passes' strength rows, in `PostStrength`'s field order ([`strength_field`]):
 /// key, label and note.
-pub(crate) const POST_STRENGTH_ROWS: [(&str, &str, &str); 5] = [
+pub(crate) const POST_STRENGTH_ROWS: [(&str, &str, &str); 8] = [
     ("bloom-strength", "Bloom strength", "How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%."),
     ("sharpen-strength", "Sharpening strength", "How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%."),
     ("clarity-strength", "Clarity strength", "How strongly Clarity deepens the shade: 100% as tuned, 0% none, up to 200%."),
     ("local-contrast-strength", "Local contrast strength", "How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%."),
     ("bump-detail-strength", "Bump detail strength", "How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%."),
+    ("ambient-light-strength", "Ambient light strength", "How strongly Ambient light glows: 100% as tuned, 0% none, up to 200%."),
+    ("clarity-wide-strength", "Clarity 2 strength", "How strongly Clarity 2 deepens the mid tones: 100% as tuned, 0% none, up to 200%."),
+    ("depth-cues-strength", "Depth cues strength", "How strongly Depth cues shade: 100% as tuned, 0% none, up to 200%."),
 ];
 
 /// Strength row `i`'s slider: the part strength / 2 (0..=1) in steps of 0.025 (5 %), shown as
@@ -1857,17 +1898,17 @@ fn post_strength_slider(i: usize) -> Slider {
                     (|w: &World| strength_field(&w.get_resource::<crate::post::PostStrength>().copied().unwrap_or_default(), $n) / crate::post::STRENGTH_MAX) as fn(&World) -> f32,
                     (|w: &mut World, v: f32| set_strength(w, $n, v * crate::post::STRENGTH_MAX)) as fn(&mut World, f32),
                 ),)*
-                _ => unreachable!("PostStrength has five strengths"),
+                _ => unreachable!("PostStrength has eight strengths"),
             }
         };
     }
-    let (get, set) = parts!(0, 1, 2, 3, 4);
+    let (get, set) = parts!(0, 1, 2, 3, 4, 5, 6, 7);
     Slider { get, set, min: 0.0, step: 0.025, shown: Some(|v| format!("{:.0}%", v * crate::post::STRENGTH_MAX * 100.0)) }
 }
 
 /// `PostStrength`'s field by its index (bloom, sharpen, clarity, local contrast, bump detail).
 fn strength_field(s: &crate::post::PostStrength, i: usize) -> f32 {
-    [s.bloom, s.sharpen, s.clarity, s.local_contrast, s.bump_detail][i]
+    [s.bloom, s.sharpen, s.clarity, s.local_contrast, s.bump_detail, s.ambient_light, s.clarity_wide, s.depth_cues][i]
 }
 
 /// Set `PostStrength`'s field `i` to `v` (to the thousandth, as the INI keeps it).
@@ -1879,7 +1920,10 @@ fn set_strength(w: &mut World, i: usize, v: f32) {
         1 => s.sharpen = v,
         2 => s.clarity = v,
         3 => s.local_contrast = v,
-        _ => s.bump_detail = v,
+        4 => s.bump_detail = v,
+        5 => s.ambient_light = v,
+        6 => s.clarity_wide = v,
+        _ => s.depth_cues = v,
     }
     match w.get_resource_mut::<crate::post::PostStrength>() {
         Some(mut r) => {
@@ -2109,7 +2153,7 @@ fn register_pipeline_waits(app: &mut App) {
     // others.
     for key in [
         "anti-aliasing", "shadow-filter", "upscaler", "upscaler-quality", "ambient-occlusion",
-        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen", "clarity", "local-contrast", "bump-detail",
+        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen", "clarity", "local-contrast", "bump-detail", "ambient-light", "clarity-wide", "depth-cues", "rework-look",
         "light-shafts", "water-reflections", "water-effects", "water-mirror", "sun-shadows", "grade",
         "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "cloud-shadows", "terrain-shadows", "heat-haze", CLOUDS_KEY, VOLUMETRIC_LIGHT_KEY, MESH_BLEND_KEY, "distant-lights",
         // ALC shadows' first point and spot light shadow views specialize their passes.
@@ -3731,6 +3775,10 @@ dlss-model=Preset K
             ("clarity", &["--graphics"]),
             ("local-contrast", &["--graphics"]),
             ("bump-detail", &["--graphics"]),
+            ("ambient-light", &["--graphics"]),
+            ("clarity-wide", &["--graphics"]),
+            ("depth-cues", &["--graphics"]),
+            ("rework-look", &["--graphics"]),
             ("anisotropic", &["--graphics"]),
             (crate::graphics::AUTHORED_MATERIALS_KEY, &["--graphics-only"]),
             (crate::graphics::AUTHORED_REFLECTIONS_KEY, &["--graphics-only"]),

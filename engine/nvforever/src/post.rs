@@ -63,6 +63,22 @@ pub const LOCAL_CONTRAST: f32 = 0.25;
 /// textures read with a little depth (Nuclear Sunset fork; the owner's look runs a bump
 /// mapping pass [observed: its preset's Bumpmapping EMBOSS 0.347, CONTRAST 0.4]; own code).
 pub const BUMP_DETAIL: f32 = 0.347;
+/// Ambient light strength: a soft light gathered from the surroundings and laid over the
+/// picture, more where the surroundings are bright, with a little vibrance (Nuclear Sunset
+/// fork; the owner's look runs AmbientLight [observed: its preset's alInt 2.299, alThreshold
+/// 15, alAdapt 1.014, alAdaptBaseMult 1.446, vibrance on; dirt and lens off]; own code, the
+/// strength here is ours, by eye, for the same kind of glow without ReShade's chain).
+pub const AMBIENT_LIGHT: f32 = 0.35;
+/// The second clarity's strength: the clarity of a wider neighbourhood, only on the mid tones
+/// and only darkening (Nuclear Sunset fork; the owner's look runs a second Clarity pass
+/// [observed: its preset's ClarityStrengthTwo 0.4, ClarityRadiusTwo 3, ClarityOffsetTwo 8,
+/// ClarityDarkIntensityTwo 0.4, ClarityLightIntensityTwo 0, blend-if 50..205]; own code).
+pub const CLARITY_WIDE: f32 = 0.4;
+/// Depth cues strength: shading by how a pixel stands against a blurred copy of its
+/// surroundings, darker where it lies below them, which reads as depth between shapes
+/// (Nuclear Sunset fork; the owner's v1.1 look runs Depth Cues without a depth map [observed:
+/// its preset's Shade_Power 1.0, Spread 1.0, No_Depth_Map 1]; own code).
+pub const DEPTH_CUES: f32 = 0.5;
 
 /// Bloom and sharpening on a camera: x threshold, y knee, z bloom intensity (0 none),
 /// w sharpening (0 none).
@@ -76,6 +92,10 @@ pub struct PostEffects {
     /// The picture's grade before the bloom is added: x intensity, y saturation (1, 1:
     /// none); z, w unused. Set by NVR's Bloom Legacy (`nvr_look.rs`).
     pub grade: Vec4,
+    /// The rework look's other passes (Nuclear Sunset fork): x ambient light
+    /// ([`AMBIENT_LIGHT`]), y the second, wider clarity ([`CLARITY_WIDE`]), z depth cues
+    /// ([`DEPTH_CUES`]); 0 none; w unused.
+    pub look: Vec4,
 }
 
 impl PostEffects {
@@ -90,7 +110,7 @@ impl PostEffects {
         } else {
             (BLOOM_THRESHOLD, BLOOM_KNEE, BLOOM_INTENSITY)
         };
-        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0) }
+        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0), look: Vec4::ZERO }
     }
 
     /// With the clarity pass on or off.
@@ -108,6 +128,17 @@ impl PostEffects {
         self.extra.w = if std::env::var_os("NVF_POST_DEBUG_TINT").is_some() { 1.0 } else { 0.0 };
         self
     }
+
+    /// With the ambient light, the wider clarity and the depth cues on or off.
+    pub fn with_look(mut self, ambient: bool, clarity_wide: bool, depth_cues: bool) -> Self {
+        self.look = Vec4::new(if ambient { AMBIENT_LIGHT } else { 0.0 }, if clarity_wide { CLARITY_WIDE } else { 0.0 }, if depth_cues { DEPTH_CUES } else { 0.0 }, 0.0);
+        self
+    }
+
+    /// Whether any pass of the composite's own is on.
+    pub fn any_look(&self) -> bool {
+        self.extra.x > 0.0 || self.extra.y > 0.0 || self.extra.z > 0.0 || self.extra.w > 0.0 || self.look.x > 0.0 || self.look.y > 0.0 || self.look.z > 0.0
+    }
 }
 
 /// The player's strengths of the enhanced post passes, each a factor on the engine's own
@@ -122,11 +153,14 @@ pub struct PostStrength {
     pub clarity: f32,
     pub local_contrast: f32,
     pub bump_detail: f32,
+    pub ambient_light: f32,
+    pub clarity_wide: f32,
+    pub depth_cues: f32,
 }
 
 impl Default for PostStrength {
     fn default() -> Self {
-        PostStrength { bloom: 1.0, sharpen: 1.0, clarity: 1.0, local_contrast: 1.0, bump_detail: 1.0 }
+        PostStrength { bloom: 1.0, sharpen: 1.0, clarity: 1.0, local_contrast: 1.0, bump_detail: 1.0, ambient_light: 1.0, clarity_wide: 1.0, depth_cues: 1.0 }
     }
 }
 
@@ -144,6 +178,9 @@ impl PostEffects {
         self.extra.x *= f(s.clarity);
         self.extra.y *= f(s.local_contrast);
         self.extra.z *= f(s.bump_detail);
+        self.look.x *= f(s.ambient_light);
+        self.look.y *= f(s.clarity_wide);
+        self.look.z *= f(s.depth_cues);
         self
     }
 }
@@ -233,14 +270,15 @@ pub fn bright_pass(scale: f32) -> f32 {
 #[extract_app(bevy::render::RenderApp)]
 pub struct BrightPass {
     pub params: Vec4,
-    /// Unused here; the same layout as [`PostEffects`] (no clarity, no grade).
+    /// Unused here; the same layout as [`PostEffects`] (no clarity, no grade, no look).
     pub extra: Vec4,
     pub grade: Vec4,
+    pub look: Vec4,
 }
 
 impl Default for BrightPass {
     fn default() -> Self {
-        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0) }
+        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0), look: Vec4::ZERO }
     }
 }
 
@@ -573,7 +611,7 @@ pub(crate) fn post_pass(
     mut bg_cache: Local<PostBindGroupCache>,
 ) {
     let (target, index, effects, pv) = view.into_inner();
-    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.extra.x > 0.0 || effects.extra.y > 0.0 || effects.extra.z > 0.0 || effects.extra.w > 0.0 || effects.grade.x != 1.0 || effects.grade.y != 1.0);
+    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.any_look() || effects.grade.x != 1.0 || effects.grade.y != 1.0);
     // Once a run: what the pass met (a test aid for the Nuclear Sunset fork's look passes).
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {

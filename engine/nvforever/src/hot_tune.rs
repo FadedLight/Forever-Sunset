@@ -10,7 +10,8 @@
 //!
 //! Names (values are factors on the engine's own strength, `1` or `100%` as tuned, `0` none,
 //! up to `2` or `200%`; post.rs `PostStrength`, the same values as the strength sliders):
-//! `bloom`, `sharpen`, `clarity`, `local-contrast`, `bump-detail`. A line that cannot be read
+//! `bloom`, `sharpen`, `clarity`, `local-contrast`, `bump-detail`, `ambient-light`, `clarity-wide`,
+//! `depth-cues`. A line that cannot be read
 //! (no `=`, an unknown name, a value out of form) is skipped with one log line; a name taken out
 //! of the file keeps the value it last had (the slider's).
 
@@ -50,6 +51,9 @@ pub struct Tune {
     pub clarity: Option<f32>,
     pub local_contrast: Option<f32>,
     pub bump_detail: Option<f32>,
+    pub ambient_light: Option<f32>,
+    pub clarity_wide: Option<f32>,
+    pub depth_cues: Option<f32>,
 }
 
 impl Tune {
@@ -60,6 +64,9 @@ impl Tune {
         s.clarity = self.clarity.unwrap_or(s.clarity);
         s.local_contrast = self.local_contrast.unwrap_or(s.local_contrast);
         s.bump_detail = self.bump_detail.unwrap_or(s.bump_detail);
+        s.ambient_light = self.ambient_light.unwrap_or(s.ambient_light);
+        s.clarity_wide = self.clarity_wide.unwrap_or(s.clarity_wide);
+        s.depth_cues = self.depth_cues.unwrap_or(s.depth_cues);
         s
     }
 }
@@ -94,6 +101,9 @@ pub fn parse(text: &str) -> (Tune, Vec<String>) {
             "clarity" => &mut t.clarity,
             "local-contrast" => &mut t.local_contrast,
             "bump-detail" => &mut t.bump_detail,
+            "ambient-light" => &mut t.ambient_light,
+            "clarity-wide" | "clarity-2" | "clarity2" => &mut t.clarity_wide,
+            "depth-cues" => &mut t.depth_cues,
             _ => {
                 bad.push(format!("line {}: unknown name `{}`", n + 1, k.trim()));
                 continue;

@@ -124,7 +124,7 @@ pub fn steps(key: &str) -> Option<Vec<String>> {
         "volumetric-light-strength" => Some((0..21).map(|i| format!("{}%", 10 * i)).collect()),
         // The post passes' strengths, 0 % to 200 % in steps of 5 (engine settings.rs
         // `post_strength_slider`: the stored part is strength / 2).
-        "bloom-strength" | "sharpen-strength" | "clarity-strength" | "local-contrast-strength" | "bump-detail-strength" => {
+        "bloom-strength" | "sharpen-strength" | "clarity-strength" | "local-contrast-strength" | "bump-detail-strength" | "ambient-light-strength" | "clarity-wide-strength" | "depth-cues-strength" => {
             Some((0..41).map(|i| format!("{}%", 5 * i)).collect())
         }
         // The Custom difficulty's three: 50-300% in steps of 5 (nvf-play difficulty.rs).

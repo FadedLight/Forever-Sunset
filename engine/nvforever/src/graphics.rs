@@ -198,6 +198,10 @@ pub struct Graphics {
     /// Local contrast and bump detail (Nuclear Sunset fork, `post.rs`).
     pub local_contrast: bool,
     pub bump_detail: bool,
+    /// Ambient light, the wider clarity and depth cues (Nuclear Sunset fork, `post.rs`).
+    pub ambient_light: bool,
+    pub clarity_wide: bool,
+    pub depth_cues: bool,
     pub anisotropic: bool,
     pub screen_aa: ScreenAa,
     /// The requested temporal upscaler (`upscaler.rs`), the one setting for FSR and DLSS. What
@@ -365,6 +369,9 @@ impl Graphics {
             clarity: on,
             local_contrast: on,
             bump_detail: on,
+            ambient_light: on,
+            clarity_wide: on,
+            depth_cues: on,
             anisotropic: on,
             // Anti-aliasing after the picture is the other choice to multisampling, not
             // part of the enhanced look: temporal softens textures while the view moves,
@@ -440,6 +447,9 @@ impl Graphics {
             "clarity" => &mut self.clarity,
             "local-contrast" => &mut self.local_contrast,
             "bump-detail" => &mut self.bump_detail,
+            "ambient-light" => &mut self.ambient_light,
+            "clarity-wide" => &mut self.clarity_wide,
+            "depth-cues" => &mut self.depth_cues,
             "anisotropic" => &mut self.anisotropic,
             "light-shafts" => &mut self.light_shafts,
             "water-reflections" => &mut self.water_reflections,
@@ -1188,9 +1198,9 @@ fn apply(
             e.remove::<AmbientOcclusion>();
         }
         // FSR already runs its own RCAS sharpening; do not sharpen the picture twice.
-        if g.bloom || g.clarity || g.local_contrast || g.bump_detail || (g.sharpen && fsr.is_none()) {
-            e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail).scaled(&strength));
-            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}; strengths {strength:?}", g.bloom, g.sharpen && fsr.is_none(), g.clarity, g.local_contrast, g.bump_detail);
+        if g.bloom || g.clarity || g.local_contrast || g.bump_detail || g.ambient_light || g.clarity_wide || g.depth_cues || (g.sharpen && fsr.is_none()) {
+            e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail).with_look(g.ambient_light, g.clarity_wide, g.depth_cues).scaled(&strength));
+            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}, ambient light {}, wide clarity {}, depth cues {}; strengths {strength:?}", g.bloom, g.sharpen && fsr.is_none(), g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues);
         } else {
             e.remove::<PostEffects>();
         }
