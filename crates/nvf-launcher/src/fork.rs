@@ -39,7 +39,8 @@ mod tests {
         assert_eq!(version_of_tag("ns-2026.11.27"), "2026.11.27");
         assert_eq!(version_of_tag("v0.8.1"), "0.8.1");
         assert!(crate::news::is_newer(version_of_tag("ns-2026.11.27.2"), "2026.11.27"));
-        assert!(crate::news::is_newer(version_of_tag("ns-2026.12.2"), BUILD));
+        // A later build than this one, whatever BUILD is raised to.
+        assert!(crate::news::is_newer(version_of_tag("ns-2099.1.1"), BUILD));
         // The first two fork releases used a letter; they read as older than any later one.
         assert!(!crate::news::is_newer(version_of_tag("ns-2026.11.25b"), BUILD));
     }
