@@ -95,6 +95,17 @@ impl Game<'_> {
 /// any other form makes `count` references [hypothesis]. A leveled actor list is placed
 /// as the list itself (resolving it into an actor is Layer 6 actor spawning). Returns
 /// the last reference made.
+impl Game<'_> {
+    /// The test room's shelves (nvf-play `test_room`): one reference of `base`, made as
+    /// PlaceAtMe makes one, at a given place in `cell`, turned to `heading` (radians)
+    /// [design: Light, 2026-12-04, a room with every item to pick up and test].
+    pub fn place_for_test_room(&mut self, base: FormId, cell: Option<FormId>, pos: [f32; 3], heading: f32) -> Result<FormId, String> {
+        let r = self.place_scene_base(base, cell, pos, [0.0, 0.0, heading], 1)?;
+        note_created(self, r);
+        Ok(r)
+    }
+}
+
 pub fn place_at_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let at = ctx.subject_or_player();
     let base = a.form(0)?;

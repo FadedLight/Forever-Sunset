@@ -526,9 +526,15 @@ fn script_lines(mut c: ResMut<Console>, mut script: Option<ResMut<crate::script:
 }
 
 /// The bug hunter's lines (`crate::bug_hunt`).
-fn hunt_lines(mut c: ResMut<Console>, mut h: ResMut<crate::bug_hunt::BugHunt>) {
+fn hunt_lines(mut c: ResMut<Console>, mut h: ResMut<crate::bug_hunt::BugHunt>, room: Option<ResMut<crate::test_room::TestRoom>>) {
     for line in std::mem::take(&mut h.out) {
         c.print(line);
+    }
+    // The test room's lines too (`crate::test_room`).
+    if let Some(mut room) = room {
+        for line in std::mem::take(&mut room.out) {
+            c.print(line);
+        }
     }
 }
 
@@ -558,7 +564,7 @@ fn typing(
     (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::poker::OpenPoker>, Option<Res<crate::Location>>),
     (mut saves, mut loads, save_cfg, mut save_log): (MessageWriter<crate::save::SaveRequest>, MessageWriter<crate::save::LoadRequest>, Res<crate::save::SaveConfig>, ResMut<crate::save::SaveLog>),
     (pipboy, data, player): (Option<Res<crate::pipboy::data::DataState>>, Option<Res<nvf_assets::GameData>>, Option<Res<crate::player::Player>>),
-    (mut view, mut editor, mut hunt): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, ResMut<crate::bug_hunt::BugHunt>),
+    (mut view, mut editor, mut hunt, mut room): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, ResMut<crate::bug_hunt::BugHunt>, ResMut<crate::test_room::TestRoom>),
 ) {
     let typed: Vec<KeyboardInput> = typed.read().filter(|e| switching.as_ref().is_none_or(|s| s.allows(e))).cloned().collect();
     if !c.open {
@@ -878,6 +884,10 @@ fn typing(
                     hunt.asked.push(a);
                 }
                 Err(e) => c.print(format!("{e}; bughunt [radius] | notes [radius] | show | off")),
+            },
+            "testroom" => match crate::test_room::Ask::parse(rest) {
+                Ok(a) => room.asked.push(a),
+                Err(e) => c.print(format!("{e}; testroom [weapons|armor|aid|ammo|misc|books|keys|notes|mods|all] [page] | find <text> [page] | clear | shell <cell>")),
             },
             "click" => {
                 let xy: Vec<f32> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
