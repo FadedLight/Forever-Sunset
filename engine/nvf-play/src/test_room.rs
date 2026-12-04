@@ -9,11 +9,12 @@
 //!   `weapons 1`): go there if not there, then lay out that page.
 //! - `testroom find <text> [page]`: items whose name or Editor ID holds the text.
 //! - `testroom clear`: take the laid-out items away.
-//! - `testroom shell <cell>`: the interior to use (Editor ID; default [`DEFAULT_SHELL`]).
+//! - `testroom shell <cell>`: lay pages out in that interior (Editor ID), going there
+//!   first; without one, a page is laid out where the player stands, on the ground there.
 //!
-//! The room is borrowed: FalloutNV.esm's `TestDance` ("Mentats Test Level", 10 references)
-//! by default [observed: `fnvtool world cells` over Light's load order, 2026-12-04;
-//! hypothesis: it has a floor wide enough]. Another can be chosen with `testroom shell`.
+//! [`DEFAULT_SHELL`], FalloutNV.esm's `TestDance` ("Mentats Test Level"), has no floor
+//! [observed: Light, 2026-12-04, the items fell and he floated], so no shell is chosen
+//! by default; it stays named for `testroom shell`'s help.
 
 use bevy::prelude::*;
 use fnv_sim::forms::BaseData;
@@ -154,8 +155,10 @@ fn room(
     loading: Option<Res<crate::loading::Loading>>,
     mut travel: MessageWriter<crate::loading::TravelRequest>,
 ) {
-    let shell_name = r.shell.clone().unwrap_or_else(|| DEFAULT_SHELL.to_string());
-    let shell = sim.refs.cell_edids.get(&shell_name.to_ascii_lowercase()).copied();
+    // No shell chosen: the page is laid out where the player stands, on whatever ground
+    // is there [observed: Light, 2026-12-04, TestDance has no floor; the items fell].
+    let shell_name = r.shell.clone();
+    let shell = shell_name.as_ref().and_then(|n| sim.refs.cell_edids.get(&n.to_ascii_lowercase()).copied());
     for ask in std::mem::take(&mut r.asked) {
         match ask {
             Ask::Shell(name) => {
@@ -171,35 +174,35 @@ fn room(
                 r.out.push(format!("Test room: {n} item(s) taken away"));
             }
             Ask::Go { filter, page } => {
-                let Some(cell) = shell else {
-                    r.out.push(format!("Test room: no cell named {shell_name} in this load order; testroom shell <cell>"));
-                    continue;
-                };
-                if loc.as_deref().and_then(|l| l.interior) != Some(cell.0) {
-                    let Some(at) = crate::player::safe::cell_spot(sim.refs, cell.0) else {
-                        r.out.push(format!("Test room: {shell_name} has no marker or door to arrive at"));
-                        continue;
-                    };
-                    travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: at.feet, heading_deg: at.heading.to_degrees(), pitch_deg: None }));
-                    r.out.push(format!("Test room: going to {shell_name}"));
+                if let (Some(cell), Some(name)) = (shell, shell_name.as_deref()) {
+                    if loc.as_deref().and_then(|l| l.interior) != Some(cell.0) {
+                        let Some(at) = crate::player::safe::cell_spot(sim.refs, cell.0) else {
+                            r.out.push(format!("Test room: {name} has no marker or door to arrive at"));
+                            continue;
+                        };
+                        travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: at.feet, heading_deg: at.heading.to_degrees(), pitch_deg: None }));
+                        r.out.push(format!("Test room: going to {name}"));
+                    }
                 }
                 r.pending = Some((filter, page));
             }
         }
     }
     // Lay the page out once the player stands in the room.
-    let ready = shell.is_some_and(|c| loc.as_deref().and_then(|l| l.interior) == Some(c.0)) && !loading.as_deref().is_some_and(|l| l.active());
+    let arrived = shell.is_none_or(|c| loc.as_deref().and_then(|l| l.interior) == Some(c.0));
+    let ready = arrived && !loading.as_deref().is_some_and(|l| l.active());
     let (Some((filter, page)), true, Some(p)) = (r.pending.clone(), ready, player.as_deref()) else { return };
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     r.pending = None;
     let (feet, heading) = (p.feet, p.heading);
     let (items, total) = page_items(&sim, &filter, page);
-    let cell = shell;
     let gone = std::mem::take(&mut r.placed);
     let (placed, failed) = crate::script::with_world(rt, &mut sim, |rt| {
         for g in gone {
             let _ = rt.game.world.set_enabled(g, false);
         }
+        // The player's own cell: the shell, or wherever they stand.
+        let cell = rt.game.world.get(FormId::PLAYER_REF).ok().and_then(|s| s.cell).or(shell);
         let (mut placed, mut failed) = (Vec::new(), 0usize);
         for (i, base) in items.iter().enumerate() {
             match rt.game.place_for_test_room(*base, cell, spot(feet, heading, i), heading) {
