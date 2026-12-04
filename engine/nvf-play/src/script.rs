@@ -519,6 +519,16 @@ pub fn engine_menu_closed(script: Option<&mut ScriptState>, mode: Mode) {
     }
 }
 
+/// The Script Runner files the player does not want run: `script-runner-skip.txt` beside
+/// NVForever's settings file, one file name per line, `;` or `#` starting a comment line
+/// (`fnv_game::script_runner::SrState::skip`). Missing: none.
+fn script_runner_skip() -> Vec<String> {
+    let Some(path) = fnv_install::EngineHome::user().map(|h| h.config_file().with_file_name("script-runner-skip.txt")) else { return Vec::new() };
+    std::fs::read_to_string(path)
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';') && !l.starts_with('#')).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 /// JIP's Script Runner files of a moment (`fnv_game::script_runner`), in the played world;
 /// each file's outcome in the log.
 fn script_runner(rt: &mut Runtime, sim: &mut SimState, m: Moment) {
@@ -728,6 +738,11 @@ impl Runtime {
         // same interval when they start).
         let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(PACKAGE_INTERVAL), ..GameConfig::default() };
         let mut game = Game::new(data, World::new(sim.forms, sim.refs, sim.world.config()), cfg);
+        let skip = script_runner_skip();
+        if !skip.is_empty() {
+            info!("script runner: the player's skip list: {}", skip.join(", "));
+            Game::set_script_runner_skip(skip);
+        }
         if let Some(tweaks) = tweaks {
             game.bind_stewie_stat_settings(tweaks);
         }
