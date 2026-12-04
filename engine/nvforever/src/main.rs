@@ -1188,7 +1188,21 @@ fn lodgen_job(args: &Args, world: &WorldData, game: &GameData) -> Result<lodgen:
     let params = lodgen::GenParams { res, step, tile: args.terrain_tile };
     let world_name = world.index.worldspaces[&world.world].edid.clone().unwrap_or_default();
     let cache = fnv_install::EngineHome::user().map(|home| {
-        let (key, manifest) = lodgen::cache_key(&params, &world_name, args.data(), &args.plugins);
+        // The plugins where the start opened them: with --mo2, the profile's mod folders
+        // from the highest priority down, as `open_plugins` is given them below.
+        let data_dir = args.data();
+        let roots: Vec<std::path::PathBuf> = args
+            .mo2
+            .as_ref()
+            .and_then(|i| fnv_install::mo2::Layout::open(i, args.profile.as_deref()).ok())
+            .map(|l| {
+                let mut r = l.mod_roots();
+                r.reverse();
+                r
+            })
+            .unwrap_or_default();
+        let locate = |p: &str| Some(fnv_install::plugins::plugin_path_in(data_dir, &roots, p)).filter(|f| f.is_file()).or_else(|| game.vfs.loose_path(p));
+        let (key, manifest) = lodgen::cache_key_with(&params, &world_name, &args.plugins, &locate);
         let dir = home.cache().join("lod").join(world_name.to_ascii_lowercase()).join(key);
         info!("generated LOD cache: {}", dir.display());
         lodgen::GenCache { dir, manifest, game: fnv_install::GameInstall::open(args.data()).ok() }

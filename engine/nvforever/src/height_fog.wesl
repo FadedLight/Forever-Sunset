@@ -48,12 +48,19 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let dims = vec2<i32>(textureDimensions(depth));
     let q = clamp(vec2<i32>(in.uv * vec2<f32>(dims)), vec2(0), dims - 1);
     let d = textureLoad(depth, q, 0);
-    // The sky (nothing drawn, or the sky dome) keeps its own colour.
-    if d <= 0.0 || fog.eye.w / d > fog.shape.w {
+    // The sky (nothing drawn, or the sky dome) keeps its own colour. The dome is told
+    // from land by the distance from the eye, not the depth along the view axis: a point
+    // at one distance has a smaller view depth towards the screen's edge, so a depth cut
+    // swept across far hills as the camera turned [observed: Light, 2026-12-04, distant
+    // clipping when the camera moves].
+    if d <= 0.0 {
         return src;
     }
     let w = fog.world_from_clip * vec4(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0, d, 1.0);
     let p = w.xyz / w.w;
+    if length(p - fog.eye.xyz) > fog.shape.w {
+        return src;
+    }
     let t = exp(-optical_depth(p));
     let ray = normalize(p - fog.eye.xyz);
     // A soft lobe around the sun.
