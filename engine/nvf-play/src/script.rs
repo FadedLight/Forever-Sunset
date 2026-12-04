@@ -3012,10 +3012,38 @@ pub(crate) fn run_scripts(
     rt.game.hud.sync_corner_queue(corner.total());
 }
 
+/// Game seconds a script's Pip-Boy lock (DisablePlayerControls, the Pip-Boy group) may
+/// hold outside a story scene before it is let go [design: Light, 2026-12-04, the
+/// Pip-Boy would not open; observed in his log: "Pip-Boy disabled by scripts" for
+/// minutes. B42 Inject turns the Pip-Boy off for an item's animation and on again only
+/// when that animation's detach event comes; one that never comes left it off].
+const PIPBOY_LOCK_LIMIT: f64 = 60.0;
+
+/// Self-fix: let go of a Pip-Boy lock held past [`PIPBOY_LOCK_LIMIT`] that no story
+/// scene holds (`Game::story_locked`), logged once per release.
+fn release_stale_pipboy_lock(script: &mut ScriptState, since: &mut Option<f64>) {
+    const PIPBOY: usize = 1;
+    let Some(rt) = script.rt.as_mut() else { return };
+    let g = &mut rt.game;
+    if !g.player.controls_disabled[PIPBOY] || g.story_locked[PIPBOY] || g.dialogue.is_some() {
+        *since = None;
+        return;
+    }
+    let start = *since.get_or_insert(g.time);
+    if g.time - start < PIPBOY_LOCK_LIMIT {
+        return;
+    }
+    let by = g.player.controls_disabled_by.as_ref().map_or_else(|| "an unknown script".to_string(), |c| c.unit.to_string());
+    info!("self-fix: the Pip-Boy was held off by {by} for {:.0} s outside a scene: let go", g.time - start);
+    g.player.controls_disabled[PIPBOY] = false;
+    *since = None;
+}
+
 /// The control groups scripts turned off or on this frame reach the player's controls
 /// (`control::ControlLocks`; the next frame's input obeys them), the log and the trace
 /// (a `controls` line with the groups now disabled).
-fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, mut stats: ResMut<crate::control::LockStats>) {
+fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, mut stats: ResMut<crate::control::LockStats>, mut pipboy_since: Local<Option<f64>>) {
+    release_stale_pipboy_lock(&mut script, &mut pipboy_since);
     let now = script.locks();
     if *locks == now {
         return;
@@ -3038,7 +3066,9 @@ fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, 
     if names.is_empty() {
         info!("player controls: all enabled");
     } else {
-        info!("player controls: {} disabled by scripts", names.join(", "));
+        // Who holds them, so a lock that never lets go can be traced to its script.
+        let by = script.rt.as_ref().and_then(|rt| rt.game.player.controls_disabled_by.as_ref()).map_or_else(String::new, |c| format!(" (last: {})", c.unit));
+        info!("player controls: {} disabled by scripts{by}", names.join(", "));
     }
     script.trace_note(serde_json::json!({"kind": "controls", "disabled": names}));
 }

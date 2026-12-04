@@ -121,7 +121,7 @@ fn follow(
     if sky.interior.is_none() {
         let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
         // The Outdoor Fog Distance tweak spreads this fog as it does the game's.
-        let spread = if sky.fog_override.is_some() { 1.0 } else { tweaks.as_deref().map_or(1.0, |t| t.outdoor_fog_distance).clamp(1.0, 4.0) };
+        let spread = if sky.fog_override.is_some() { 1.0 } else { tweaks.as_deref().map_or(1.0, |t| t.outdoor_fog_distance).clamp(1.0, nvf_play::tweaks::FOG_OFF) };
         if let Some((_, far, strength)) = range {
             a = density(far * spread, strength, amount);
         }

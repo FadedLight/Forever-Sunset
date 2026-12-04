@@ -347,6 +347,13 @@ pub enum AiEvent {
     /// [`LEAD_STUCK_SECONDS`] (a rail, furniture, a step in the way): the actor talks
     /// where the player stands, `left` units short of the point.
     LeadStuck { package: FormId, left: f32 },
+    /// The watchdog ([`Ai::watchdog`]) found the actor making no way to its package's
+    /// place for [`WATCH_SECONDS`] and fixed it: `again` false, its way planned again;
+    /// true, its package chosen again as ResetAI does.
+    SelfFix { package: FormId, again: bool, stuck_for: f32 },
+    /// The actor its package goes to is gone (disabled, deleted, dead): the package is
+    /// set aside for [`GONE_BLOCK_HOURS`] and the next one chosen.
+    TargetGone { package: FormId, target: FormId },
     /// A script's StartConversation sent it to the player (`Game::walk_up_greet`): it sets
     /// off, `away` units from the player, a way of `length` units.
     WalkUp { away: Option<f32>, length: f32 },
@@ -604,6 +611,16 @@ const REPLAN_SECONDS: f64 = 0.5;
 /// (`Ai::chase_moved_reference`) [design: each plan is a route search].
 const CHASE_REPLAN_SECONDS: f64 = 2.0;
 
+/// Game hours a package whose target actor is gone (disabled, deleted, dead) is set
+/// aside for (`Ai::chase_moved_reference`) [design: long enough not to be chosen again
+/// at once; a script that enables the actor again is answered within the hour].
+pub const GONE_BLOCK_HOURS: f32 = 1.0;
+
+/// Whether `r` cannot be gone to: disabled, deleted or dead.
+fn target_gone(game: &Game, r: FormId) -> bool {
+    !game.present(r) || game.extra.get(&r).is_some_and(|e| e.dead)
+}
+
 /// A walking actor is asked by the next door of its way when that door is within this
 /// many units beyond the step it takes (`fnv_game::npc_doors`) [design].
 const DOOR_ASK_MARGIN: f32 = 96.0;
@@ -834,7 +851,29 @@ pub struct Ai {
     /// `Ai::plan` chose, any other at the calm walk until it is planned again, whatever
     /// gait it stood in before the save [design].
     stalled: BTreeMap<FormId, Stall>,
+    /// The watchdog's view of each actor on its way ([`Ai::watchdog`]).
+    watch: BTreeMap<FormId, Watch>,
 }
+
+/// What the watchdog last saw of an actor ([`Ai::watchdog`]): its package, how far it
+/// had walked in all and since when it has walked no further, and the fixes tried.
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+    package: FormId,
+    travelled: f32,
+    since: f64,
+    tries: u8,
+}
+
+/// Game seconds without [`WATCH_PROGRESS`] units walked before the watchdog steps in
+/// [design: long enough for doors, a turn, a short wait; the original has no such
+/// rule documented].
+pub const WATCH_SECONDS: f64 = 15.0;
+/// How far an actor must walk to count as getting on, game units.
+const WATCH_PROGRESS: f32 = 64.0;
+/// Fixes the watchdog tries for one package before it leaves the actor be: the way
+/// planned again, then the package chosen again (twice).
+const WATCH_TRIES: u8 = 3;
 
 /// A walk standing at speeds of 0 ([`Ai::stalled`]): which of its actor's speeds it goes at
 /// ([`gait_speeds`]: 0 calm walk, 1 calm run, 2 alert walk, 3 alert run), its share of that
@@ -989,7 +1028,7 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), lead_progress: BTreeMap::new(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), lead_progress: BTreeMap::new(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new(), watch: BTreeMap::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -1862,6 +1901,9 @@ impl Ai {
     /// ([`Ai::publish_phase`]).
     pub(crate) fn step_actor(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32, open: &mut dyn Mover, quiet: bool) {
         self.step_actor_inner(game, nav, actor, dt, open, quiet);
+        if !quiet && self.agents.contains_key(&actor) {
+            self.watchdog(game, nav, actor);
+        }
         // A walk ended or set aside: the door it was coming up to is behind it too
         // ([`Ai::ask_door`]).
         if let Some(a) = self.agents.get_mut(&actor).filter(|a| a.activity != Activity::Travelling) {
@@ -1870,6 +1912,71 @@ impl Ai {
             }
         }
         self.publish_phase(game, actor);
+    }
+
+    /// The self-fix watchdog: an actor in the high process whose package sends it to a
+    /// place ([`Goal::Near`], [`Goal::Inside`]) and who is not there, yet has walked no
+    /// more than [`WATCH_PROGRESS`] units in [`WATCH_SECONDS`], is stuck: wedged on
+    /// furniture, its way lost, or at the end of a way that stopped short (Lucas Simms
+    /// before `Ai::moved_reference`). First its way is planned again; still stuck, its
+    /// package is chosen again as ResetAI does; after [`WATCH_TRIES`] fixes it is left be
+    /// until its package changes. Each fix is logged ([`AiEvent::SelfFix`]). Actors doing
+    /// something of their own (talking, a chat, a search, a sandbox, furniture, a patrol
+    /// wait, an errand, a weapon use, following) are left to it [design: Light,
+    /// 2026-12-04, "can self fix itself"].
+    fn watchdog(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        let a = &self.agents[&actor];
+        let busy = a.chat.is_some()
+            || a.search.is_some()
+            || a.talk.is_some()
+            || a.errand.is_some()
+            || a.sandbox.is_some()
+            || a.using.is_some()
+            || a.wait_until.is_some()
+            || a.backing.is_some()
+            || a.walk_up.is_some()
+            || a.weapon_order.is_some()
+            || a.rooted
+            || self.low.contains_key(&actor)
+            || self.restrained.contains(&actor)
+            || game.waits(actor);
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        let to = match (&a.package, &a.goal) {
+            (Some(_), Some(g @ (Goal::Near { .. } | Goal::Inside { .. }))) if !busy => self.way_to(feet, g),
+            _ => None,
+        };
+        let (Some(package), Some(to)) = (a.package, to) else {
+            self.watch.remove(&actor);
+            return;
+        };
+        let travelled = a.walker.travelled;
+        let now = game.time;
+        let w = self.watch.entry(actor).or_insert(Watch { package, travelled, since: now, tries: 0 });
+        if w.package != package {
+            *w = Watch { package, travelled, since: now, tries: 0 };
+            return;
+        }
+        if travelled - w.travelled > WATCH_PROGRESS {
+            (w.travelled, w.since) = (travelled, now);
+            return;
+        }
+        if now - w.since < WATCH_SECONDS || w.tries >= WATCH_TRIES {
+            return;
+        }
+        let stuck_for = (now - w.since) as f32;
+        w.tries += 1;
+        (w.travelled, w.since) = (travelled, now);
+        let again = w.tries > 1;
+        self.log(game, actor, AiEvent::SelfFix { package, again, stuck_for });
+        if again {
+            let e = game.extra.entry(actor).or_default();
+            e.package_goal_met = false;
+            e.package_blocked.clear();
+            e.ai_reset = true;
+            game.evaluate_package(actor);
+        } else {
+            self.plan(game, nav, actor, package, to, None);
+        }
     }
 
     /// Tell the game what `actor` does within its package (`fnv_game::ai::AiPhase`), for
@@ -3767,19 +3874,26 @@ impl Ai {
         self.settle(game, actor);
     }
 
-    /// A Travel package whose location is near an actor (not the player, whose
-    /// packages are Follow's and Dialogue's own): where that actor is now, when it is
-    /// [`REPLAN_DISTANCE`] or more from where the way was planned to, with the package
-    /// and the location's radius. The way to an actor was planned once, to where it stood
+    /// The actor a package goes to near (not the player, whose
+    /// packages are Follow's and Dialogue's own): the package, that actor, the place the
+    /// way was planned to and the location's radius (moved: [`Ai::moved_reference`]);
+    /// the way to an actor was planned once, to where it stood
     /// when the package began: Lucas Simms's MS11SimmsBattleTravel ("near MisterBurkeRef,
     /// 200") ran to where Mister Burke had been, and Burke, sent back to Moriarty's by
     /// MS11BurkeBattle, was gone from there; Simms stood at the end of the way with his
     /// package's conditions still true and never reached him [the owner, 2026-12-03,
     /// Megaton; hypothesis: the original's travel to an actor follows the actor].
-    fn moved_reference(&self, game: &Game, actor: FormId) -> Option<(FormId, Place, f32)> {
+    fn followed_actor(&self, game: &Game, actor: FormId) -> Option<(FormId, FormId, Place, f32)> {
         let a = &self.agents[&actor];
         let package = a.package?;
-        if game.package_def(&package)?.ty != PackageType::Travel {
+        // Every package that goes to near an actor follows that actor, not Travel only
+        // [design: Light, 2026-12-04, self-fix plan item 2; hypothesis for the original].
+        // Sandbox and Wander keep the area chosen when they began; a Guard remaining near
+        // its reference has its own rule (`goal::resolve`).
+        let def = game.package_def(&package)?;
+        let follows = matches!(def.ty, PackageType::Travel | PackageType::Escort | PackageType::Accompany | PackageType::Find | PackageType::UseItemAt)
+            || def.ty == PackageType::Guard && !def.remain_near_reference();
+        if !follows {
             return None;
         }
         let Some(Goal::Near { place, radius, reference: Some(r) }) = a.goal.clone() else { return None };
@@ -3788,15 +3902,37 @@ impl Ai {
         if !is_actor {
             return None;
         }
-        let now = goal::place_of_ref(game, r).filter(|_| game.present(r) && !game.extra.get(&r).is_some_and(|e| e.dead))?;
+        Some((package, r, place, radius))
+    }
+
+    /// The actor `actor`'s package goes to ([`Ai::followed_actor`]) when it has moved
+    /// [`REPLAN_DISTANCE`] or more from where the way was planned to: the package, where
+    /// that actor is now and the location's radius.
+    fn moved_reference(&self, game: &Game, actor: FormId) -> Option<(FormId, Place, f32)> {
+        let (package, r, place, radius) = self.followed_actor(game, actor)?;
+        let now = goal::place_of_ref(game, r).filter(|_| !target_gone(game, r))?;
         let moved = now.space != place.space || goal::dist(now.pos, place.pos) > REPLAN_DISTANCE;
         moved.then_some((package, now, radius))
     }
 
     /// On the way to an actor that moves ([`Ai::moved_reference`]): the way is planned
-    /// again to where it is now, at most every [`CHASE_REPLAN_SECONDS`].
+    /// again to where it is now, at most every [`CHASE_REPLAN_SECONDS`]. An actor that is
+    /// gone (disabled, deleted, dead) cannot be gone to: the package is set aside for
+    /// [`GONE_BLOCK_HOURS`] and the next one chosen, logged ([`AiEvent::TargetGone`])
+    /// [design: Light, 2026-12-04, self-fix plan item 3; hypothesis for the original].
     fn chase_moved_reference(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
         if game.time - self.agents[&actor].trip_started < CHASE_REPLAN_SECONDS {
+            return;
+        }
+        if let Some((package, target, _, _)) = self.followed_actor(game, actor).filter(|(_, r, _, _)| target_gone(game, *r)) {
+            self.log(game, actor, AiEvent::TargetGone { package, target });
+            game.block_package(actor, package, GONE_BLOCK_HOURS);
+            // A package a script gave (TravelToRef and the like) is kept by the block:
+            // its trip ends where the actor stands, as if there.
+            if game.extra.get(&actor).and_then(|e| e.current_package) == Some(package) {
+                self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
+                game.package_goal_met(actor);
+            }
             return;
         }
         if let Some((package, now, _)) = self.moved_reference(game, actor) {

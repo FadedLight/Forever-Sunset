@@ -7542,3 +7542,46 @@ fn reachable_alert_search_restarts_when_noticed_alarm_stays_active() {
     assert_eq!(s.game.awareness.state(actor), State::Alert);
     assert!(!matches!(s.ai.agents[&actor].search, Some(fnv_ai::alert::Search::Waiting { .. })));
 }
+
+/// The self-fix watchdog (`Ai::watchdog`): a traveller held where it stands (`NoProgress`)
+/// past `WATCH_SECONDS` has its way planned again, then its package chosen again, and
+/// after three fixes it is left be. Each fix is one `SelfFix` event.
+#[test]
+fn a_stuck_traveller_is_fixed_by_the_watchdog_then_left_be() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TRAVEL]);
+    let actor = FormId(R_TRAVEL);
+    s.run(1.0);
+    assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling);
+    let fixes = |s: &Sim| s.events(R_TRAVEL).iter().filter_map(|e| match e { AiEvent::SelfFix { again, .. } => Some(*again), _ => None }).collect::<Vec<_>>();
+    let held = |s: &mut Sim, seconds: f64| {
+        for _ in 0..(seconds * 2.0) as usize {
+            s.game.tick();
+            s.ai.update_moved(&mut s.game, &s.nav, 0.5, &mut NoProgress);
+        }
+    };
+    held(&mut s, fnv_ai::carry::WATCH_SECONDS - 2.0);
+    assert!(fixes(&s).is_empty(), "too soon: {:?}", s.events(R_TRAVEL));
+    held(&mut s, 4.0);
+    assert_eq!(fixes(&s), [false], "first the way planned again");
+    held(&mut s, fnv_ai::carry::WATCH_SECONDS * 4.0);
+    assert_eq!(fixes(&s), [false, true, true], "then the package chosen again, twice, then left be");
+}
+
+/// Self-fix plan item 3 (`Ai::chase_moved_reference`): on its way to an actor that is
+/// then disabled, the traveller sets its package aside (one `TargetGone`) instead of
+/// walking to where that actor stood.
+#[test]
+fn a_package_whose_target_actor_is_gone_is_set_aside() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_LONER]);
+    let ctx = fnv_game::game::RunCtx { self_ref: Some(FormId(R_LONER)), ..Default::default() };
+    s.game.run_query("Begin Function { }\nTravelToRef TravellerRef 0\nEnd\n", ctx).unwrap();
+    s.run(1.0);
+    assert_eq!(s.ai.agents[&FormId(R_LONER)].activity, Activity::Travelling, "{:?}", s.events(R_LONER));
+    s.game.run_query("Begin Function { }\nTravellerRef.Disable\nEnd\n", Default::default()).unwrap();
+    s.run(3.0);
+    let gone = s.events(R_LONER).iter().filter(|e| matches!(e, AiEvent::TargetGone { .. })).count();
+    assert_eq!(gone, 1, "{:?}", s.events(R_LONER));
+    assert!(s.game.extra.get(&FormId(R_LONER)).is_some_and(|e| !e.package_blocked.is_empty()));
+}

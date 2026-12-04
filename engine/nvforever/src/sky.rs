@@ -3135,7 +3135,7 @@ pub fn update_sky(
     let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
     let (near, far, strength) = range.unwrap_or((0.0, 0.0, 0.0));
     // The player's Outdoor Fog Distance tweak (1: the weather's own) [design: owner 2026-11-20].
-    let spread = if sky.fog_override.is_some() { 1.0 } else { tweaks.as_ref().map_or(1.0, |t| t.outdoor_fog_distance).clamp(1.0, 4.0) };
+    let spread = if sky.fog_override.is_some() { 1.0 } else { tweaks.as_ref().map_or(1.0, |t| t.outdoor_fog_distance).clamp(1.0, nvf_play::tweaks::FOG_OFF) };
     let (near, far) = (near * spread, far * spread);
     let power = sky.fog_power();
     apply_cell_fog_spread(&sky, &mut fog, emissive_mod, false, spread);

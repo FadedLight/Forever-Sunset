@@ -60,6 +60,10 @@ fn sound_kept(name: &str) -> String {
     }
 }
 
+/// The outdoor fog distance that stands for "Off": the weather's fog pushed this many
+/// times farther, past any view distance [design].
+pub const FOG_OFF: f32 = 64.0;
+
 /// Every tweak's value. `Default`: the original's behaviour.
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct TweakSettings {
@@ -214,7 +218,8 @@ pub struct TweakSettings {
     /// collision stays [design: owner 2026-11-20, "remove any barriers in the games"].
     pub no_invisible_walls: bool,
     /// Outdoor fog distance: the weather's fog near and far times this (1: the weather's own,
-    /// up to 4) [design: owner 2026-11-20, "there is just too much fog"].
+    /// up to 4; [`FOG_OFF`]: no weather fog) [design: owner 2026-11-20, "there is just too
+    /// much fog"; Light 2026-12-04, an option to turn it off instead of clearing the weather].
     pub outdoor_fog_distance: f32,
     /// `bNoCompassPipsIfNotInDanger`: actors are on the compass only in danger.
     pub compass_pips_in_danger_only: bool,
@@ -1745,17 +1750,17 @@ impl Plugin for TweaksPlugin {
                 "tweak-outdoor-fog-distance",
                 GROUP,
                 "Outdoor Fog Distance",
-                "Outdoors, the weather's fog starts and ends this many times farther away: x1.0 is the weather's own, up to x4.0 for a clearer view.",
+                "Outdoors, the weather's fog starts and ends this many times farther away: x1.0 is the weather's own, up to x4.0; Off at the far end clears it.",
                 Slider {
-                    get: |w| w.get_resource::<TweakSettings>().map_or(0.0, |t| ((t.outdoor_fog_distance - 1.0) / 3.0).clamp(0.0, 1.0)),
+                    get: |w| w.get_resource::<TweakSettings>().map_or(0.0, |t| if t.outdoor_fog_distance >= FOG_OFF { 1.0 } else { ((t.outdoor_fog_distance - 1.0) / 3.0).clamp(0.0, 0.95) }),
                     set: |w, v| {
                         if let Some(mut t) = w.get_resource_mut::<TweakSettings>() {
-                            t.outdoor_fog_distance = 1.0 + 3.0 * v.clamp(0.0, 1.0);
+                            t.outdoor_fog_distance = if v >= 0.999 { FOG_OFF } else { 1.0 + 3.0 * v.clamp(0.0, 1.0) };
                         }
                     },
                     min: 0.0,
                     step: 0.05,
-                    shown: Some(|v| format!("x{:.1}", 1.0 + 3.0 * v)),
+                    shown: Some(|v| if v >= 0.999 { "Off".to_string() } else { format!("x{:.1}", 1.0 + 3.0 * v) }),
                 },
             ),
         );

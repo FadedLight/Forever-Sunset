@@ -3110,6 +3110,8 @@ impl Core {
                         | AiEvent::TalkUnseen { .. }
                         | AiEvent::LeadsPlayer { .. }
                         | AiEvent::LeadStuck { .. }
+                        | AiEvent::SelfFix { .. }
+                        | AiEvent::TargetGone { .. }
                         | AiEvent::WalkUp { .. }
                         | AiEvent::WalkedUp { .. }
                         | AiEvent::PushedBack { .. }
@@ -3410,6 +3412,19 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         AiEvent::CaughtUp { target, away, stop_at, .. } => format!("has caught up with {}: {away:.0} units away, stops within {stop_at:.0}", n(target)),
         AiEvent::NoTalk { package, why } => format!("does not talk ({}): {why}", n(package)),
         AiEvent::LeadsPlayer { package, to, away } => format!("walks the player into its trigger location ({}): {away:.0} units away, to ({:.0}, {:.0}, {:.0})", n(package), to[0], to[1], to[2]),
+        AiEvent::SelfFix { package, again, stuck_for } => {
+            if *again {
+                format!("self-fix: no way made to the place of {} for {stuck_for:.0} s: its package chosen again (as ResetAI)", n(package))
+            } else {
+                format!("self-fix: no way made to the place of {} for {stuck_for:.0} s: its way planned again", n(package))
+            }
+        }
+        AiEvent::TargetGone { package, target } => format!(
+            "self-fix: {} is gone (disabled, deleted or dead): {} set aside for {} h, the next package chosen",
+            n(target),
+            n(package),
+            fnv_ai::carry::GONE_BLOCK_HOURS
+        ),
         AiEvent::LeadStuck { package, left } => format!("stops walking the player into its trigger location ({}): no nearer for {} s, {left:.0} units short; talks where the player stands", n(package), fnv_ai::carry::LEAD_STUCK_SECONDS),
         AiEvent::TalkUnseen { package, target, away } => format!("waits to talk to {} ({}): {away:.0} units away, with something solid between", n(target), n(package)),
         AiEvent::Hello { line, away } => format!("says hello to the player from {away:.0} units, line {line}"),
