@@ -600,6 +600,10 @@ pub fn keep_step_speed(target_pace: f32, away: f32, keep: f32, walk: f32, run: f
 const REPLAN_DISTANCE: f32 = 64.0;
 const REPLAN_SECONDS: f64 = 0.5;
 
+/// How often a Travel to an actor that moves plans its way again, game seconds
+/// (`Ai::chase_moved_reference`) [design: each plan is a route search].
+const CHASE_REPLAN_SECONDS: f64 = 2.0;
+
 /// A walking actor is asked by the next door of its way when that door is within this
 /// many units beyond the step it takes (`fnv_game::npc_doors`) [design].
 const DOOR_ASK_MARGIN: f32 = 96.0;
@@ -2064,6 +2068,9 @@ impl Ai {
             Activity::Travelling => {
                 if !quiet && !alerted && !ordered {
                     self.repace_walk(game, actor);
+                }
+                if !quiet && !alerted && !ordered && !chatting {
+                    self.chase_moved_reference(game, nav, actor);
                 }
                 self.walk(game, nav, actor, dt, open)
             }
@@ -3746,9 +3753,62 @@ impl Ai {
             self.patrol_on(game, nav, actor);
             return;
         }
+        // A Travel to near an actor that has moved on: the end of the way is not the
+        // end of the trip; it goes on after the actor (`moved_reference`).
+        let feet = Place { space: self.agents[&actor].walker.space, pos: self.agents[&actor].walker.feet };
+        if let Some((package, now, radius)) = self.moved_reference(game, actor) {
+            if !self.within(feet, now, radius) {
+                self.chase_to(game, nav, actor, package, now);
+                return;
+            }
+        }
         self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
         reached(game, actor);
         self.settle(game, actor);
+    }
+
+    /// A Travel package whose location is near an actor (not the player, whose
+    /// packages are Follow's and Dialogue's own): where that actor is now, when it is
+    /// [`REPLAN_DISTANCE`] or more from where the way was planned to, with the package
+    /// and the location's radius. The way to an actor was planned once, to where it stood
+    /// when the package began: Lucas Simms's MS11SimmsBattleTravel ("near MisterBurkeRef,
+    /// 200") ran to where Mister Burke had been, and Burke, sent back to Moriarty's by
+    /// MS11BurkeBattle, was gone from there; Simms stood at the end of the way with his
+    /// package's conditions still true and never reached him [the owner, 2026-12-03,
+    /// Megaton; hypothesis: the original's travel to an actor follows the actor].
+    fn moved_reference(&self, game: &Game, actor: FormId) -> Option<(FormId, Place, f32)> {
+        let a = &self.agents[&actor];
+        let package = a.package?;
+        if game.package_def(&package)?.ty != PackageType::Travel {
+            return None;
+        }
+        let Some(Goal::Near { place, radius, reference: Some(r) }) = a.goal.clone() else { return None };
+        let is_actor = r != FormId::PLAYER_REF
+            && (game.world.placed.get(r).is_some_and(|p| game.data.actors.contains_key(&p.base)) || game.world.peek(r).is_some_and(|s| game.data.actors.contains_key(&s.base)));
+        if !is_actor {
+            return None;
+        }
+        let now = goal::place_of_ref(game, r).filter(|_| game.present(r) && !game.extra.get(&r).is_some_and(|e| e.dead))?;
+        let moved = now.space != place.space || goal::dist(now.pos, place.pos) > REPLAN_DISTANCE;
+        moved.then_some((package, now, radius))
+    }
+
+    /// On the way to an actor that moves ([`Ai::moved_reference`]): the way is planned
+    /// again to where it is now, at most every [`CHASE_REPLAN_SECONDS`].
+    fn chase_moved_reference(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        if game.time - self.agents[&actor].trip_started < CHASE_REPLAN_SECONDS {
+            return;
+        }
+        if let Some((package, now, _)) = self.moved_reference(game, actor) {
+            self.chase_to(game, nav, actor, package, now);
+        }
+    }
+
+    fn chase_to(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, now: Place) {
+        if let Some(Goal::Near { place, .. }) = self.agents.get_mut(&actor).expect("listed").goal.as_mut() {
+            *place = now;
+        }
+        self.plan(game, nav, actor, package, now, None);
     }
 
     /// From the patrol point just reached (and waited at) to the next: along the chain;

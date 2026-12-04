@@ -1176,7 +1176,13 @@ impl SkyState {
             }
         }
         let idx = (self.days_passed as f64 * 24.0 + self.hour as f64).floor() as i64;
-        if why.is_none() && self.climate.volatility > 0 {
+        // Not indoors: there is no sky to change, and a new game's clock jump (Tale of Two
+        // Wastelands' start sets 06:00) rolled the climate's list before any script had
+        // gated it, so Desert Natural Weathers' Dead Money Vista weather was in the init
+        // save and every new game began under it [the owner, 2026-12-04: "It also starts
+        // with a blood moon on new games"; hypothesis: the original's weather does not
+        // change while the player is in an interior]. The hours still count.
+        if why.is_none() && self.climate.volatility > 0 && self.interior.is_none() {
             if let Some(prev) = self.hour_index.filter(|&p| idx > p) {
                 for _ in prev..idx.min(prev + 24) {
                     if roll_due(self.climate.volatility, next_unit(&mut self.rng)) {

@@ -1600,8 +1600,8 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         ),
         (
             "clarity",
-            "Clarity",
-            "On: what is darker than its surroundings is shaded a little deeper, so shapes and shade read more clearly.",
+            "Clarity (old)",
+            "On: the first, finer clarity: what is darker than its surroundings is shaded a little deeper. It can make cloud edges look odd; Clarity (the wider one) is the one the rework look uses.",
             "--graphics",
             |w| w.resource::<Graphics>().clarity,
             |w, on| w.resource_mut::<Graphics>().clarity = on,
@@ -1632,8 +1632,8 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         ),
         (
             "clarity-wide",
-            "Clarity 2",
-            "On: a second, wider clarity on the mid tones, so larger shapes read more clearly.",
+            "Clarity",
+            "On: a wide clarity on the mid tones, so shapes and shade read more clearly.",
             "--graphics",
             |w| w.resource::<Graphics>().clarity_wide,
             |w, on| w.resource_mut::<Graphics>().clarity_wide = on,
@@ -1649,15 +1649,18 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         (
             "rework-look",
             "Whole rework look",
-            "On: Clarity, Local contrast, Bump detail, Ambient light, Clarity 2 and Depth cues all on; off: all off. Each can still be set on its own.",
+            "On: Clarity, Local contrast, Bump detail, Ambient light and Depth cues all on (Clarity (old) off); off: all off. Each can still be set on its own.",
             "--graphics",
             |w| {
                 let g = w.resource::<Graphics>();
-                g.clarity && g.local_contrast && g.bump_detail && g.ambient_light && g.clarity_wide && g.depth_cues
+                g.local_contrast && g.bump_detail && g.ambient_light && g.clarity_wide && g.depth_cues
             },
+            // The old, finer Clarity is left out: it made cloud edges look odd [the owner,
+            // 2026-12-03: "Let clarity 2 be the main clarity"].
             |w, on| {
                 let mut g = w.resource_mut::<Graphics>();
-                (g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues) = (on, on, on, on, on, on);
+                (g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues) = (on, on, on, on, on);
+                g.clarity = false;
             },
         ),
         (
@@ -1878,11 +1881,11 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
 pub(crate) const POST_STRENGTH_ROWS: [(&str, &str, &str); 8] = [
     ("bloom-strength", "Bloom strength", "How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%."),
     ("sharpen-strength", "Sharpening strength", "How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%."),
-    ("clarity-strength", "Clarity strength", "How strongly Clarity deepens the shade: 100% as tuned, 0% none, up to 200%."),
+    ("clarity-strength", "Clarity (old) strength", "How strongly Clarity (old) deepens the shade: 100% as tuned, 0% none, up to 200%."),
     ("local-contrast-strength", "Local contrast strength", "How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%."),
     ("bump-detail-strength", "Bump detail strength", "How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%."),
     ("ambient-light-strength", "Ambient light strength", "How strongly Ambient light glows: 100% as tuned, 0% none, up to 200%."),
-    ("clarity-wide-strength", "Clarity 2 strength", "How strongly Clarity 2 deepens the mid tones: 100% as tuned, 0% none, up to 200%."),
+    ("clarity-wide-strength", "Clarity strength", "How strongly Clarity deepens the mid tones: 100% as tuned, 0% none, up to 200%."),
     ("depth-cues-strength", "Depth cues strength", "How strongly Depth cues shade: 100% as tuned, 0% none, up to 200%."),
 ];
 

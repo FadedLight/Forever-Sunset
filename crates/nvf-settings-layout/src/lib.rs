@@ -1109,11 +1109,11 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     // The post passes' strengths (Nuclear Sunset fork): each with its switch.
     ("bloom-strength", "bloom", "Needs Bloom."),
     ("sharpen-strength", "sharpen", "Needs Sharpening."),
-    ("clarity-strength", "clarity", "Needs Clarity."),
+    ("clarity-strength", "clarity", "Needs Clarity (old)."),
     ("local-contrast-strength", "local-contrast", "Needs Local Contrast."),
     ("bump-detail-strength", "bump-detail", "Needs Bump Detail."),
     ("ambient-light-strength", "ambient-light", "Needs Ambient Light."),
-    ("clarity-wide-strength", "clarity-wide", "Needs Clarity 2."),
+    ("clarity-wide-strength", "clarity-wide", "Needs Clarity."),
     ("depth-cues-strength", "depth-cues", "Needs Depth Cues."),
     ("grass-distance", "grass", "Needs Grass."),
     // #3322: the terrain parallax draws the authored height maps.

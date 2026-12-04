@@ -366,7 +366,9 @@ impl Graphics {
             eye_adaptation: true,
             neon_glow: true,
             sharpen: on,
-            clarity: on,
+            // The old, finer Clarity is not part of the enhanced look: Clarity (the wide
+            // one) is [the owner, 2026-12-03].
+            clarity: false,
             local_contrast: on,
             bump_detail: on,
             ambient_light: on,

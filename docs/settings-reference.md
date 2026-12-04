@@ -620,18 +620,19 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `clarity`: Clarity
+### `clarity`: Clarity (old)
 
-- On the page: On: what is darker than its surroundings is shaded a little deeper, so
-  shapes and shade read more clearly.
+- On the page: On: the first, finer clarity: what is darker than its surroundings is shaded
+  a little deeper. It can make cloud edges look odd; Clarity (the wider one) is the one the
+  rework look uses. Off in the enhanced look.
 - Command-line switches: `--graphics`
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `clarity-strength`: Clarity strength
+### `clarity-strength`: Clarity (old) strength
 
-- On the page: How strongly Clarity deepens the shade: 100% as tuned, 0% none, up to 200%.
-- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity is off. Also set
+- On the page: How strongly Clarity (old) deepens the shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity (old) is off. Also set
   live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
@@ -684,17 +685,18 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `clarity-wide`: Clarity 2
+### `clarity-wide`: Clarity
 
-- On the page: On: a second, wider clarity on the mid tones, so larger shapes read more clearly.
+- On the page: On: a wide clarity on the mid tones, so shapes and shade read more clearly.
+  (Called Clarity 2 before 2026-12-04; the key is unchanged.)
 - Command-line switches: `--graphics`
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `clarity-wide-strength`: Clarity 2 strength
+### `clarity-wide-strength`: Clarity strength
 
-- On the page: How strongly Clarity 2 deepens the mid tones: 100% as tuned, 0% none, up to 200%.
-- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity 2 is off. Also set
+- On the page: How strongly Clarity deepens the mid tones: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity is off. Also set
   live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
@@ -717,8 +719,9 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 
 ### `rework-look`: Whole rework look
 
-- On the page: On: Clarity, Local contrast, Bump detail, Ambient light, Clarity 2 and Depth cues all on;
-  off: all off. Each can still be set on its own. Shows on while all six are on.
+- On the page: On: Clarity, Local contrast, Bump detail, Ambient light and Depth cues all on
+  (Clarity (old) off); off: all off. Each can still be set on its own. Shows on while all
+  five are on.
 - Command-line switches: `--graphics`
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
