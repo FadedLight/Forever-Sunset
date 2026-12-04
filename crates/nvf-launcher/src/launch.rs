@@ -43,6 +43,9 @@ pub enum Start {
     NewGame,
     /// The free-camera explorer.
     Explorer,
+    /// The newest save, then straight to the test room (`testroom`, nvf-play
+    /// `test_room`; Light, 2026-12-04, an Open test room button).
+    TestRoom(PathBuf),
 }
 
 impl Start {
@@ -52,6 +55,7 @@ impl Start {
             Start::Load(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
             Start::NewGame => vec!["--play".into(), "--new-game".into()],
             Start::Explorer => vec!["--explore".into()],
+            Start::TestRoom(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
         }
     }
 }
@@ -157,6 +161,10 @@ pub fn spawn_with(exe: &Path, start: &Start, extra: &[String], mod_layers: &[Pat
     for layer in mod_layers {
         c.arg("--mod-layer");
         c.arg(layer);
+    }
+    // The test room: the game goes there once the save is loaded (nvf-play `test_room`).
+    if matches!(start, Start::TestRoom(_)) {
+        c.env("NVF_TEST_ROOM", "1");
     }
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
@@ -317,6 +325,7 @@ mod tests {
         assert_eq!(Start::MainMenu.args(), ["--play", "--menu"]);
         assert_eq!(Start::NewGame.args(), ["--play", "--new-game"]);
         assert_eq!(Start::Explorer.args(), ["--explore"]);
+        assert_eq!(Start::TestRoom(PathBuf::from("s.nvfsave")).args(), ["--play", "--load", "s.nvfsave"]);
         let a = Start::Load(PathBuf::from("s").join("q.nvfsave")).args();
         assert_eq!(&a[..2], ["--play", "--load"]);
         assert!(a[2].ends_with("q.nvfsave"));

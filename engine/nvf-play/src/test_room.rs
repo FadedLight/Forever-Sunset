@@ -77,6 +77,10 @@ pub enum Ask {
     Go { filter: Filter, page: usize },
     Clear,
     Shell(String),
+    List,
+    Actors(String),
+    /// Lay pages out where the player stands from now on (no church).
+    Here,
 }
 
 impl Ask {
@@ -90,6 +94,10 @@ impl Ask {
             ["clear"] => Ok(Ask::Clear),
             ["shell", cell] => Ok(Ask::Shell((*cell).to_string())),
             ["find", text, ..] => Ok(Ask::Go { filter: Filter::Find(text.to_ascii_lowercase()), page: page_at(2)? }),
+            ["list"] => Ok(Ask::List),
+            ["here"] => Ok(Ask::Here),
+            ["actors", text, ..] => Ok(Ask::Actors(text.to_ascii_lowercase())),
+            ["actors"] => Err("actors: missing <name>".to_string()),
             [word, ..] => match Filter::word(word) {
                 Some(filter) => Ok(Ask::Go { filter, page: page_at(1)? }),
                 None => Err(format!("{word}: not a kind of item")),
@@ -109,13 +117,59 @@ pub struct TestRoom {
     pending: Option<(Filter, usize)>,
     /// The references laid out now.
     placed: Vec<FormId>,
+    /// True while waiting for the player to arrive for the list.
+    pending_list: bool,
+    /// The text for actors to summon, pending.
+    pending_actors: Option<String>,
+    /// `testroom here`: pages are laid out where the player stands.
+    here: bool,
+    /// The church's pieces copied into the void room, while they last (a loaded save
+    /// drops them, and they are copied again).
+    church: Vec<FormId>,
+    /// The bases of the page laid out now, for `testroom list`.
+    page_bases: Vec<FormId>,
+    /// The actors summoned now.
+    actors: Vec<FormId>,
 }
+
+/// The building copied into the void room: Point Lookout's Ark & Dove Cathedral
+/// [observed: `fnvtool world cells` over Light's load order, 2026-12-04: 468 references;
+/// design: Light, "a giant church ... without the other in game characters"].
+pub const CHURCH: &str = "DLC04Cathedral01";
+/// What of the church is copied: its building, never its people, containers, doors,
+/// scripts or loose clutter [design: Light, "clean it up and make it look cool"].
+/// Statics, collections of statics and lights.
+const CHURCH_SIGS: [&[u8; 4]; 3] = [b"STAT", b"SCOL", b"LIGH"];
+/// Actors summoned at most at once.
+pub const ACTORS: usize = 10;
 
 pub struct TestRoomPlugin;
 
 impl Plugin for TestRoomPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TestRoom>().add_systems(Update, room);
+        app.init_resource::<TestRoom>().add_systems(Update, (open_on_start, room).chain());
+    }
+}
+
+/// The launcher's Open test room (`NVF_TEST_ROOM=1`, nvf-launcher `Start::TestRoom`): once
+/// the loaded game can be played, ask for the room's first page, once a run.
+fn open_on_start(
+    mut r: ResMut<TestRoom>,
+    player: Option<Res<crate::player::Player>>,
+    loading: Option<Res<crate::loading::Loading>>,
+    script: Option<Res<ScriptState>>,
+    state: Option<Res<State<crate::PlayState>>>,
+    mut done: Local<bool>,
+) {
+    if *done || std::env::var_os("NVF_TEST_ROOM").is_none_or(|v| v != "1") {
+        return;
+    }
+    let in_game = state.as_deref().is_some_and(|s| *s.get() == crate::PlayState::Playing);
+    let playing = in_game && player.is_some() && script.as_deref().is_some_and(|s| s.rt.is_some()) && !loading.as_deref().is_some_and(|l| l.active());
+    if playing {
+        *done = true;
+        info!("test room: opened by the launcher");
+        r.asked.push(Ask::Go { filter: Filter::word("weapons").expect("known"), page: 1 });
     }
 }
 
@@ -155,10 +209,14 @@ fn room(
     loading: Option<Res<crate::loading::Loading>>,
     mut travel: MessageWriter<crate::loading::TravelRequest>,
 ) {
-    // No shell chosen: the page is laid out where the player stands, on whatever ground
-    // is there [observed: Light, 2026-12-04, TestDance has no floor; the items fell].
-    let shell_name = r.shell.clone();
+    // The room: a shell named with `testroom shell`; else, unless `testroom here`, the void
+    // cell (TestDance has no floor of its own [observed: Light, 2026-12-04, the items fell])
+    // furnished with the church's building, arrived at where the church's own door or
+    // marker stands.
+    let church_mode = r.shell.is_none() && !r.here;
+    let shell_name = if church_mode { Some(DEFAULT_SHELL.to_string()) } else { r.shell.clone() };
     let shell = shell_name.as_ref().and_then(|n| sim.refs.cell_edids.get(&n.to_ascii_lowercase()).copied());
+    let church = sim.refs.cell_edids.get(&CHURCH.to_ascii_lowercase()).copied();
     for ask in std::mem::take(&mut r.asked) {
         match ask {
             Ask::Shell(name) => {
@@ -176,7 +234,10 @@ fn room(
             Ask::Go { filter, page } => {
                 if let (Some(cell), Some(name)) = (shell, shell_name.as_deref()) {
                     if loc.as_deref().and_then(|l| l.interior) != Some(cell.0) {
-                        let Some(at) = crate::player::safe::cell_spot(sim.refs, cell.0) else {
+                        // In church mode the player arrives where the church's door or
+                        // marker stands, inside the copied building.
+                        let arrive_in = if church_mode { church.unwrap_or(cell) } else { cell };
+                        let Some(at) = crate::player::safe::cell_spot(sim.refs, arrive_in.0) else {
                             r.out.push(format!("Test room: {name} has no marker or door to arrive at"));
                             continue;
                         };
@@ -186,16 +247,107 @@ fn room(
                 }
                 r.pending = Some((filter, page));
             }
+            Ask::List => {
+                r.pending_list = true;
+            }
+            Ask::Actors(text) => {
+                r.pending_actors = Some(text);
+            }
+            Ask::Here => {
+                r.here = true;
+                r.shell = None;
+                r.out.push("Test room: pages are laid out where you stand".into());
+            }
         }
     }
-    // Lay the page out once the player stands in the room.
+    if std::mem::take(&mut r.pending_list) {
+        if r.page_bases.is_empty() {
+            r.out.push("Test room: nothing laid out".into());
+        }
+        let lines: Vec<String> = r
+            .page_bases
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let f = sim.forms.bases.get(b);
+                format!("row {} col {}: {} ({})", i / ROW + 1, i % ROW + 1, f.and_then(|f| f.name.clone()).unwrap_or_default(), f.and_then(|f| f.edid.clone()).unwrap_or_else(|| format!("{b}")))
+            })
+            .collect();
+        r.out.extend(lines);
+    }
     let arrived = shell.is_none_or(|c| loc.as_deref().and_then(|l| l.interior) == Some(c.0));
     let ready = arrived && !loading.as_deref().is_some_and(|l| l.active());
-    let (Some((filter, page)), true, Some(p)) = (r.pending.clone(), ready, player.as_deref()) else { return };
+    if !ready {
+        return;
+    }
+    let Some(p) = player.as_deref() else { return };
+    let (feet, heading) = (p.feet, p.heading);
+    // Church mode: the church's building copied into the void room, once per arrival
+    // (a loaded save drops the copies; they are made again).
+    if church_mode && (r.pending.is_some() || r.pending_actors.is_some()) {
+        if let (Some(from), Some(rt)) = (church, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+            let still = r.church.first().is_some_and(|c| rt.game.world.get(*c).is_ok());
+            if !still {
+                let pieces: Vec<(FormId, [f32; 3], [f32; 3])> = sim
+                    .refs
+                    .by_cell
+                    .get(&from)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| sim.refs.get(*id))
+                    .filter(|p| p.sig == *b"REFR" && sim.forms.sig(p.base).is_some_and(|s| CHURCH_SIGS.contains(&&s)))
+                    .map(|p| (p.base, p.pos, p.rot))
+                    .collect();
+                let cell = shell;
+                let copied = crate::script::with_world(rt, &mut sim, |rt| {
+                    pieces.iter().filter_map(|(base, pos, rot)| rt.game.place_for_test_room_rotated(*base, cell, *pos, *rot).ok()).collect::<Vec<_>>()
+                });
+                info!("test room: the church's building copied into the room: {} of {} piece(s)", copied.len(), pieces.len());
+                r.out.push(format!("Test room: the church is up ({} pieces)", copied.len()));
+                r.church = copied;
+            }
+        }
+    }
+    // Actors summoned in a line further ahead than the items.
+    if let Some(text) = r.pending_actors.take() {
+        let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+        let bases: Vec<FormId> = sim
+            .forms
+            .bases
+            .values()
+            .filter(|b| matches!(b.data, BaseData::Actor(_)) && Filter::Find(text.clone()).takes(&b.sig, b.edid.as_deref(), b.name.as_deref()))
+            .map(|b| b.id)
+            .take(ACTORS)
+            .collect();
+        let gone = std::mem::take(&mut r.actors);
+        let cell = shell;
+        let made = crate::script::with_world(rt, &mut sim, |rt| {
+            for g in gone {
+                let _ = rt.game.world.set_enabled(g, false);
+            }
+            let here = rt.game.world.get(FormId::PLAYER_REF).ok().and_then(|s| s.cell).or(cell);
+            bases
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| {
+                    let mut at = spot(feet, heading, i);
+                    // A row of its own, past the items' ten rows.
+                    let (fx, fy) = (heading.sin(), heading.cos());
+                    at[0] += fx * GAP * 12.0;
+                    at[1] += fy * GAP * 12.0;
+                    rt.game.place_for_test_room(*b, here, at, heading + std::f32::consts::PI).ok()
+                })
+                .collect::<Vec<_>>()
+        });
+        r.out.push(format!("Test room: {} actor(s) matching \"{text}\" summoned", made.len()));
+        r.actors = made;
+    }
+    // Lay the page out once the player stands in the room.
+    let Some((filter, page)) = r.pending.clone() else { return };
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     r.pending = None;
-    let (feet, heading) = (p.feet, p.heading);
     let (items, total) = page_items(&sim, &filter, page);
+    r.page_bases = items.clone();
     let gone = std::mem::take(&mut r.placed);
     let (placed, failed) = crate::script::with_world(rt, &mut sim, |rt| {
         for g in gone {
@@ -245,8 +397,12 @@ mod tests {
         assert_eq!(Ask::parse("find Grenade").unwrap(), Ask::Go { filter: Filter::Find("grenade".into()), page: 1 });
         assert_eq!(Ask::parse("clear").unwrap(), Ask::Clear);
         assert_eq!(Ask::parse("shell TestDance").unwrap(), Ask::Shell("TestDance".into()));
+        assert_eq!(Ask::parse("list").unwrap(), Ask::List);
+        assert_eq!(Ask::parse("actors Brahmin").unwrap(), Ask::Actors("brahmin".into()));
+        assert!(Ask::parse("actors").is_err());
         assert!(Ask::parse("hats").is_err());
         assert!(Ask::parse("weapons 0").is_err());
+        assert_eq!(Ask::parse("here").unwrap(), Ask::Here);
     }
 
     #[test]

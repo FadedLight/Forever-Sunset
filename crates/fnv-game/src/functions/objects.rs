@@ -100,7 +100,13 @@ impl Game<'_> {
     /// PlaceAtMe makes one, at a given place in `cell`, turned to `heading` (radians)
     /// [design: Light, 2026-12-04, a room with every item to pick up and test].
     pub fn place_for_test_room(&mut self, base: FormId, cell: Option<FormId>, pos: [f32; 3], heading: f32) -> Result<FormId, String> {
-        let r = self.place_scene_base(base, cell, pos, [0.0, 0.0, heading], 1)?;
+        self.place_for_test_room_rotated(base, cell, pos, [0.0, 0.0, heading])
+    }
+
+    /// [`Game::place_for_test_room`] with a full rotation (radians), for the pieces of a
+    /// building copied into the test room where they stood in their own cell.
+    pub fn place_for_test_room_rotated(&mut self, base: FormId, cell: Option<FormId>, pos: [f32; 3], rot: [f32; 3]) -> Result<FormId, String> {
+        let r = self.place_scene_base(base, cell, pos, rot, 1)?;
         note_created(self, r);
         Ok(r)
     }

@@ -1709,6 +1709,14 @@ impl App {
                                 self.start(ctx, Start::Explorer);
                                 ui.close();
                             }
+                            // The test room (nvf-play `test_room`): the newest save, then the
+                            // church with the load order's items [design: Light, 2026-12-04].
+                            if let Some(s) = self.newest.clone() {
+                                if ui.button("Open test room").on_hover_text("Loads your newest save, then goes to the test church with every item laid out").clicked() {
+                                    self.start(ctx, Start::TestRoom(s.path));
+                                    ui.close();
+                                }
+                            }
                             ui.separator();
                             let mut close = self.launcher_flag("CloseOnPlay", false);
                             if ui.checkbox(&mut close, "Close the launcher when the game starts").changed() {
