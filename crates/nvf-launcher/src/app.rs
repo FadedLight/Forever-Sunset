@@ -8,7 +8,7 @@ use crate::news::{self, Post, Source};
 use crate::theme::{self, BAD, CARD, GOLD, GOOD, LINE, WEAK};
 use crate::update::{self, Msg, Phase};
 use nvf_settings_layout::menu;
-use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, load::Bytes, Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use fnv_install::{guard_write, ini_get, ini_pairs, ini_set, plugins, write_whole, Config, EngineHome, GameInstall};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -184,6 +184,9 @@ struct NewestSave {
     shot: Option<Arc<[u8]>>,
 }
 
+/// A row of the Settings page, and why it is greyed if it is.
+type Tile = (Row, Option<String>);
+
 pub struct App {
     page: Page,
     home: Option<EngineHome>,
@@ -195,6 +198,8 @@ pub struct App {
     tabs: Vec<String>,
     tab_labels: Vec<String>,
     tab: usize,
+    /// The Settings page's search box: rows of every tab that hold it. Empty: the open tab.
+    find: String,
     /// The Game folder page's NVForever.ini keys as edited ([`IniForm`]).
     ini: IniForm,
     words: HashMap<&'static str, &'static [&'static str]>,
@@ -562,6 +567,7 @@ impl App {
             tab_labels: menu.tabs.iter().map(|(_, l)| l.clone()).collect(),
             rows: menu.rows,
             tab: 0,
+            find: String::new(),
             ini: IniForm::default(),
             words: catalog::step_words(),
             lists: catalog::list_choices(),
@@ -2244,12 +2250,20 @@ impl App {
                 .small()
                 .color(WEAK),
         );
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a setting, on any tab").desired_width(320.0));
+            if !self.find.is_empty() && ui.button("Clear").clicked() {
+                self.find.clear();
+            }
+        });
+        let find = self.find.trim().to_lowercase();
         ui.horizontal_wrapped(|ui| {
             for (i, t) in self.tab_labels.clone().iter().enumerate() {
-                let on = self.tab == i;
-                let b = egui::Button::new(RichText::new(t).strong().color(if on { theme::ON_GOLD } else { theme::TEXT })).fill(if on { GOLD } else { Color32::TRANSPARENT }).stroke(Stroke::NONE);
+                let on = find.is_empty() && self.tab == i;
+                let b = egui::Button::new(RichText::new(t).strong().color(if on { theme::ON_GOLD } else { theme::TEXT })).fill(if on { GOLD } else { theme::BUTTON }).min_size(Vec2::new(130.0, 34.0));
                 if ui.add(b).clicked() {
                     self.tab = i;
+                    self.find.clear();
                 }
             }
         });
@@ -2258,15 +2272,22 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(tab) = tab {
-                if tab == "Graphics" {
+                if tab == "Graphics" && find.is_empty() {
                     self.dlss_card(ui);
                     #[cfg(windows)]
                     self.ffx_card(ui);
                 }
                 // A row with no words built in (a Tweaks row before the game wrote its menu) only
                 // while the INI holds it.
-                let rows: Vec<Row> = self.rows.iter().filter(|r| r.tab == tab && (!r.unlisted || self.stored.contains_key(&r.key))).cloned().collect();
-                let mut heading: Option<Option<String>> = None;
+                let rows: Vec<Row> = self
+                    .rows
+                    .iter()
+                    .filter(|r| if find.is_empty() { r.tab == tab } else { [&r.label, &r.note, &r.key].iter().any(|s| s.to_lowercase().contains(&find)) })
+                    .filter(|r| !r.unlisted || self.stored.contains_key(&r.key))
+                    .cloned()
+                    .collect();
+                // The tiles, in their groups: one grid under each heading.
+                let mut groups: Vec<(Option<String>, Vec<Tile>)> = Vec::new();
                 for r in rows {
                     // The game's rules: hidden while the row it goes with is not on its
                     // choice, greyed (with the game's reason) while a row it needs is off.
@@ -2281,14 +2302,33 @@ impl App {
                             continue;
                         }
                     }
-                    if heading.as_ref() != Some(&r.heading) {
-                        if let Some(h) = &r.heading {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(h.to_uppercase()).small().strong().color(theme::GOLD_TEXT));
-                        }
-                        heading = Some(r.heading.clone());
+                    // A search shows rows of several tabs: each heading says which.
+                    let heading = match (find.is_empty(), &r.heading) {
+                        (true, h) => h.clone(),
+                        (false, Some(h)) => Some(format!("{} › {h}", r.tab)),
+                        (false, None) => Some(r.tab.clone()),
+                    };
+                    match groups.last_mut() {
+                        Some((h, g)) if *h == heading => g.push((r, greyed)),
+                        _ => groups.push((heading, vec![(r, greyed)])),
                     }
-                    self.setting_row(ui, &r.key, &r.label, &r.note, r.kind.as_ref(), greyed.as_deref());
+                }
+                if groups.is_empty() {
+                    ui.label(RichText::new("No setting holds those words.").color(WEAK));
+                }
+                let columns = ((ui.available_width() / 360.0) as usize).clamp(1, 4);
+                for (heading, group) in groups {
+                    if let Some(h) = &heading {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(h.to_uppercase()).small().strong().color(theme::GOLD_TEXT));
+                    }
+                    for line in group.chunks(columns) {
+                        ui.columns(columns, |cells| {
+                            for (cell, (r, greyed)) in cells.iter_mut().zip(line) {
+                                self.setting_row(cell, &r.key, &r.label, &r.note, r.kind.as_ref(), greyed.as_deref());
+                            }
+                        });
+                    }
                 }
             }
         });
@@ -2442,18 +2482,27 @@ impl App {
     fn setting_row(&mut self, ui: &mut egui::Ui, key: &str, label: &str, note: &str, kind: Option<&menu::Kind>, greyed: Option<&str>) {
         let stored = self.stored.get(key).cloned();
         let value = self.edits.get(key).cloned().or_else(|| stored.clone());
-        Frame::new().fill(CARD).corner_radius(4).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        Frame::new().fill(CARD).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            // A tile (the Settings page's grid) stacks the words over the control; a wide
+            // place keeps them side by side.
+            let tile = ui.available_width() < 640.0;
+            let layout = if tile { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) };
+            let size = Vec2::new(ui.available_width(), if tile { 110.0 } else { 0.0 });
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                if tile {
+                    ui.set_min_height(110.0);
+                }
                 // Greyed as the game greys it: shown, its value kept, not changed here.
                 if greyed.is_some() {
                     ui.disable();
                 }
-                let control_w = 260.0;
                 // Resolution's two lists carry their names to the left: room for them.
-                let column_w = if key == "resolution" { control_w + 90.0 } else { control_w };
+                let names_w = if key == "resolution" { 90.0 } else { 0.0 };
+                let control_w = if tile { (ui.available_width() - names_w - 8.0).clamp(120.0, 260.0) } else { 260.0 };
+                let column_w = control_w + names_w;
                 ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - column_w - 16.0).max(200.0));
+                    ui.set_width(if tile { ui.available_width() } else { (ui.available_width() - column_w - 16.0).max(200.0) });
                     let changed = self.edits.contains_key(key);
                     ui.label(RichText::new(if changed { format!("{label}  •") } else { label.to_string() }).strong().color(if changed { GOLD } else { theme::TEXT }));
                     if !note.is_empty() {
@@ -2463,7 +2512,8 @@ impl App {
                         ui.label(RichText::new(format!("Greyed out: {why}")).small().color(WEAK));
                     }
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let room = Vec2::new(ui.available_width(), if tile { 26.0 } else { ui.available_height() });
+                ui.allocate_ui_with_layout(room, Layout::right_to_left(Align::Center), |ui| {
                     if key == "reports-delete" {
                         self.reports_control(ui);
                         return;

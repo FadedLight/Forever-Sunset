@@ -24,9 +24,9 @@ use nvf_settings_layout::menu::{self, Menu};
 use nvf_settings_layout::{CONTROL_PREFIX, SECTIONS, TAB_ORDER, TWEAKS_TAB};
 
 /// The game's tabs the launcher shows, by their names in the game's table (`TAB_ORDER`), in
-/// the game's order [design: owner 2026-11-16: Audio, Controls, NVF Features and Debug are
-/// set in the game only]. A test fails when the game no longer has one of them.
-pub const LAUNCHER_TABS: [&str; 4] = ["Gameplay", "Display", "Graphics", TWEAKS_TAB];
+/// the game's order [design: owner 2026-11-16: Controls, NVF Features and Debug are
+/// set in the game only; Audio added on this fork, Light 2026-12-05]. A test fails when the game no longer has one of them.
+pub const LAUNCHER_TABS: [&str; 5] = ["Gameplay", "Display", "Audio", "Graphics", TWEAKS_TAB];
 
 const REFERENCE: &str = include_str!("../../../docs/settings-reference.md");
 
@@ -267,7 +267,13 @@ pub fn parse(text: &str) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     let (mut tab, mut heading) = (String::new(), None::<String>);
     let mut in_note = false;
+    // Inside a keyed entry. Words under any other heading belong to no row (the Controls
+    // tab's own entries would else give theirs to the last keyed row above them).
+    let mut open = false;
     for line in text.lines() {
+        if line.starts_with("##") {
+            open = false;
+        }
         if let Some(h) = line.strip_prefix("## ") {
             if h.contains(OWN_ROWS) {
                 break;
@@ -279,10 +285,11 @@ pub fn parse(text: &str) -> Vec<Row> {
         } else if let Some(h) = line.strip_prefix("### `") {
             in_note = false;
             if let Some((key, rest)) = h.split_once('`') {
+                open = true;
                 let label = rest.trim_start_matches(':').trim().to_string();
                 out.push(Row { key: key.to_string(), label, tab: tab.clone(), heading: heading.clone(), note: String::new(), kind: None, default: None, unlisted: false, shown_with: None, needs: Vec::new() });
             }
-        } else if let Some(n) = line.strip_prefix("- On the page:") {
+        } else if let Some(n) = line.strip_prefix("- On the page:").filter(|_| open) {
             if let Some(r) = out.last_mut() {
                 r.note = n.trim().to_string();
                 in_note = true;
@@ -414,7 +421,7 @@ mod tests {
         }
         // A Tweaks row stays unlisted until the game's menu names it. The label is words, not the key.
         assert_eq!(at("dlss-model").shown_with.as_ref().map(|r| r.parent.as_str()), Some("upscaler"), "the game's rules built in too");
-        for gone in ["volume-master", "aim-lock", "grass-fire", "light-campfires", "poker-tables", "PipBoyGlance", "god-mode"] {
+        for gone in ["aim-lock", "grass-fire", "light-campfires", "poker-tables", "PipBoyGlance", "god-mode"] {
             assert!(c.rows.iter().all(|r| r.key != gone), "{gone}: its tab is the game's only");
         }
         if let Some(t) = c.rows.iter().find(|r| r.tab == TWEAKS_TAB) {
@@ -472,8 +479,8 @@ mod tests {
         // A tab the game keeps to itself is left out, with its rows.
         let mut more = game_menu(env!("CARGO_PKG_VERSION"));
         let mut audio = more.tabs[0].clone();
-        audio.name = "Audio".into();
-        audio.categories[0].rows[0].key = "volume-master".into();
+        audio.name = "Debug".into();
+        audio.categories[0].rows[0].key = "god-mode".into();
         more.tabs.insert(1, audio);
         let c2 = Catalog::from_menu(&more, env!("CARGO_PKG_VERSION")).unwrap();
         assert_eq!((c2.tab_names(), c2.rows.len()), (vec!["Gameplay".to_string(), TWEAKS_TAB.to_string()], 2));
