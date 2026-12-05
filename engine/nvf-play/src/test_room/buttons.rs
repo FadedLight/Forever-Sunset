@@ -11,7 +11,8 @@ use fnv_sim::FormId;
 
 use super::{Entry, Role, Station};
 
-/// The base the buttons are: FalloutNV.esm's wall switch, no script, back at its +y.
+/// The base the buttons are: FalloutNV.esm's wall switch, no script, its back plate at its -y and its handle
+/// to its +y [observed: genelecswitch01.nif].
 pub(super) const BUTTON: &str = "ElectricalSwitch";
 
 /// A raise button: the layout's word, the name shown, the actor value and the step.

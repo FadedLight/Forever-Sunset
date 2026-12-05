@@ -478,6 +478,10 @@ fn plan_hall(sim: &SimState, edids: &std::collections::HashMap<String, FormId>, 
     let mut jobs = building;
     let shell = jobs.len();
     jobs.extend(lights);
+    // The boards behind the hung weapons: not part of the saved layout.
+    if let Some(&base) = edids.get(&halls::BOARD.to_ascii_lowercase()) {
+        jobs.extend(halls::backing(hall.panels).into_iter().map(|(pos, deg)| Job::Place { base, pos, rot: [0.0, 0.0, deg.to_radians()], role: Role::Building, entry: None }));
+    }
     for e in layout {
         match entry_job(edids, e) {
             Some(j) => jobs.push(j),
@@ -1363,6 +1367,25 @@ mod tests {
         assert_eq!(Ask::parse("remove").unwrap(), Ask::Remove);
         assert_eq!(Ask::parse("save").unwrap(), Ask::Save);
         assert!(Ask::parse("place").is_err());
+    }
+
+    #[test]
+    fn the_boards_cover_each_stretch_just_off_the_wall() {
+        for hall in HALLS {
+            let boards = halls::backing(hall.panels);
+            assert!(boards.len() >= hall.panels.len(), "{}", hall.cell);
+            for (at, deg) in &boards {
+                // Over some panel, within it, a little into the room, facing out of it.
+                assert!(hall.panels.iter().any(|p| {
+                    let along = usize::from(p.out[0] != 0.0);
+                    let n = 1 - along;
+                    let off = (at[n] - p.from[n]) * p.out[n];
+                    let (a, b) = (p.from[along].min(p.to[along]), p.from[along].max(p.to[along]));
+                    let face = (p.out[0].atan2(p.out[1]).to_degrees() - 180.0).rem_euclid(360.0);
+                    (0.4..1.0).contains(&off) && (a..=b).contains(&at[along]) && (face - deg).abs() < 1.0
+                }), "{at:?} {deg}");
+            }
+        }
     }
 
     #[test]

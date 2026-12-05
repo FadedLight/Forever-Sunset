@@ -61,6 +61,41 @@ const fn y_wall(y0: f32, y1: f32, x: f32, out: f32, rows: &'static [(f32, f32)])
     Panel { from: [x, y0], to: [x, y1], out: [out, 0.0], rows }
 }
 
+/// The board behind the hung weapons [design: Light, 2026-12-05, "pegboard or something
+/// behind them like they use in the shops"]: FalloutNV.esm's cork board, 104 wide, 80
+/// high, 4 thick, its back at its origin and its face to its -y [observed: bulletinboard01.nif's normals].
+pub(super) const BOARD: &str = "VaultBulletinBoard01";
+const BOARD_SIZE: (f32, f32) = (104.0, 80.0);
+
+/// Where the boards of `panels` go: each row of each panel covered side by side and one
+/// over another (they overlap where the stretch is not a whole number of boards, every
+/// other one a hair further out so that their faces do not fight), with their turn in
+/// degrees.
+pub(super) fn backing(panels: &[Panel]) -> Vec<([f32; 3], f32)> {
+    let mut v = Vec::new();
+    for p in panels {
+        let along = usize::from(p.out[0] != 0.0);
+        let (a, b) = (p.from[along].min(p.to[along]), p.from[along].max(p.to[along]));
+        let across = ((b - a) / BOARD_SIZE.0).ceil().max(1.0) as usize;
+        // The board faces -y (compass 180) unturned.
+        let deg = (p.out[0].atan2(p.out[1]).to_degrees() - 180.0).rem_euclid(360.0).round();
+        for &(foot, high) in p.rows {
+            let up = (high / BOARD_SIZE.1).round().max(1.0) as usize;
+            for i in 0..across {
+                let step = if across > 1 { (b - a - BOARD_SIZE.0) / (across - 1) as f32 } else { 0.0 };
+                let mid = if across > 1 { a + BOARD_SIZE.0 / 2.0 + step * i as f32 } else { (a + b) / 2.0 };
+                for j in 0..up {
+                    let off = 0.5 + 0.25 * ((i + j) % 2) as f32;
+                    let mut at = [p.from[0] + p.out[0] * off, p.from[1] + p.out[1] * off, foot + BOARD_SIZE.1 * (j as f32 + 0.5)];
+                    at[along] = mid;
+                    v.push((at, deg));
+                }
+            }
+        }
+    }
+    v
+}
+
 /// A posted target's origin is near its top: its post reaches this far under it.
 const TARGET_UP: f32 = 168.0;
 /// The warm fill light added to the church, FalloutNV.esm's (radius 1024): a copy of a
@@ -141,9 +176,9 @@ const CHURCH_PANELS: [Panel; 15] = [
 /// to ±896 [observed: `fnvtool phys cell` rays, 2026-12-05]): the skills on the north
 /// arm's west wall, the other four across from them, the dropper in the south arm.
 const CHURCH_BUTTONS: buttons::Wall = buttons::Wall {
-    skills: ([164.0, 620.0], [0.0, 40.0], 270.0),
-    others: ([1116.0, 650.0], [0.0, 60.0], 90.0),
-    dropper: ([164.0, -720.0], 270.0),
+    skills: ([166.5, 620.0], [0.0, 40.0], 90.0),
+    others: ([1113.5, 650.0], [0.0, 60.0], 270.0),
+    dropper: ([166.5, -720.0], 90.0),
 };
 
 fn church_furnishings() -> Vec<Entry> {
@@ -242,9 +277,9 @@ const VEGAS_PANELS: [Panel; 4] = [
 /// The buttons at the range end, before the weapons begin: the skills on the east wall,
 /// the other four and the dropper on the west.
 const VEGAS_BUTTONS: buttons::Wall = buttons::Wall {
-    skills: ([3180.0, 5640.0], [0.0, 45.0], 90.0),
-    others: ([1940.0, 5640.0], [0.0, 50.0], 270.0),
-    dropper: ([1940.0, 5850.0], 270.0),
+    skills: ([3177.5, 5640.0], [0.0, 45.0], 270.0),
+    others: ([1942.5, 5640.0], [0.0, 50.0], 90.0),
+    dropper: ([1942.5, 5850.0], 90.0),
 };
 
 fn vegas_furnishings() -> Vec<Entry> {

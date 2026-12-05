@@ -610,6 +610,19 @@ pub fn register_settings(app: &mut App) {
         add_setting(
             app,
             Setting {
+                key: "sound-distance",
+                group: GROUP_SOUND,
+                label: "Distance sound",
+                note: "Far sounds arrive late, as sound travels, and lose their highs. NVForever's own, not the original's. Off by default.",
+                switches: "",
+                get: |w| w.resource::<crate::sfx::SfxSettings>().distance,
+                set: |w, on| w.resource_mut::<crate::sfx::SfxSettings>().distance = on,
+                slider: None,
+            },
+        );
+        add_setting(
+            app,
+            Setting {
                 key: "reverb",
                 group: GROUP_SOUND,
                 label: "Reverb",
