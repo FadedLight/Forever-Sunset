@@ -240,20 +240,28 @@ enum Job {
 
 /// The hall's pieces, in the order they go up: the building, its lights, the benches
 /// and the range, the lockers and stations, then the counters.
-fn plan_hall(sim: &SimState, church: FormId) -> Vec<Job> {
+///
+/// `edids`: every winning record's Editor ID (the script data's): the simulation's own
+/// base forms leave statics out, so the building and the targets were not found by them
+/// [observed: Light's log 2026-12-05 06:01, "building the hall: 18 piece(s)", no
+/// TargetWall02, no GroceryDisplayCounter01; he fell, nothing under him].
+fn plan_hall(sim: &SimState, edids: &std::collections::HashMap<String, FormId>, church: FormId) -> Vec<Job> {
+    // The statics kept, by FormID, from their Editor IDs.
+    let kept: std::collections::HashSet<FormId> = edids.iter().filter(|(e, _)| keep_piece(b"STAT", e)).map(|(_, id)| *id).collect();
     let mut building = Vec::new();
     let mut lights = Vec::new();
     for p in sim.refs.by_cell.get(&church).into_iter().flatten().filter_map(|id| sim.refs.get(*id)) {
-        let Some(b) = sim.forms.bases.get(&p.base) else { continue };
-        if p.sig != *b"REFR" || !keep_piece(&b.sig, b.edid.as_deref().unwrap_or("")) {
+        let Some(sig) = sim.forms.sig(p.base) else { continue };
+        let keep = sig == *b"LIGH" || ((sig == *b"STAT" || sig == *b"SCOL") && kept.contains(&p.base));
+        if p.sig != *b"REFR" || !keep {
             continue;
         }
         let job = Job::Place { base: p.base, pos: p.pos, rot: p.rot, role: Role::Building, label: None };
-        if b.sig == *b"LIGH" { lights.push(job) } else { building.push(job) }
+        if sig == *b"LIGH" { lights.push(job) } else { building.push(job) }
     }
     let mut jobs = building;
     jobs.extend(lights);
-    let base = |edid: &str| sim.forms.by_edid(edid);
+    let base = |edid: &str| edids.get(&edid.to_ascii_lowercase()).copied();
     let face = |deg: f32| [0.0, 0.0, deg.to_radians()];
     let put = |jobs: &mut Vec<Job>, edid: &str, x: f32, y: f32, deg: f32, role: Role, label: Option<String>| match base(edid) {
         Some(b) => jobs.push(Job::Place { base: b, pos: [x, y, FLOOR_Z + 2.0], rot: face(deg), role, label }),
@@ -537,9 +545,10 @@ fn room(
     // again), then put up a few pieces a frame below.
     if church_mode && (r.pending.is_some() || r.pending_actors.is_some() || r.station_pressed.is_some()) && r.queue.is_empty() {
         if let (Some(from), Some(rt)) = (church, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
-            let still = r.church.first().is_some_and(|c| rt.game.world.is_enabled(*c).unwrap_or(false));
+            // The live world sits in the simulation between script runs (`with_world`).
+            let still = r.church.first().is_some_and(|c| sim.world.is_enabled(*c).unwrap_or(false));
             if !still {
-                let jobs = plan_hall(&sim, from);
+                let jobs = plan_hall(&sim, &rt.game.data.edids, from);
                 info!("test room: building the hall: {} piece(s)", jobs.len());
                 r.church.clear();
                 r.labels.clear();
@@ -603,13 +612,24 @@ fn room(
         if r.queue.is_empty() || r.built / step != r.shown_step {
             r.shown_step = r.built / step;
             let text = if r.queue.is_empty() { "Test room ready".to_string() } else { format!("Test room: building {}/{}", r.built, r.total) };
-            if let Some(m) = corner.as_deref_mut() {
+            // Progress only while nothing waits to be shown (they would trail the build).
+            if let Some(m) = corner.as_deref_mut().filter(|m| r.queue.is_empty() || m.waiting() == 0) {
                 m.push(crate::script_events::Note { text: text.clone(), icon: None, seconds: Some(1.0) });
             }
             if r.queue.is_empty() {
                 info!("test room: the hall is up: {} piece(s), {} station(s), {} locker(s), {} shown", r.church.len(), r.stations.len(), r.lockers.len(), r.placed.len());
                 r.out.push("Test room ready".into());
                 r.instant = false;
+                // Fallen while there was no floor yet (a save made in the room loads
+                // before the room is built): back to the door, on the floor now.
+                if church_mode && feet[2] < FLOOR_Z - 300.0 {
+                    if let (Some(c), Some(cell)) = (church, shell) {
+                        if let Some(at) = crate::player::safe::cell_spot(sim.refs, c.0) {
+                            warn!("test room: the player fell to z {:.0} before the floor stood; back to the door", feet[2]);
+                            travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: at.feet, heading_deg: at.heading.to_degrees(), pitch_deg: None }));
+                        }
+                    }
+                }
             }
         }
     }
