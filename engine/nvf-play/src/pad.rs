@@ -36,6 +36,8 @@ pub mod binding;
 pub mod capture;
 pub(crate) mod device;
 pub mod resolver;
+#[cfg(windows)]
+pub mod hid_ps;
 pub mod pointer;
 pub use device::{ActionButtons, LiveKeys, PageKeys, ActionPads, InputSwitchPlugin, InputSwitchSystems, SwitchingInput, TouchDeviceSwitch, PlatformInputGate, PlatformInputSystems};
 
@@ -1506,6 +1508,10 @@ impl Plugin for PadPlugin {
         use bevy::input::InputSystems;
         #[cfg(target_os = "android")]
         app.add_plugins(crate::controller_aim::ControllerAimPlugin);
+        // PlayStation pads read directly (hid_ps.rs): the controller library gives them
+        // little or no input on Windows.
+        #[cfg(windows)]
+        app.add_plugins(hid_ps::PsHidPlugin);
         app.add_plugins(InputSwitchPlugin).init_resource::<StickButtons>()
             .init_resource::<MenuKeys>()
             .init_resource::<ButtonStyle>()
