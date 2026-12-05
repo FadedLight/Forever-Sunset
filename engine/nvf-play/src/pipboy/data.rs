@@ -1744,20 +1744,25 @@ fn lists(st: &mut DataState, game: &Game) -> Lists {
         for n in &g.player.notes {
             // The player's tweak: notes already read are left out, but for the one on
             // screen (showing a note reads it) [design: docs/design/tweaks.md].
-            if g.tweaks.hide_read_notes && g.note_read(*n) && st.note_shown != Some(n.0) {
+            let test_tape = *n == fnv_game::game::TEST_ROOM_TAPE;
+            if g.tweaks.hide_read_notes && g.note_read(*n) && st.note_shown != Some(n.0) && !test_tape {
                 continue;
             }
             let note = st.notes.entry(n.0).or_insert_with(|| read::note(w.lo, w.schema, n.0));
             if let Some(note) = note {
                 // The player's tweak takes in every quest under way [design: docs/design/tweaks.md].
                 let under_way = g.tweaks.notes_of_all_quests && note.quest.and_then(|q| g.quests.get_key_value(&FormId(q))).is_some_and(|(q, s)| listed(g, *q, s) && !s.completed && !s.failed);
-                if !st.notes_of_active || (note.quest.is_some() && note.quest == st.active_quest) || under_way {
+                if !st.notes_of_active || (note.quest.is_some() && note.quest == st.active_quest) || under_way || test_tape {
                     // The player string codes as they read now (the bounty notices'
                     // "&PCName;", "&PCRace;" [observed: FalloutNV.esm]); the cache keeps
                     // the record's text.
                     let mut note = note.clone();
                     note.name = g.expand_codes(&note.name);
                     note.text = note.text.map(|t| g.expand_codes(&t));
+                    if test_tape {
+                        note.name = fnv_game::game::TEST_ROOM_TAPE_NAME.to_string();
+                        note.text = Some(crate::test_room::tape::TEXT.to_string());
+                    }
                     out.notes.push(note);
                 }
             }
@@ -2191,6 +2196,10 @@ fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game)
                 (p.on, p.station) = (true, Some(FormId(station)));
                 info!("pipboy data: radio tuned to {name}");
             }
+        }
+        NOTES if l.challenges.is_none() && l.notes.get(i).is_some_and(|n| n.form == fnv_game::game::TEST_ROOM_TAPE.0) => {
+            info!("pipboy data: the test room holotape used");
+            crate::test_room::tape::used();
         }
         NOTES if l.challenges.is_none() => {
             // A Sound or Voice note plays from its start, or pauses and goes on when it

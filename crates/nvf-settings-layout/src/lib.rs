@@ -1070,7 +1070,7 @@ pub const SECTIONS: &[Section] = &[
         ],
     ),
     // Show collision: the console's tcg as a row [design: owner 2026-11-20].
-    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "collision-view", "scope-3d"]),
+    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "collision-view", "scope-3d", "test-room-holotape"]),
 ];
 
 /// Rows that cannot apply while another row is off: (the row, the row it needs, why), the

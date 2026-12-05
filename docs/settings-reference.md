@@ -2374,3 +2374,9 @@ brightness, beam and shadows), on their body, and see it change as they change t
   is not known yet keep the picture.
 - Command-line switches: `--scope-3d`
 - Registered in `engine/nvforever/src/settings.rs`
+
+### `test-room-holotape`: Test room holotape
+
+- On the page: On: a holotape in the Pip-Boy's notes takes you to the test room when used.
+  Off by default.
+- Registered in `engine/nvf-play/src/test_room/tape.rs`

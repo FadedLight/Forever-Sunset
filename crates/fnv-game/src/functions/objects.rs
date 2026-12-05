@@ -96,6 +96,13 @@ impl Game<'_> {
 /// as the list itself (resolving it into an actor is Layer 6 actor spawning). Returns
 /// the last reference made.
 impl Game<'_> {
+    /// The test room's raise buttons: the player's actor value `code` changes by `d` as
+    /// ModActorValue changes it (the permanent modifier); the value it then reads.
+    pub fn raise_for_test_room(&mut self, code: u16, d: f64) -> Result<f64, String> {
+        crate::functions::actor::add_modifier(self, FormId::PLAYER_REF, code, d)?;
+        crate::functions::actor::actor_value(self, FormId::PLAYER_REF, code)
+    }
+
     /// The test room's shelves (nvf-play `test_room`): one reference of `base`, made as
     /// PlaceAtMe makes one, at a given place in `cell`, turned to `heading` (radians)
     /// [design: Light, 2026-12-04, a room with every item to pick up and test].

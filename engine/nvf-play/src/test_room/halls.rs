@@ -3,7 +3,7 @@
 //! it. Else New Vegas's own weapon test cell, so a game without it gets a room too
 //! [design: Light, 2026-12-05, a room for players without TTW].
 
-use super::{Entry, Role, Station, COUNTER, COUNTERS, KINDS};
+use super::{buttons, Entry, Role, Station, COUNTER, COUNTERS, KINDS};
 
 /// A building the room is made from, copied into the borrowed void cell.
 pub(super) struct Hall {
@@ -20,6 +20,8 @@ pub(super) struct Hall {
     /// Where spawned actors stand: the first of a line of five (x, y), the step to the
     /// next, and their heading.
     pub spawn: ([f32; 2], [f32; 2], f32),
+    /// Where the health item dropper lets its items go, over the floor beside its button.
+    pub drop: [f32; 3],
     /// The walls hung with weapons, in the order they fill.
     pub panels: &'static [Panel],
     /// The player's own layout of this building (`testroom save`), beside NVForever.ini.
@@ -90,6 +92,7 @@ pub(super) const CHURCH: Hall = Hall {
     floor: CHURCH_FLOOR,
     arrive: None,
     spawn: ([CHURCH_RANGE_X - 250.0, -240.0], [0.0, 120.0], -std::f32::consts::FRAC_PI_2),
+    drop: [210.0, -720.0, CHURCH_FLOOR + 150.0],
     panels: &CHURCH_PANELS,
     layout_file: super::LAYOUT_FILE,
     furnish: church_furnishings,
@@ -133,6 +136,15 @@ const CHURCH_PANELS: [Panel; 15] = [
     x_wall(1188.0, 1372.0, -480.0, 1.0, FAR_END),
     x_wall(1444.0, 1628.0, -480.0, 1.0, FAR_END),
 ];
+
+/// The buttons on the side walls of the transept's arms (x 160 and 1120, flat from y ±600
+/// to ±896 [observed: `fnvtool phys cell` rays, 2026-12-05]): the skills on the north
+/// arm's west wall, the other four across from them, the dropper in the south arm.
+const CHURCH_BUTTONS: buttons::Wall = buttons::Wall {
+    skills: ([164.0, 620.0], [0.0, 40.0], 270.0),
+    others: ([1116.0, 650.0], [0.0, 60.0], 90.0),
+    dropper: ([164.0, -720.0], 270.0),
+};
 
 fn church_furnishings() -> Vec<Entry> {
     let z = CHURCH_FLOOR + 2.0;
@@ -187,6 +199,7 @@ fn church_furnishings() -> Vec<Entry> {
     for y in [300.0, -300.0] {
         v.push(e("MountedBrahminhead01", -1152.0, y, 2450.0, 180.0, Role::Building));
     }
+    buttons::furnish(&mut v, &CHURCH_BUTTONS, CHURCH_FLOOR);
     v
 }
 
@@ -206,6 +219,7 @@ pub(super) const VEGAS: Hall = Hall {
     floor: VEGAS_FLOOR,
     arrive: Some(([2560.0, 7950.0, VEGAS_FLOOR], std::f32::consts::PI)),
     spawn: ([2320.0, 5900.0], [120.0, 0.0], 0.0),
+    drop: [2000.0, 5850.0, VEGAS_FLOOR + 150.0],
     panels: &VEGAS_PANELS,
     layout_file: "test-room-layout-vegas.txt",
     furnish: vegas_furnishings,
@@ -219,11 +233,19 @@ const VEGAS_OVER_COUNTERS: &[(f32, f32)] = &[(VEGAS_FLOOR + 104.0, 144.0)];
 const VEGAS_OVER_CRAFTING: &[(f32, f32)] = &[(VEGAS_FLOOR + 120.0, 130.0)];
 
 const VEGAS_PANELS: [Panel; 4] = [
-    y_wall(5620.0, 6620.0, 3184.0, -1.0, VEGAS_LOW),
-    y_wall(5620.0, 6660.0, 1936.0, 1.0, VEGAS_LOW),
+    y_wall(6000.0, 6620.0, 3184.0, -1.0, VEGAS_LOW),
+    y_wall(5920.0, 6660.0, 1936.0, 1.0, VEGAS_LOW),
     y_wall(6740.0, 8020.0, 1936.0, 1.0, VEGAS_OVER_COUNTERS),
     x_wall(2000.0, 3120.0, 8304.0, -1.0, VEGAS_OVER_CRAFTING),
 ];
+
+/// The buttons at the range end, before the weapons begin: the skills on the east wall,
+/// the other four and the dropper on the west.
+const VEGAS_BUTTONS: buttons::Wall = buttons::Wall {
+    skills: ([3180.0, 5640.0], [0.0, 45.0], 90.0),
+    others: ([1940.0, 5640.0], [0.0, 50.0], 270.0),
+    dropper: ([1940.0, 5850.0], 270.0),
+};
 
 fn vegas_furnishings() -> Vec<Entry> {
     let z = VEGAS_FLOOR + 2.0;
@@ -266,5 +288,6 @@ fn vegas_furnishings() -> Vec<Entry> {
     for x in [1990.0, 3120.0] {
         v.push(e("Barrel02Fire256", x, 5580.0, VEGAS_FLOOR, 0.0, Role::Building));
     }
+    buttons::furnish(&mut v, &VEGAS_BUTTONS, VEGAS_FLOOR);
     v
 }

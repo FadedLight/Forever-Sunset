@@ -26,6 +26,10 @@
 //! its own [observed: Light, 2026-12-04, the items fell and he floated]: a building is
 //! copied into it, the hall ([`halls`]): Point Lookout's church where the load order has
 //! it, else New Vegas's own weapon test room.
+//!
+//! In the hall: a wall of buttons raising the skills, Health, Action Points and carry
+//! weight and levelling up, and a dropper giving a random health item ([`buttons`]). The
+//! Debug page's holotape ([`tape`]) opens the room from the Pip-Boy.
 
 use bevy::prelude::*;
 use fnv_sim::forms::BaseData;
@@ -35,7 +39,9 @@ use fnv_sim::FormId;
 use crate::script::ScriptState;
 use crate::sim::SimState;
 
+mod buttons;
 mod halls;
+pub mod tape;
 use halls::{Hall, Panel, HALLS};
 
 /// The interior the room borrows unless `testroom shell` names another.
@@ -239,6 +245,11 @@ pub struct TestRoom {
     edits: Vec<Ask>,
     /// A station the player just used.
     station_pressed: Option<Station>,
+    /// The health items the dropper has yet to give this round, its random state and
+    /// what it dropped.
+    bag: Vec<FormId>,
+    seed: u64,
+    dropped: std::collections::VecDeque<FormId>,
     /// The next person and creature the stations spawn.
     next_npc: usize,
     next_creature: usize,
@@ -259,6 +270,8 @@ const SLOT: f32 = 48.0;
 const OFF_WALL: f32 = 6.0;
 /// Weapons shown a page.
 const WALL_PAGE: usize = 60;
+/// Dropped health items kept; the oldest goes past this.
+const DROPPED: usize = 40;
 
 /// Frames after the building goes up before the checks of [`TestRoom::settle`]: its
 /// collision is added a frame or two after it is placed.
@@ -288,10 +301,15 @@ pub enum Station {
     SpawnCreature,
     RemoveActors,
     NextPage,
+    /// A button raising `buttons::RAISES[i]`.
+    Raise(usize),
+    LevelUp,
+    /// The health item dropper's button.
+    DropAid,
 }
 
 impl Station {
-    /// In the order they stand from the door.
+    /// The stations that are lockers, in the order they stand from the door.
     const ALL: [(Station, &'static str, &'static str); 4] = [
         (Station::NextPage, "page", "Show the next page"),
         (Station::SpawnNpc, "npc", "Spawn the next person"),
@@ -299,13 +317,24 @@ impl Station {
         (Station::RemoveActors, "remove", "Remove spawned actors"),
     ];
     fn word(self) -> &'static str {
-        Station::ALL.iter().find(|s| s.0 == self).map_or("npc", |s| s.1)
+        match self {
+            Station::Raise(i) => buttons::RAISES[i].word,
+            Station::LevelUp => "level",
+            Station::DropAid => "drop",
+            s => Station::ALL.iter().find(|a| a.0 == s).map_or("npc", |a| a.1),
+        }
     }
-    fn label(self) -> &'static str {
-        Station::ALL.iter().find(|s| s.0 == self).map_or("", |s| s.2)
+    fn label(self) -> String {
+        match self {
+            Station::Raise(i) => format!("Raise {} (+{})", buttons::RAISES[i].name, buttons::RAISES[i].step),
+            Station::LevelUp => "Level up".to_string(),
+            Station::DropAid => "Drop a health item".to_string(),
+            s => Station::ALL.iter().find(|a| a.0 == s).map_or("", |a| a.2).to_string(),
+        }
     }
     fn of_word(w: &str) -> Option<Station> {
-        Station::ALL.iter().find(|s| s.1.eq_ignore_ascii_case(w)).map(|s| s.0)
+        let others = (0..buttons::RAISES.len()).map(Station::Raise).chain([Station::LevelUp, Station::DropAid]);
+        Station::ALL.iter().map(|a| a.0).chain(others).find(|s| s.word().eq_ignore_ascii_case(w))
     }
 }
 
@@ -325,7 +354,7 @@ enum Role {
 impl Role {
     fn label(self) -> Option<String> {
         match self {
-            Role::Station(s) => Some(s.label().to_string()),
+            Role::Station(s) => Some(s.label()),
             Role::Locker(k) => Some(KINDS[k].1.to_string()),
             Role::Building | Role::Shown | Role::Hung => None,
         }
@@ -679,6 +708,7 @@ pub struct TestRoomPlugin;
 
 impl Plugin for TestRoomPlugin {
     fn build(&self, app: &mut App) {
+        tape::add(app);
         app.init_resource::<TestRoom>().add_systems(Update, (open_on_start, room).chain()).add_systems(
             Update,
             stations
@@ -875,6 +905,7 @@ fn room(
                 r.stale = sim.world.created().filter(|(_, s)| s.cell == Some(cell) && !s.deleted()).map(|(id, _)| id).collect();
                 r.placed.clear();
                 r.actors.clear();
+                r.dropped.clear();
                 let layout = load_layout(h);
                 r.counters = layout.iter().filter(|e| e.edid.eq_ignore_ascii_case(COUNTER)).map(|e| (e.pos, e.deg)).collect();
                 let (jobs, at_once) = plan_hall(&sim, &rt.game.data.edids, h, from, &layout);
@@ -1094,6 +1125,43 @@ fn room(
             Station::RemoveActors => {
                 let n = take_out(&mut sim, &mut changed, std::mem::take(&mut r.actors));
                 msg(&mut corner, format!("{n} spawned actor(s) removed"));
+            }
+            Station::Raise(i) => {
+                let b = &buttons::RAISES[i];
+                match crate::script::with_world(rt, &mut sim, |rt| rt.game.raise_for_test_room(b.code, b.step)) {
+                    Ok(now) => msg(&mut corner, format!("{} +{}: now {now:.0}", b.name, b.step)),
+                    Err(e) => msg(&mut corner, format!("{} not raised: {e}", b.name)),
+                }
+            }
+            Station::LevelUp => {
+                let level = crate::script::with_world(rt, &mut sim, |rt| fnv_game::levelup::advance(&mut rt.game));
+                msg(&mut corner, format!("Level {level}"));
+            }
+            Station::DropAid => {
+                let Some((h, _)) = hall.filter(|_| hall_mode) else { return };
+                if r.bag.is_empty() {
+                    r.bag = buttons::medicine(&sim, &rt.game.data.ingestibles);
+                }
+                if r.seed == 0 {
+                    r.seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
+                }
+                let r = &mut *r;
+                let Some(base) = buttons::draw(&mut r.bag, &mut r.seed) else {
+                    msg(&mut corner, "No health items in this load order".into());
+                    return;
+                };
+                let cell = shell;
+                match crate::script::with_world(rt, &mut sim, |rt| rt.game.place_for_test_room(base, cell, h.drop, 0.0)) {
+                    Ok(id) => {
+                        r.dropped.push_back(id);
+                        if r.dropped.len() > DROPPED {
+                            take_out(&mut sim, &mut changed, r.dropped.pop_front());
+                        }
+                        let name = sim.forms.bases.get(&base).and_then(|b| b.name.clone()).unwrap_or_else(|| format!("{base}"));
+                        msg(&mut corner, format!("Dropped: {name}"));
+                    }
+                    Err(e) => msg(&mut corner, format!("Not dropped: {e}")),
+                }
             }
             Station::SpawnNpc | Station::SpawnCreature => {
                 let sig: &[u8; 4] = if s == Station::SpawnNpc { b"NPC_" } else { b"CREA" };

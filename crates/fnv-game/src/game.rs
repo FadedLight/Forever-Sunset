@@ -50,6 +50,11 @@ fn is_zero_f64(v: &f64) -> bool {
 /// The script of the activator that offers to remake the character as the player leaves
 /// the start (the Disable Character Respec tweak) [observed: FalloutNV.esm SCPT 0x001164A4].
 const RESPEC_SCRIPT: &str = "VCG04ActivatorScript";
+/// The test room holotape: FalloutNV.esm's unused note `xOBSOLETExFFRadioSignal01Note`
+/// [observed: `fnvtool esm decode` and a byte search, 2026-12-05: nothing refers to it],
+/// shown under our own name (nvf-play `test_room::tape`).
+pub const TEST_ROOM_TAPE: FormId = FormId(0x0007_E5E0);
+pub const TEST_ROOM_TAPE_NAME: &str = "Test Room Holotape";
 
 /// Begin-block event codes (docs/spec-notes/script-functions.md §3.3 [observed]).
 pub mod event {
@@ -3610,6 +3615,9 @@ impl<'a> Game<'a> {
     /// FalloutNV.esm or the add-on masters names notes, 2026-10-31], so the words are
     /// NVForever's, the owner's example in issue #1163 (LEGAL.md).
     pub fn note_notice_text(&self, note: FormId) -> String {
+        if note == TEST_ROOM_TAPE {
+            return format!("Note: {TEST_ROOM_TAPE_NAME}");
+        }
         let name = self.data.notes.get(&note).and_then(|n| n.name.clone()).filter(|n| !n.trim().is_empty());
         format!("Note: {}", self.expand_codes(&name.unwrap_or_else(|| self.data.name(note))))
     }
