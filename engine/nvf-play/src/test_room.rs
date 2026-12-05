@@ -1,6 +1,6 @@
 //! The test room (Light, 2026-12-04; notes\PROP-ROOM-PLAN.md step 2): the console's
 //! `testroom` takes the player to a quiet interior of the load order and lays out the load
-//! order's inventory items, a page at a time, to pick up and try (in the church weapons
+//! order's inventory items, a page at a time, to pick up and try (in the hall weapons
 //! hung on its walls and the rest on display counters, elsewhere on the floor in rows). The
 //! items are references made as PlaceAtMe
 //! makes them, and the next page or `testroom clear` deletes them again. Nothing of the
@@ -16,15 +16,16 @@
 //! - `testroom clear`: take the laid-out items away.
 //! - Build mode: `testroom place <EditorID>` (where the crosshair points, facing the
 //!   player), `testroom turn [degrees]` and `testroom remove` (the piece under the
-//!   crosshair), `testroom save` (the layout to `test-room-layout.txt` beside
-//!   NVForever.ini; the hall is built from it from then on). `testroom instant` puts the
-//!   rest of a build up at once.
+//!   crosshair), `testroom save` (the layout to `test-room-layout.txt`, or the New Vegas
+//!   hall's `test-room-layout-vegas.txt`, beside NVForever.ini; the hall is built from it
+//!   from then on). `testroom instant` puts the rest of a build up at once.
 //! - `testroom shell <cell>`: lay pages out in that interior (Editor ID), going there
 //!   first; without one, a page is laid out where the player stands, on the ground there.
 //!
 //! [`DEFAULT_SHELL`], FalloutNV.esm's `TestDance` ("Mentats Test Level"), has no floor of
-//! its own [observed: Light, 2026-12-04, the items fell and he floated]: the church's
-//! building is copied into it ([`CHURCH`]).
+//! its own [observed: Light, 2026-12-04, the items fell and he floated]: a building is
+//! copied into it, the hall ([`halls`]): Point Lookout's church where the load order has
+//! it, else New Vegas's own weapon test room.
 
 use bevy::prelude::*;
 use fnv_sim::forms::BaseData;
@@ -33,6 +34,9 @@ use fnv_sim::FormId;
 
 use crate::script::ScriptState;
 use crate::sim::SimState;
+
+mod halls;
+use halls::{Hall, Panel, HALLS};
 
 /// The interior the room borrows unless `testroom shell` names another.
 pub const DEFAULT_SHELL: &str = "TestDance";
@@ -53,14 +57,25 @@ pub fn stands_in_room(world: &World) -> bool {
     let (Some(sim), Some(loc)) = (world.get_resource::<SimState>(), world.get_resource::<crate::Location>()) else { return false };
     room_cell(sim).is_some_and(|c| loc.interior == Some(c.0))
 }
-/// The cell whose light and image space `interior` shows: the church's, for the borrowed
-/// interior in church mode (its own is a cold, short fog over a test floor); else its own.
+/// The cell whose light and image space `interior` shows: the hall's own building's, for
+/// the borrowed interior (whose own is a cold, short fog over a test floor); else its own.
 pub fn lit_as(interior: u32, room: Option<&TestRoom>, sim: Option<&SimState>) -> u32 {
     let (Some(r), Some(sim)) = (room, sim) else { return interior };
     if r.shell.is_some() || r.here || room_cell(sim).map(|c| c.0) != Some(interior) {
         return interior;
     }
-    sim.refs.cell_edids.get(&CHURCH.to_ascii_lowercase()).map_or(interior, |c| c.0)
+    hall_of(sim).map_or(interior, |(_, c)| c.0)
+}
+
+/// The hall this load order gets, with the cell it is copied from: the first of [`HALLS`]
+/// whose cell it has.
+fn hall_of(sim: &SimState) -> Option<(&'static Hall, FormId)> {
+    HALLS.iter().find_map(|h| sim.refs.cell_edids.get(&h.cell.to_ascii_lowercase()).map(|c| (*h, *c)))
+}
+
+/// Where the player arrives in the hall: its own spot, else its cell's marker or door.
+fn arrival(sim: &SimState, hall: &Hall, cell: FormId) -> Option<([f32; 3], f32)> {
+    hall.arrive.or_else(|| crate::player::safe::cell_spot(sim.refs, cell.0).map(|at| (at.feet, at.heading)))
 }
 
 /// Items laid out per page.
@@ -117,7 +132,7 @@ pub enum Ask {
     Shell(String),
     List,
     Actors(String),
-    /// Lay pages out where the player stands from now on (no church).
+    /// Lay pages out where the player stands from now on (no hall).
     Here,
     /// Put the rest of the hall up at once.
     Instant,
@@ -180,9 +195,9 @@ pub struct TestRoom {
     pending_actors: Option<String>,
     /// `testroom here`: pages are laid out where the player stands.
     here: bool,
-    /// The church's pieces copied into the void room, while they last (a loaded save
+    /// The hall's pieces copied into the void room, while they last (a loaded save
     /// drops them, and they are copied again).
-    church: Vec<FormId>,
+    hall: Vec<FormId>,
     /// The bases of the page laid out now, for `testroom list`.
     page_bases: Vec<FormId>,
     /// The actors summoned now.
@@ -234,86 +249,9 @@ const ARRIVED_WITHIN: f32 = 512.0;
 /// Frames waited for the travel before laying out wherever the player is.
 const ARRIVE_FRAMES: u32 = 600;
 
-/// The building copied into the void room: Point Lookout's Ark & Dove Cathedral
-/// [observed: `fnvtool world cells` over Light's load order, 2026-12-04: 468 references;
-/// design: Light, "a giant church ... without the other in game characters"].
-pub const CHURCH: &str = "DLC04Cathedral01";
-/// What of the church is copied: its lights, and of its statics only the building (walls,
-/// roof, sky), the altar and the pieces by the door; never its people, containers, doors,
-/// scripts, pews, rubble or litter [design: Light, "clean it up and make it look cool",
-/// 2026-12-05 "strip the props"], nor its 95 FX* light beams and mist: they are authored
-/// at scales of 0.1 to 2.0, and a copy is made at scale 1 [observed: `fnvtool world refs`
-/// of the cell].
-fn keep_piece(sig: &[u8; 4], edid: &str) -> bool {
-    let e = edid.to_ascii_lowercase();
-    sig == b"LIGH" || ((sig == b"STAT" || sig == b"SCOL") && ["dlc04cathedral", "dlc04altar", "dlc04lightmansion"].iter().any(|p| e.starts_with(p)))
-}
-
-// ---- The hall's layout, in the church's own frame [observed: `fnvtool world refs` and
-// `phys cell` rays over DLC04Cathedral01, 2026-12-05: the floor at z 2048; inside from x
-// -1376 (the door) to 2144; the nave's and the far end's side walls at y ±471 to ±480, the
-// transept's (x 160 to 1120) at ±896; the COC marker at (-1044, 2) facing east; the altar
-// at x 1448]. Each piece's depth and front from its record's bounds and from which side
-// the base game's own placements of it have their wall ----------------------------------
-
-const FLOOR_Z: f32 = 2048.0;
-/// The range's targets stand here, in front of the altar; the player shoots from the west.
-const RANGE_X: f32 = 1050.0;
-/// A posted target's origin is near its top: its post reaches this far under it.
-const TARGET_UP: f32 = 168.0;
-/// The lockers' and the stations' rows against the nave's north wall, the counters' row
-/// against its south wall.
-const LOCKER_Y: f32 = 447.0;
-const STATION_Y: f32 = 458.0;
-const COUNTER_Y: f32 = -420.0;
 /// Display counters (256 wide), and the items laid on each.
 const COUNTERS: usize = 5;
 const ON_COUNTER: usize = 4;
-/// The lights added to the hall, FalloutNV.esm's warm fill light (radius 1024): a copy of
-/// a church light keeps its base's radius (200 or 256), not the larger one its own
-/// reference gives it.
-const HALL_LIGHT: &str = "MALightFillWarm";
-
-/// A flat stretch of wall that takes hung weapons: from x to x along it, the y of its
-/// face, the way into the room (+1 or -1 in y), and each row's foot height and the room
-/// above it.
-struct Panel {
-    x: [f32; 2],
-    y: f32,
-    out: f32,
-    rows: &'static [(f32, f32)],
-}
-
-/// Under the nave's south windows, over the display counters.
-const NAVE_ROW: &[(f32, f32)] = &[(2140.0, 158.0)];
-const TWO_ROWS: &[(f32, f32)] = &[(2090.0, 158.0), (2260.0, 158.0)];
-/// Over the transept's crafting stations.
-const SOUTH_CENTRE: &[(f32, f32)] = &[(2180.0, 220.0)];
-const NORTH_CENTRE: &[(f32, f32)] = &[(2200.0, 200.0)];
-const FAR_END: &[(f32, f32)] = &[(2090.0, 200.0)];
-
-/// The walls hung with weapons, in the order they fill: the nave first (seen on arrival),
-/// the transept's arms, then the far end behind the range [observed: `fnvtool phys cell`
-/// rays and the wall meshes of DLC04Cathedral01, 2026-12-05: the nave's and far end's
-/// walls at y ±480 with windows from z 2304 and piers between these stretches; the
-/// transept's end walls at y ±896 with windows from z 2432].
-const PANELS: [Panel; 15] = [
-    Panel { x: [-1120.0, -928.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
-    Panel { x: [-864.0, -672.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
-    Panel { x: [-608.0, -416.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
-    Panel { x: [-352.0, -160.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
-    Panel { x: [-96.0, 96.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
-    Panel { x: [424.0, 856.0], y: 896.0, out: -1.0, rows: NORTH_CENTRE },
-    Panel { x: [184.0, 344.0], y: 896.0, out: -1.0, rows: TWO_ROWS },
-    Panel { x: [936.0, 1096.0], y: 896.0, out: -1.0, rows: TWO_ROWS },
-    Panel { x: [424.0, 856.0], y: -896.0, out: 1.0, rows: SOUTH_CENTRE },
-    Panel { x: [184.0, 344.0], y: -896.0, out: 1.0, rows: TWO_ROWS },
-    Panel { x: [936.0, 1096.0], y: -896.0, out: 1.0, rows: TWO_ROWS },
-    Panel { x: [1188.0, 1372.0], y: 480.0, out: -1.0, rows: FAR_END },
-    Panel { x: [1444.0, 1628.0], y: 480.0, out: -1.0, rows: FAR_END },
-    Panel { x: [1188.0, 1372.0], y: -480.0, out: 1.0, rows: FAR_END },
-    Panel { x: [1444.0, 1628.0], y: -480.0, out: 1.0, rows: FAR_END },
-];
 /// The width of wall one weapon takes; a wider one takes more.
 const SLOT: f32 = 48.0;
 /// How far off the wall's face a hung weapon's back lies (roots and bricks stand a few
@@ -394,7 +332,7 @@ impl Role {
     }
 }
 
-/// A furnishing of the hall as the layout names it: by Editor ID, where (the church's
+/// A furnishing of the hall as the layout names it: by Editor ID, where (the hall's own
 /// frame), turned how far (degrees, compass), and what for. The layout is the player's
 /// own file once saved (`testroom save`), so pieces placed in game stay [design: Light,
 /// 2026-12-05, "build it in-game sort of"].
@@ -448,69 +386,12 @@ pub fn parse_layout(text: &str) -> (Vec<Entry>, Vec<String>) {
     (out, bad)
 }
 
-/// The hall's furnishings before the player saved a layout of their own.
-fn default_layout() -> Vec<Entry> {
-    let z = FLOOR_Z + 2.0;
-    let e = |edid: &str, x: f32, y: f32, z: f32, deg: f32, role: Role| Entry { edid: edid.to_string(), pos: [x, y, z], deg, role };
-    let mut v = vec![
-        // Crafting at the ends of the transept's two arms.
-        e("WorkBench", 450.0, 874.0, z, 180.0, Role::Building),
-        e("ReloadingBench", 800.0, 866.0, z, 0.0, Role::Building),
-        e("CampfireCrafting01", 450.0, -780.0, z, 0.0, Role::Building),
-        e("GSChemistrySet", 800.0, -820.0, z, 0.0, Role::Building),
-        // The range: targets and two testing dummies, facing the player down the nave.
-        e("MutantTarget01", RANGE_X, -180.0, FLOOR_Z + TARGET_UP, 270.0, Role::Building),
-        e("MutantTarget02", RANGE_X, 180.0, FLOOR_Z + TARGET_UP, 270.0, Role::Building),
-        e("TestingDummy", RANGE_X - 60.0, -360.0, z, 270.0, Role::Building),
-        e("TestingDummy", RANGE_X - 60.0, 360.0, z, 270.0, Role::Building),
-    ];
-    // The stations by the door, to the left of where the player arrives (this locker's door
-    // faces its +y).
-    for (i, (s, _, _)) in Station::ALL.iter().enumerate() {
-        v.push(e("LockerVault01Empty", -1050.0 + i as f32 * 90.0, STATION_Y, z, 180.0, Role::Station(*s)));
-    }
-    // A locker of every kind further along the same wall (this one's door faces its -y).
-    for i in 0..KINDS.len() {
-        v.push(e("Locker01Empty", -660.0 + i as f32 * 95.0, LOCKER_Y, z, 0.0, Role::Locker(i)));
-    }
-    // The display counters along the south wall.
-    for i in 0..COUNTERS {
-        v.push(e(COUNTER, -1016.0 + i as f32 * 260.0, COUNTER_Y, z, 0.0, Role::Building));
-    }
-    // Light down the hall, in the transept's arms and along the nave's weapon wall.
-    for [x, y] in [[-900.0, 0.0], [-200.0, 0.0], [640.0, 0.0], [1500.0, 0.0], [640.0, 550.0], [640.0, -550.0], [-760.0, -300.0], [-120.0, -300.0]] {
-        v.push(e(HALL_LIGHT, x, y, FLOOR_Z + 400.0, 0.0, Role::Building));
-    }
-    // The hall dressed up: a runner down the nave, chandeliers, fire barrels by the altar
-    // and the door, banners on the transept's end walls and trophies over the door
-    // [design: Light, "spruce up the room to look cooler"; placed from the rays on the
-    // walls and ceiling (3369) and each record's bounds].
-    for i in 0..7 {
-        v.push(e("dlc04mhallrug01", -768.0 + i as f32 * 256.0, 0.0, FLOOR_Z + 1.0, 0.0, Role::Building));
-    }
-    v.push(e("dlc04mhallrugend01", -1024.0, 0.0, FLOOR_Z + 1.0, 0.0, Role::Building));
-    v.push(e("dlc04mhallrugend02", 1024.0, 0.0, FLOOR_Z + 1.0, 0.0, Role::Building));
-    for x in [-640.0, 640.0, 1500.0] {
-        v.push(e("TenPennyChandelier", x, 0.0, 3116.0, 0.0, Role::Building));
-    }
-    for [x, y] in [[1500.0, 260.0], [1500.0, -260.0], [-1060.0, 300.0], [-1060.0, -300.0]] {
-        v.push(e("Barrel02Fire256", x, y, FLOOR_Z, 0.0, Role::Building));
-    }
-    for [x, y] in [[170.0, 690.0], [1110.0, 690.0], [170.0, -690.0], [1110.0, -690.0]] {
-        v.push(e("BrotherhoodOfSteelBanner", x, y, 2450.0, 90.0, Role::Building));
-    }
-    for y in [300.0, -300.0] {
-        v.push(e("MountedBrahminhead01", -1152.0, y, 2450.0, 180.0, Role::Building));
-    }
-    v
-}
-
 /// The display counter: what the shown items are laid on.
 const COUNTER: &str = "GroceryDisplayCounter01";
 
-/// The layout: the player's saved file, else the default.
-fn load_layout() -> Vec<Entry> {
-    let Some(path) = layout_path() else { return default_layout() };
+/// The layout of `hall`: the player's saved file, else its own.
+fn load_layout(hall: &Hall) -> Vec<Entry> {
+    let Some(path) = layout_path(hall) else { return (hall.furnish)() };
     match std::fs::read_to_string(&path) {
         Ok(text) => {
             let (entries, bad) = parse_layout(&text);
@@ -520,12 +401,12 @@ fn load_layout() -> Vec<Entry> {
             info!("test room: layout from {} ({} piece(s))", path.display(), entries.len());
             entries
         }
-        Err(_) => default_layout(),
+        Err(_) => (hall.furnish)(),
     }
 }
 
-fn layout_path() -> Option<std::path::PathBuf> {
-    fnv_install::EngineHome::user().map(|h| h.config_file().with_file_name(LAYOUT_FILE))
+fn layout_path(hall: &Hall) -> Option<std::path::PathBuf> {
+    fnv_install::EngineHome::user().map(|h| h.config_file().with_file_name(hall.layout_file))
 }
 
 /// One step of putting the hall up.
@@ -543,18 +424,26 @@ enum Job {
 /// base forms leave statics out, so the building and the targets were not found by them
 /// [observed: Light's log 2026-12-05 06:01, "building the hall: 18 piece(s)", no
 /// TargetWall02, no GroceryDisplayCounter01; he fell, nothing under him].
-fn plan_hall(sim: &SimState, edids: &std::collections::HashMap<String, FormId>, church: FormId, layout: &[Entry]) -> (Vec<Job>, usize) {
+fn plan_hall(sim: &SimState, edids: &std::collections::HashMap<String, FormId>, hall: &Hall, from: FormId, layout: &[Entry]) -> (Vec<Job>, usize) {
     // The statics kept, by FormID, from their Editor IDs.
-    let kept: std::collections::HashSet<FormId> = edids.iter().filter(|(e, _)| keep_piece(b"STAT", e)).map(|(_, id)| *id).collect();
+    let kept: std::collections::HashSet<FormId> = edids.iter().filter(|(e, _)| hall.keeps(b"STAT", e)).map(|(_, id)| *id).collect();
+    // The pieces put up as another one.
+    let id_of = |edid: &str| edids.get(&edid.to_ascii_lowercase()).copied();
+    let swaps: Vec<(FormId, FormId, f32)> = hall.swap.iter().filter_map(|&(from, to, deg)| Some((id_of(from)?, id_of(to)?, deg.to_radians()))).collect();
     let mut building = Vec::new();
     let mut lights = Vec::new();
-    for p in sim.refs.by_cell.get(&church).into_iter().flatten().filter_map(|id| sim.refs.get(*id)) {
+    for p in sim.refs.by_cell.get(&from).into_iter().flatten().filter_map(|id| sim.refs.get(*id)) {
         let Some(sig) = sim.forms.sig(p.base) else { continue };
         let keep = sig == *b"LIGH" || ((sig == *b"STAT" || sig == *b"SCOL") && kept.contains(&p.base));
         if p.sig != *b"REFR" || !keep {
             continue;
         }
-        let job = Job::Place { base: p.base, pos: p.pos, rot: p.rot, role: Role::Building, entry: None };
+        let (mut base, mut rot) = (p.base, p.rot);
+        if let Some(&(_, to, turn)) = swaps.iter().find(|s| s.0 == base) {
+            base = to;
+            rot[2] += turn;
+        }
+        let job = Job::Place { base, pos: p.pos, rot, role: Role::Building, entry: None };
         if sig == *b"LIGH" { lights.push(job) } else { building.push(job) }
     }
     let mut jobs = building;
@@ -612,22 +501,24 @@ fn drawn_bounds(models: &mut ModelCtx, path: &str) -> Option<ItemBounds> {
 /// the first row with the room for it, as many slots of [`SLOT`] side by side as its
 /// width takes. For each, the point of the wall under which it is centred (its foot at
 /// that height, [`OFF_WALL`] out) and the way into the room; `None` when no row takes it.
-fn wall_spots(sizes: &[(f32, f32)]) -> Vec<Option<([f32; 3], [f32; 3])>> {
-    let rows: Vec<(&Panel, f32, f32)> = PANELS.iter().flat_map(|p| p.rows.iter().map(move |&(z, high)| (p, z, high))).collect();
+fn wall_spots(panels: &[Panel], sizes: &[(f32, f32)]) -> Vec<Option<([f32; 3], [f32; 3])>> {
+    let rows: Vec<(&Panel, f32, f32)> = panels.iter().flat_map(|p| p.rows.iter().map(move |&(z, high)| (p, z, high))).collect();
     let mut used = vec![0usize; rows.len()];
     sizes
         .iter()
         .map(|&(long, wide)| {
             let need = ((wide + 4.0) / SLOT).ceil().max(1.0) as usize;
             rows.iter().enumerate().find_map(|(i, &(p, z, high))| {
-                let width = p.x[1] - p.x[0];
+                let run = [p.to[0] - p.from[0], p.to[1] - p.from[1]];
+                let width = run[0].abs() + run[1].abs();
                 let slots = (width / SLOT) as usize;
                 if long > high || used[i] + need > slots {
                     return None;
                 }
-                let x = p.x[0] + (width - slots as f32 * SLOT) / 2.0 + (used[i] as f32 + need as f32 / 2.0) * SLOT;
+                let along = (width - slots as f32 * SLOT) / 2.0 + (used[i] as f32 + need as f32 / 2.0) * SLOT;
                 used[i] += need;
-                Some(([x, p.y + p.out * OFF_WALL, z], [0.0, p.out, 0.0]))
+                let at = |a: usize| p.from[a] + run[a] / width * along + p.out[a] * OFF_WALL;
+                Some(([at(0), at(1), z], [p.out[0], p.out[1], 0.0]))
             })
         })
         .collect()
@@ -635,7 +526,7 @@ fn wall_spots(sizes: &[(f32, f32)]) -> Vec<Option<([f32; 3], [f32; 3])>> {
 
 /// A page's placements: the items with bounds (weapons) long enough to hang go on the
 /// walls, the rest on the counters, and what finds those full on the walls.
-fn lay_out(items: &[(FormId, Option<ItemBounds>)], counters: &[([f32; 3], f32)]) -> Vec<Job> {
+fn lay_out(panels: &[Panel], items: &[(FormId, Option<ItemBounds>)], counters: &[([f32; 3], f32)]) -> Vec<Job> {
     let room = counters.len() * ON_COUNTER;
     let sides = |(lo, hi): ItemBounds| {
         let mut s = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
@@ -654,7 +545,7 @@ fn lay_out(items: &[(FormId, Option<ItemBounds>)], counters: &[([f32; 3], f32)])
         }
     }
     let sizes: Vec<(f32, f32)> = hung.iter().map(|&(_, b)| (sides(b)[2], sides(b)[1])).collect();
-    for ((base, (lo, hi)), at) in hung.into_iter().zip(wall_spots(&sizes)) {
+    for ((base, (lo, hi)), at) in hung.into_iter().zip(wall_spots(panels, &sizes)) {
         if let Some((at, out)) = at {
             let (rot, offset) = hang(lo, hi, out);
             jobs.push(Job::Place { base, pos: std::array::from_fn(|i| at[i] + offset[i]), rot, role: Role::Hung, entry: None });
@@ -754,7 +645,7 @@ fn forget(r: &mut TestRoom, id: FormId) -> Option<Entry> {
     r.labels.remove(&id.0);
     r.stations.remove(&id.0);
     r.lockers.retain(|(l, _)| *l != id);
-    r.church.retain(|c| *c != id);
+    r.hall.retain(|c| *c != id);
     r.pieces.remove(&id.0)
 }
 
@@ -874,12 +765,11 @@ fn room(
 ) {
     // The room: a shell named with `testroom shell`; else, unless `testroom here`, the void
     // cell (TestDance has no floor of its own [observed: Light, 2026-12-04, the items fell])
-    // furnished with the church's building, arrived at where the church's own door or
-    // marker stands.
-    let church_mode = r.shell.is_none() && !r.here;
-    let shell_name = if church_mode { Some(DEFAULT_SHELL.to_string()) } else { r.shell.clone() };
+    // furnished with the hall's building, arrived at where that hall says.
+    let hall_mode = r.shell.is_none() && !r.here;
+    let shell_name = if hall_mode { Some(DEFAULT_SHELL.to_string()) } else { r.shell.clone() };
     let shell = shell_name.as_ref().and_then(|n| sim.refs.cell_edids.get(&n.to_ascii_lowercase()).copied());
-    let church = sim.refs.cell_edids.get(&CHURCH.to_ascii_lowercase()).copied();
+    let hall = hall_of(&sim);
     for ask in std::mem::take(&mut r.asked) {
         match ask {
             Ask::Shell(name) => {
@@ -896,21 +786,27 @@ fn room(
             }
             Ask::Go { filter, page } => {
                 if let (Some(cell), Some(name)) = (shell, shell_name.as_deref()) {
-                    // In church mode the player arrives where the church's marker or door
-                    // stands, inside the copied building: also when already in the void
-                    // cell but somewhere else in it.
-                    let arrive_in = if church_mode { church.unwrap_or(cell) } else { cell };
-                    let Some(at) = crate::player::safe::cell_spot(sim.refs, arrive_in.0) else {
+                    // With a hall, the player arrives inside the copied building: also
+                    // when already in the void cell but somewhere else in it.
+                    let at = match (hall_mode, hall) {
+                        (true, Some((h, from))) => arrival(&sim, h, from),
+                        (true, None) => {
+                            r.out.push("Test room: this load order has no building for it".into());
+                            continue;
+                        }
+                        _ => crate::player::safe::cell_spot(sim.refs, cell.0).map(|at| (at.feet, at.heading)),
+                    };
+                    let Some((feet, heading)) = at else {
                         r.out.push(format!("Test room: {name} has no marker or door to arrive at"));
                         continue;
                     };
                     let in_cell = loc.as_deref().and_then(|l| l.interior) == Some(cell.0);
-                    let far = player.as_deref().is_none_or(|p| flat_dist(p.feet, at.feet) > ARRIVED_WITHIN);
-                    if !in_cell || (church_mode && far) {
-                        travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: at.feet, heading_deg: at.heading.to_degrees(), pitch_deg: None }));
-                        info!("test room: travel to {name} at ({:.0}, {:.0}, {:.0})", at.feet[0], at.feet[1], at.feet[2]);
+                    let far = player.as_deref().is_none_or(|p| flat_dist(p.feet, feet) > ARRIVED_WITHIN);
+                    if !in_cell || (hall_mode && far) {
+                        travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet, heading_deg: heading.to_degrees(), pitch_deg: None }));
+                        info!("test room: travel to {name} at ({:.0}, {:.0}, {:.0})", feet[0], feet[1], feet[2]);
                         r.out.push(format!("Test room: going to {name}"));
-                        r.going = Some((at.feet, 0));
+                        r.going = Some((feet, 0));
                     }
                 }
                 r.pending = Some((filter, page));
@@ -967,26 +863,25 @@ fn room(
         r.going = None;
     }
     let (feet, heading) = (p.feet, p.heading);
-    // Church mode: the hall (the church's building, its benches, range, lockers and
-    // stations) planned once a run, then put up below: the building at once, the rest a few
-    // pieces a frame.
-    if church_mode && (r.pending.is_some() || r.pending_actors.is_some() || r.station_pressed.is_some()) && r.queue.is_empty() {
-        if let (Some(from), Some(cell), Some(rt)) = (church, shell, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+    // The hall (its building, benches, range, lockers and stations) planned once a run,
+    // then put up below: the building at once, the rest a few pieces a frame.
+    if hall_mode && (r.pending.is_some() || r.pending_actors.is_some() || r.station_pressed.is_some()) && r.queue.is_empty() {
+        if let (Some((h, from)), Some(cell), Some(rt)) = (hall, shell, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
             // The live world sits in the simulation between script runs (`with_world`).
-            let still = r.church.first().is_some_and(|c| sim.world.peek(*c).is_some_and(|s| !s.deleted() && s.enabled()));
+            let still = r.hall.first().is_some_and(|c| sim.world.peek(*c).is_some_and(|s| !s.deleted() && s.enabled()));
             if !still {
                 // What a save made in the room, or an earlier build, left there goes once
                 // the new building stands.
                 r.stale = sim.world.created().filter(|(_, s)| s.cell == Some(cell) && !s.deleted()).map(|(id, _)| id).collect();
                 r.placed.clear();
                 r.actors.clear();
-                let layout = load_layout();
+                let layout = load_layout(h);
                 r.counters = layout.iter().filter(|e| e.edid.eq_ignore_ascii_case(COUNTER)).map(|e| (e.pos, e.deg)).collect();
-                let (jobs, at_once) = plan_hall(&sim, &rt.game.data.edids, from, &layout);
-                info!("test room: building the hall: {} piece(s), the building's {at_once} at once; {} left from before", jobs.len(), r.stale.len());
+                let (jobs, at_once) = plan_hall(&sim, &rt.game.data.edids, h, from, &layout);
+                info!("test room: building the hall from {}: {} piece(s), the building's {at_once} at once; {} left from before", h.cell, jobs.len(), r.stale.len());
                 r.at_once = at_once;
                 r.settle = Some(0);
-                r.church.clear();
+                r.hall.clear();
                 r.pieces.clear();
                 r.labels.clear();
                 r.stations.clear();
@@ -998,9 +893,9 @@ fn room(
             }
         }
     }
-    // Church mode: a page of weapons hangs on the walls (the small ones lie on the
+    // In the hall a page of weapons hangs on the walls (the small ones lie on the
     // counters), a page of anything else lies on the counters; queued behind the hall.
-    if church_mode {
+    if let (true, Some((h, _))) = (hall_mode, hall) {
         if let Some((filter, page)) = r.pending.take() {
             let per = if Filter::word("weapons") == Some(filter.clone()) { WALL_PAGE } else { (r.counters.len() * ON_COUNTER).max(1) };
             let (items, total) = page_items(&sim, &filter, page, per);
@@ -1032,7 +927,7 @@ fn room(
                     (base, path.and_then(|p| drawn_bounds(&mut models, &p)))
                 })
                 .collect();
-            let jobs = lay_out(&sized, &r.counters);
+            let jobs = lay_out(h.panels, &sized, &r.counters);
             r.total += jobs.len();
             r.queue.extend(jobs);
             let line = format!("Test room: page {page} of {pages} ({total} in all)");
@@ -1061,14 +956,14 @@ fn room(
                 r.pieces.insert(id.0, e);
             }
             match role {
-                Role::Building => r.church.push(id),
+                Role::Building => r.hall.push(id),
                 Role::Station(s) => {
                     r.stations.insert(id.0, s);
-                    r.church.push(id);
+                    r.hall.push(id);
                 }
                 Role::Locker(k) => {
                     r.lockers.push((id, k));
-                    r.church.push(id);
+                    r.hall.push(id);
                 }
                 Role::Shown => r.placed.push(id),
                 Role::Hung => {
@@ -1099,7 +994,7 @@ fn room(
                 m.push(crate::script_events::Note { text: text.clone(), icon: None, seconds: Some(seconds) });
             }
             if r.queue.is_empty() {
-                info!("test room: the hall is up: {} piece(s), {} station(s), {} locker(s), {} shown", r.church.len(), r.stations.len(), r.lockers.len(), r.placed.len());
+                info!("test room: the hall is up: {} piece(s), {} station(s), {} locker(s), {} shown", r.hall.len(), r.stations.len(), r.lockers.len(), r.placed.len());
                 r.out.push(READY.into());
                 r.instant = false;
             }
@@ -1116,12 +1011,12 @@ fn room(
             if gone > 0 {
                 info!("test room: {gone} reference(s) left from before taken away");
             }
-            info!("test room: the player stands at ({:.0}, {:.0}, {:.0}), the floor at z {FLOOR_Z:.0}", feet[0], feet[1], feet[2]);
-            if church_mode && (feet[2] - FLOOR_Z).abs() > OFF_FLOOR {
-                if let (Some(c), Some(cell)) = (church, shell) {
-                    if let Some(at) = crate::player::safe::cell_spot(sim.refs, c.0) {
-                        warn!("test room: the player is not on the floor (z {:.0}); to the door", feet[2]);
-                        travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: at.feet, heading_deg: at.heading.to_degrees(), pitch_deg: None }));
+            if let (true, Some((h, from)), Some(cell)) = (hall_mode, hall, shell) {
+                info!("test room: the player stands at ({:.0}, {:.0}, {:.0}), the floor at z {:.0}", feet[0], feet[1], feet[2], h.floor);
+                if (feet[2] - h.floor).abs() > OFF_FLOOR {
+                    if let Some((to, facing)) = arrival(&sim, h, from) {
+                        warn!("test room: the player is not on the floor (z {:.0}); back to where one arrives", feet[2]);
+                        travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: to, heading_deg: facing.to_degrees(), pitch_deg: None }));
                     }
                 }
             }
@@ -1176,7 +1071,7 @@ fn room(
             Ask::Save => {
                 let mut entries: Vec<Entry> = r.pieces.values().cloned().collect();
                 entries.sort_by(|a, b| (a.edid.as_str(), a.pos[0] as i32, a.pos[1] as i32).cmp(&(b.edid.as_str(), b.pos[0] as i32, b.pos[1] as i32)));
-                match layout_path().map(|p| (std::fs::write(&p, format_layout(&entries)), p)) {
+                match hall.and_then(|(h, _)| layout_path(h)).map(|p| (std::fs::write(&p, format_layout(&entries)), p)) {
                     Some((Ok(()), p)) => {
                         r.out.push(format!("Test room: {} piece(s) saved to {}", entries.len(), p.display()));
                         msg(&mut corner, format!("Layout saved ({} pieces)", entries.len()));
@@ -1210,10 +1105,12 @@ fn room(
                     } else {
                         r.next_creature = at_n + 1;
                     }
-                    let i = r.actors.len();
-                    let at = [RANGE_X - 250.0, ((i % 5) as f32 - 2.0) * 120.0, FLOOR_Z + 16.0];
+                    let Some((h, _)) = hall else { return };
+                    let n = (r.actors.len() % 5) as f32;
+                    let (first, step, facing) = h.spawn;
+                    let at = [first[0] + step[0] * n, first[1] + step[1] * n, h.floor + 16.0];
                     let cell = shell;
-                    let made = crate::script::with_world(rt, &mut sim, |rt| rt.game.place_for_test_room(base, cell, at, -std::f32::consts::FRAC_PI_2).ok());
+                    let made = crate::script::with_world(rt, &mut sim, |rt| rt.game.place_for_test_room(base, cell, at, facing).ok());
                     let name = sim.forms.bases.get(&base).and_then(|b| b.name.clone()).unwrap_or_else(|| format!("{base}"));
                     if let Some(id) = made {
                         r.actors.push(id);
@@ -1315,20 +1212,28 @@ mod tests {
 
     #[test]
     fn the_hall_keeps_the_building_and_drops_the_clutter() {
-        assert!(keep_piece(b"STAT", "DLC04CathedralIntWalls01"));
-        assert!(!keep_piece(b"STAT", "FXLightBeam02"));
-        assert!(keep_piece(b"STAT", "DLC04Altar01"));
-        assert!(keep_piece(b"LIGH", "IndLightAmbWarm"));
-        assert!(!keep_piece(b"STAT", "DLC04Pew01STATIC"));
-        assert!(!keep_piece(b"STAT", "RockCanyonRubblePile05rad287"));
-        assert!(!keep_piece(b"STAT", "COCMarkerHeading"));
-        assert!(!keep_piece(b"CONT", "DLC04CathedralChest"));
+        let church = &halls::CHURCH;
+        assert!(church.keeps(b"STAT", "DLC04CathedralIntWalls01"));
+        assert!(!church.keeps(b"STAT", "FXLightBeam02"));
+        assert!(church.keeps(b"STAT", "DLC04Altar01"));
+        assert!(church.keeps(b"LIGH", "IndLightAmbWarm"));
+        assert!(!church.keeps(b"STAT", "DLC04Pew01STATIC"));
+        assert!(!church.keeps(b"STAT", "RockCanyonRubblePile05rad287"));
+        assert!(!church.keeps(b"STAT", "COCMarkerHeading"));
+        assert!(!church.keeps(b"CONT", "DLC04CathedralChest"));
+        let vegas = &halls::VEGAS;
+        for edid in ["OffRmWall01", "OffRmMid02", "OffRmCorIn01", "OffRmWallExSm01"] {
+            assert!(vegas.keeps(b"STAT", edid), "{edid}");
+        }
+        assert!(vegas.keeps(b"LIGH", "VaultWarm512"));
+        assert!(!vegas.keeps(b"STAT", "ruler"));
+        assert!(!vegas.keeps(b"NPC_", "TestingDummy"));
         assert_eq!(Ask::parse("instant").unwrap(), Ask::Instant);
     }
 
     #[test]
     fn shown_items_sit_over_their_counters() {
-        let counters: Vec<([f32; 3], f32)> = default_layout().iter().filter(|e| e.edid == COUNTER).map(|e| (e.pos, e.deg)).collect();
+        let counters = counters_of(&halls::CHURCH);
         assert_eq!(counters.len(), COUNTERS);
         for i in 0..COUNTERS * ON_COUNTER {
             let s = shown_spot(&counters, i).expect("on a counter");
@@ -1347,9 +1252,32 @@ mod tests {
         }
     }
 
+    fn counters_of(hall: &Hall) -> Vec<([f32; 3], f32)> {
+        (hall.furnish)().iter().filter(|e| e.edid == COUNTER).map(|e| (e.pos, e.deg)).collect()
+    }
+
+    /// Whether no two of the hung weapons overlap: `sizes` as given to [`wall_spots`].
+    fn apart(panels: &[Panel], sizes: &[(f32, f32)]) {
+        let placed: Vec<_> = wall_spots(panels, sizes).iter().zip(sizes).map(|(s, &size)| {
+            let (at, out) = s.expect("room on the walls");
+            (size, at, out)
+        }).collect();
+        for (i, a) in placed.iter().enumerate() {
+            for b in &placed[i + 1..] {
+                // The axis out of the wall, and the one along it.
+                let n = usize::from(a.2[0] == 0.0);
+                let same_wall = a.2 == b.2 && (a.1[n] - b.1[n]).abs() < 1.0;
+                let across = (a.1[1 - n] - b.1[1 - n]).abs() >= (a.0 .1 + b.0 .1) / 2.0;
+                let above = a.1[2] + a.0 .0 <= b.1[2] || b.1[2] + b.0 .0 <= a.1[2];
+                assert!(!same_wall || across || above, "{a:?} and {b:?} overlap");
+            }
+        }
+    }
+
     #[test]
     fn the_layout_file_reads_back_what_was_written() {
-        let all = default_layout();
+        let mut all = (halls::CHURCH.furnish)();
+        all.extend((halls::VEGAS.furnish)());
         let text = format_layout(&all);
         let (back, bad) = parse_layout(&text);
         assert!(bad.is_empty(), "{bad:?}");
@@ -1417,31 +1345,32 @@ mod tests {
         let mut sizes = vec![(110.0, 22.0); 40];
         sizes.extend([(120.0, 60.0); 3]);
         sizes.push((190.0, 20.0));
-        let spots = wall_spots(&sizes);
-        let placed: Vec<(f32, f32, [f32; 3])> = spots.iter().zip(&sizes).map(|(s, &(long, wide))| (long, wide, s.expect("room on the walls").0)).collect();
-        for (i, a) in placed.iter().enumerate() {
-            for b in &placed[i + 1..] {
-                let same_wall = (a.2[1] - b.2[1]).abs() < 1.0;
-                let across = (a.2[0] - b.2[0]).abs() >= (a.1 + b.1) / 2.0;
-                let above = a.2[2] + a.0 <= b.2[2] || b.2[2] + b.0 <= a.2[2];
-                assert!(!same_wall || across || above, "{a:?} and {b:?} overlap");
-            }
-        }
+        let church = halls::CHURCH.panels;
+        apart(church, &sizes);
+        let spots = wall_spots(church, &sizes);
         // The nave's wall fills first; the long one is not on it.
         assert!((spots[0].expect("first").0[1] + 480.0 - OFF_WALL).abs() < 1e-3);
         assert!(spots[43].expect("long").0[1].abs() > 800.0 || spots[43].expect("long").0[0] > 1100.0);
         // Longer than any row, or past the walls' room: none.
-        assert_eq!(wall_spots(&[(500.0, 20.0)]), vec![None]);
-        assert!(wall_spots(&vec![(100.0, 20.0); 200]).iter().any(Option::is_none));
+        assert_eq!(wall_spots(church, &[(500.0, 20.0)]), vec![None]);
+        assert!(wall_spots(church, &vec![(100.0, 20.0); 200]).iter().any(Option::is_none));
+        // The New Vegas hall holds a full page of weapons, all inside the room under its
+        // ceiling (8704).
+        let page: Vec<(f32, f32)> = (0..WALL_PAGE).map(|i| if i % 10 == 9 { (120.0, 40.0) } else { (90.0, 20.0) }).collect();
+        apart(halls::VEGAS.panels, &page);
+        for (spot, (long, _)) in wall_spots(halls::VEGAS.panels, &page).into_iter().zip(page) {
+            let ([x, y, z], _) = spot.expect("room");
+            assert!(x > 1936.0 && x < 3184.0 && y > 5520.0 && y < 8304.0 && z >= halls::VEGAS.floor && z + long <= 8704.0, "({x}, {y}, {z})");
+        }
     }
 
     #[test]
     fn small_items_lie_on_the_counters_and_weapons_hang() {
-        let counters: Vec<([f32; 3], f32)> = default_layout().iter().filter(|e| e.edid == COUNTER).map(|e| (e.pos, e.deg)).collect();
+        let counters = counters_of(&halls::CHURCH);
         let rifle: ItemBounds = ([-3.0, -30.0, -10.0], [3.0, 80.0, 12.0]);
         let grenade: ItemBounds = ([-5.0, -5.0, -7.0], [5.0, 5.0, 7.0]);
         let items = [(FormId(1), Some(rifle)), (FormId(2), Some(grenade)), (FormId(3), None)];
-        let roles: Vec<(u32, bool)> = lay_out(&items, &counters).iter().filter_map(|j| match j {
+        let roles: Vec<(u32, bool)> = lay_out(halls::CHURCH.panels, &items, &counters).iter().filter_map(|j| match j {
             Job::Place { base, role, .. } => Some((base.0, *role == Role::Hung)),
             Job::Clear(_) => None,
         }).collect();
@@ -1449,13 +1378,30 @@ mod tests {
     }
 
     #[test]
-    fn the_furnishings_stand_inside_the_church() {
-        for e in default_layout() {
+    fn the_furnishings_stand_inside_their_hall() {
+        for e in (halls::CHURCH.furnish)() {
             let [x, y, z] = e.pos;
             // The transept is wider than the nave and the far end.
             let wall = if (160.0..1120.0).contains(&x) { 896.0 } else { 471.0 };
             assert!((-1376.0..2144.0).contains(&x) && y.abs() < wall, "{} at {:?} is outside", e.edid, e.pos);
-            assert!(z >= FLOOR_Z, "{} under the floor", e.edid);
+            assert!(z >= halls::CHURCH.floor, "{} under the floor", e.edid);
+        }
+        let vegas = (halls::VEGAS.furnish)();
+        for e in &vegas {
+            let [x, y, z] = e.pos;
+            assert!((1936.0..3184.0).contains(&x) && (5520.0..8304.0).contains(&y), "{} at {:?} is outside", e.edid, e.pos);
+            assert!((halls::VEGAS.floor..8704.0).contains(&z), "{} at {:?} is under the floor or over the ceiling", e.edid, e.pos);
+        }
+        // The same lockers, stations and counters as the church.
+        let roles = |v: &[Entry]| v.iter().filter(|e| matches!(e.role, Role::Locker(_) | Role::Station(_))).count();
+        assert_eq!(roles(&vegas), roles(&(halls::CHURCH.furnish)()));
+        assert_eq!(counters_of(&halls::VEGAS).len(), COUNTERS);
+        // Every item laid on a counter is over it: along y here, toward the wall in x.
+        let counters = counters_of(&halls::VEGAS);
+        for i in 0..COUNTERS * ON_COUNTER {
+            let s = shown_spot(&counters, i).expect("on a counter");
+            let c = counters[i / ON_COUNTER].0;
+            assert!((-58.0..24.0).contains(&(s[0] - c[0])) && (s[1] - c[1]).abs() < 128.0, "item {i} at {s:?}, counter at {c:?}");
         }
     }
 
