@@ -1427,11 +1427,22 @@ struct Net {
     last_grounded: Option<[f32; 3]>,
     /// A `Travel` arrived: check its destination once the character is there.
     check_arrival: bool,
-    /// Lowest z of the interior's static collision, for (cell, cells loaded so far).
-    floor: Option<(u32, usize, Option<f32>)>,
+    /// Lowest z of the interior's static collision, for what it was read from.
+    floor: Option<(FloorKey, Option<f32>)>,
     /// This interior offered no door arrival with footing.
     hopeless: Option<u32>,
+    /// Where a character with nowhere to stand is held.
+    held: Option<[f32; 3]>,
 }
+
+/// What an interior's lowest collision was read from: the cell, the cells loaded so far,
+/// and the revision of which references have collision. The last, because collision also
+/// comes and goes without a cell loading: created references (a save's, put back after the
+/// start; the test room's building) stood the player's floor up under them while the old
+/// value stayed, and the character was held thousands of units over it [observed: Light's
+/// log 2026-12-05 06:58, TestDance, "fell out of the interior (lowest collision z 6912)"
+/// at z 2048, the church then built there].
+type FloorKey = (u32, usize, u64);
 
 /// Put the player on the nearest door arrival into interior `cell` where they can stand
 /// ([`safe`]), logging why and what replaced `from`. `None` (and a warning) when the cell
@@ -1486,14 +1497,17 @@ fn interior_net(
     if travel.read().count() > 0 {
         net.last_grounded = None;
         net.check_arrival = true;
+        net.held = None;
     }
     // ToggleCollision: it may fly below the floor; where it stood is not where it flies.
     if noclip.0 {
         net.last_grounded = None;
+        net.held = None;
         return;
     }
     let Space::Interior(cell) = phys.space else {
         net.check_arrival = false;
+        net.held = None;
         return;
     };
     let Some((feet, grounded)) = phys.player.as_ref().map(|c| (c.feet, c.grounded)) else { return };
@@ -1512,16 +1526,23 @@ fn interior_net(
     if grounded {
         net.last_grounded = Some(feet);
     }
-    let key = (cell, phys.stats.cells_loaded);
+    let key: FloorKey = (cell, phys.stats.cells_loaded, phys.ref_cell_or_created_rev());
     let floor = match net.floor {
-        Some((c, n, z)) if (c, n) == key => z,
+        Some((k, z)) if k == key => z,
         _ => {
             let z = phys.world.fixed_bounds().map(|b| b.0[2]);
-            net.floor = Some((key.0, key.1, z));
+            net.floor = Some((key, z));
             z
         }
     };
-    let Some(floor) = floor.filter(|&z| safe::fell_out(feet[2], z)) else { return };
+    let Some(floor) = floor.filter(|&z| safe::fell_out(feet[2], z)) else {
+        // Something was made under a held character: it stands on it, as one arriving
+        // does (a hold a little under the new floor would otherwise start inside it).
+        if let Some(at) = net.held.take() {
+            player.feet = phys.arrive_player(at).feet;
+        }
+        return;
+    };
     let back = net.last_grounded.and_then(|g| safe::stand(&mut phys, g, None));
     match back {
         Some(g) => {
@@ -1531,17 +1552,22 @@ fn interior_net(
             );
             phys.place_player(g, 1.0, 100.0);
             player.feet = phys.player.as_ref().map_or(g, |c| c.feet);
+            net.held = None;
         }
         None => {
             let why = format!("player fell out of the interior (lowest collision z {floor:.0})");
             let found = if net.hopeless == Some(cell) { None } else { rescue(&mut phys, &sim, cell, feet, &why) };
             match found {
-                Some((spot, at)) => (player.feet, player.heading) = (at, spot.heading),
+                Some((spot, at)) => {
+                    (player.feet, player.heading) = (at, spot.heading);
+                    net.held = None;
+                }
                 None => {
                     // Nowhere to stand: hold the character where the rule caught it (warned
-                    // once per cell).
+                    // once per cell), until something is built under it.
                     net.hopeless = Some(cell);
-                    phys.place_player([feet[0], feet[1], floor - safe::INTERIOR_FELL_THROUGH], 0.0, 0.0);
+                    let at = *net.held.get_or_insert_with(|| safe::held_at(feet, floor));
+                    phys.place_player(at, 0.0, 0.0);
                     player.feet = phys.player.as_ref().map_or(feet, |c| c.feet);
                 }
             }

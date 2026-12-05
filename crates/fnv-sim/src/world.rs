@@ -529,6 +529,23 @@ impl Snapshot {
         self.word_pos().map(|_| ())
     }
 
+    /// Leave the created references standing in `cell` out of this snapshot, kept as
+    /// deleted ones are ([`World::snapshot`]: FormID and base form only) [design: the test
+    /// room is rebuilt on every visit and nothing of it goes into a save]. Returns how many.
+    pub fn leave_out_created_in(&mut self, cell: FormId) -> usize {
+        let gone: Vec<FormId> = self.refs.range(FormId::FIRST_DYNAMIC..).filter(|(_, s)| s.cell == Some(cell)).map(|(&id, _)| id).collect();
+        for id in &gone {
+            if let Some(s) = self.refs.remove(id) {
+                self.deleted_created.insert(*id, s.base);
+            }
+            self.ref_levels.remove(id);
+            self.death_items.remove(id);
+            self.created_inventory_sources.remove(id);
+            self.default_open.remove(id);
+        }
+        gone.len()
+    }
+
     fn word_pos(&self) -> Result<u128, String> {
         self.rng_word_pos.parse().map_err(|_| format!("bad rng_word_pos {:?}", self.rng_word_pos))
     }

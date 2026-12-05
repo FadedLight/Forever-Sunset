@@ -276,11 +276,12 @@ pub fn new_run_args(keep: &[String], what: Option<&LoadRequest>, placement: Opti
 }
 
 /// A successor keeps its profile and measuring aids, but does not repeat the
-/// script clock or driving aids from the run that requested the handoff.
+/// script clock or driving aids from the run that requested the handoff, nor the
+/// launcher's Open test room: a load asks for that save, not the room again.
 #[cfg(any(not(target_os = "android"), test))]
 fn remove_driving_aids(command: &mut std::process::Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
     for key in keys {
-        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || (nvf_play::drives_run(key) && key != EXIT_AID)) {
+        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || key == nvf_play::test_room::ENV || (nvf_play::drives_run(key) && key != EXIT_AID)) {
             command.env_remove(&key);
         }
     }
