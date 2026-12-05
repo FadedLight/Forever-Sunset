@@ -218,6 +218,10 @@ pub struct App {
     pad: crate::pad::Pad,
     pad_on: bool,
     pad_look: f64,
+    /// Full screen (F11, the top bar's button, the pad's View), kept as `[Launcher]` `FullScreen`.
+    full: bool,
+    /// The kept choice, applied on the first frame.
+    full_at_start: bool,
     /// The start card's Custom… window, open while `Some`: the quest and film as typed there,
     /// put into the NVForever.ini card's start by its OK (#4288, #4313).
     start_custom: Option<crate::start::Fields>,
@@ -588,6 +592,8 @@ impl App {
             pad: Default::default(),
             pad_on: false,
             pad_look: 0.0,
+            full: false,
+            full_at_start: false,
             start_custom: None,
             mods: None,
             mods_dirty: false,
@@ -725,6 +731,7 @@ impl App {
         };
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
+        app.full_at_start = ini_get(&app.ini_text, LAUNCHER, "FullScreen").is_some_and(|s| s == "1");
         app.bar_h = ini_get(&app.ini_text, LAUNCHER, "BottomBar").and_then(|s| s.parse::<f32>().ok()).unwrap_or(56.0).clamp(48.0, 160.0);
         if app.page == Page::Mods {
             app.enter_mods();
@@ -1487,7 +1494,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.pad_on {
             egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
-                ui.label(RichText::new("Controller:  stick / D-pad move   ·   A choose   ·   B back   ·   LB / RB page   ·   LT / RT settings tab").small().color(WEAK));
+                ui.label(RichText::new("Controller:  stick / D-pad move   ·   A choose   ·   B back   ·   LB / RB page   ·   LT / RT settings tab   ·   View full screen").small().color(WEAK));
             });
         }
         let title = match &self.profile_pick {
@@ -1496,6 +1503,12 @@ impl eframe::App for App {
         };
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         let ctx = &ui.ctx().clone();
+        if std::mem::take(&mut self.full_at_start) {
+            self.set_full(ctx, true);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.set_full(ctx, !self.full);
+        }
         self.poll_news();
         #[cfg(windows)]
         self.poll_ffx();
@@ -1660,6 +1673,10 @@ impl App {
                             launch::open_folder(&h.root);
                         }
                     }
+                    if ui.button(if self.full { "Exit full screen" } else { "Full screen" }).on_hover_text("F11, or View on a controller").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.set_full(&ctx, !self.full);
+                    }
                     if let Some(l) = &self.latest {
                         let b = egui::Button::new(RichText::new(format!("Update to v{}", l.version)).strong().color(theme::ON_GOLD)).fill(GOLD);
                         if ui.add(b).on_hover_text(format!("v{} is out (this is v{})", l.version, version())).clicked() {
@@ -1695,6 +1712,17 @@ impl App {
             p.galley(egui::pos2(pill.left() + 28.0 + lead_w, pill.center().y - g.size().y / 2.0), g, GOLD);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// Fill the screen, drawn larger so it reads from further off; or go back to the window.
+    fn set_full(&mut self, ctx: &egui::Context, on: bool) {
+        let height = ctx.input(|i| i.viewport().monitor_size).map_or(0.0, |s| s.y * ctx.zoom_factor());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        ctx.set_zoom_factor(if on { (height / 760.0).clamp(1.0, 1.8) } else { 1.0 });
+        if self.full != on {
+            self.full = on;
+            self.set_launcher_key("FullScreen", if on { "1" } else { "0" });
+        }
     }
 
     /// The controller as keys, only while this window has the focus and no game runs from it
@@ -1733,6 +1761,9 @@ impl App {
             let n = self.tabs.len();
             self.tab = (self.tab + if hit & pad::RT != 0 { 1 } else { n - 1 }) % n;
             self.find.clear();
+        }
+        if hit & pad::VIEW != 0 {
+            self.set_full(ctx, !self.full);
         }
         let focused = ctx.memory(|m| m.focused()).is_some();
         for (bit, key) in [(pad::UP, egui::Key::ArrowUp), (pad::DOWN, egui::Key::ArrowDown), (pad::LEFT, egui::Key::ArrowLeft), (pad::RIGHT, egui::Key::ArrowRight), (pad::A, egui::Key::Enter), (pad::B, egui::Key::Escape)] {

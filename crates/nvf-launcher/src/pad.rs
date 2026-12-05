@@ -10,6 +10,8 @@ pub const LEFT: u32 = 0x0004;
 pub const RIGHT: u32 = 0x0008;
 pub const LB: u32 = 0x0100;
 pub const RB: u32 = 0x0200;
+/// View (Share): full screen.
+pub const VIEW: u32 = 0x0020;
 pub const A: u32 = 0x1000;
 pub const B: u32 = 0x2000;
 pub const LT: u32 = 0x1_0000;
