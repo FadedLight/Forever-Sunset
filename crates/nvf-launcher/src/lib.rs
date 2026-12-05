@@ -15,6 +15,8 @@ mod fonts;
 pub mod launch;
 #[cfg(feature = "desktop")]
 mod modlist;
+#[cfg(feature = "desktop")]
+mod pad;
 #[cfg(any(feature = "mobile", test))]
 pub mod mobile;
 pub mod news;

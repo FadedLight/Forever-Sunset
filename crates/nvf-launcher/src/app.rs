@@ -214,6 +214,10 @@ pub struct App {
     /// "Find my modlists": the search running, and what the last one found.
     mo2_scan: Option<std::sync::mpsc::Receiver<Vec<launch::Mo2Check>>>,
     mo2_found: Option<Vec<launch::Mo2Check>>,
+    /// The controller (src/pad.rs): whether one is connected, and when to look again.
+    pad: crate::pad::Pad,
+    pad_on: bool,
+    pad_look: f64,
     /// The start card's Custom… window, open while `Some`: the quest and film as typed there,
     /// put into the NVForever.ini card's start by its OK (#4288, #4313).
     start_custom: Option<crate::start::Fields>,
@@ -581,6 +585,9 @@ impl App {
             mo2_profile: String::new(),
             mo2_scan: None,
             mo2_found: None,
+            pad: Default::default(),
+            pad_on: false,
+            pad_look: 0.0,
             start_custom: None,
             mods: None,
             mods_dirty: false,
@@ -1473,7 +1480,16 @@ fn bench_scenes_line(ttw: bool) -> String {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.read_pad(ctx, input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.pad_on {
+            egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
+                ui.label(RichText::new("Controller:  stick / D-pad move   ·   A choose   ·   B back   ·   LB / RB page   ·   LT / RT settings tab").small().color(WEAK));
+            });
+        }
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
             _ => "NVForever Launcher".into(),
@@ -1679,6 +1695,56 @@ impl App {
             p.galley(egui::pos2(pill.left() + 28.0 + lead_w, pill.center().y - g.size().y / 2.0), g, GOLD);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// The controller as keys, only while this window has the focus and no game runs from it
+    /// (a pad playing the game must not click here).
+    fn read_pad(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        use crate::pad;
+        let now = ctx.input(|i| i.time);
+        // With no pad, look once a second: asking an empty XInput slot is slow.
+        if !self.pad_on && now < self.pad_look {
+            return;
+        }
+        let down = pad::read();
+        self.pad_on = down.is_some();
+        let Some(down) = down else {
+            self.pad_look = now + 1.0;
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            return;
+        };
+        if !input.focused || self.running() {
+            self.pad.hold(down);
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        let hit = self.pad.pressed(down, now);
+        if hit & (pad::LB | pad::RB) != 0 {
+            const PAGES: [Page; 6] = [Page::Home, Page::Settings, Page::Mods, Page::Game, Page::Coop, Page::Benchmark];
+            let at = PAGES.iter().position(|p| *p == self.page).unwrap_or(0);
+            self.page = PAGES[(at + if hit & pad::RB != 0 { 1 } else { PAGES.len() - 1 }) % PAGES.len()];
+            self.message = None;
+            if self.page == Page::Mods {
+                self.enter_mods();
+            }
+        }
+        if hit & (pad::LT | pad::RT) != 0 && self.page == Page::Settings && !self.tabs.is_empty() {
+            let n = self.tabs.len();
+            self.tab = (self.tab + if hit & pad::RT != 0 { 1 } else { n - 1 }) % n;
+            self.find.clear();
+        }
+        let focused = ctx.memory(|m| m.focused()).is_some();
+        for (bit, key) in [(pad::UP, egui::Key::ArrowUp), (pad::DOWN, egui::Key::ArrowDown), (pad::LEFT, egui::Key::ArrowLeft), (pad::RIGHT, egui::Key::ArrowRight), (pad::A, egui::Key::Enter), (pad::B, egui::Key::Escape)] {
+            if hit & bit == 0 {
+                continue;
+            }
+            // Nothing focused yet: the first move picks the first button.
+            let key = if !focused && bit & (pad::A | pad::B) == 0 { egui::Key::Tab } else { key };
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+        }
     }
 
     fn nav(&mut self, root: &mut egui::Ui) {
@@ -1999,6 +2065,9 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
     let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
     let ink = if primary { theme::ON_GOLD } else { theme::TEXT };
     let p = ui.painter();
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(2.0), CornerRadius::same(6), Stroke::new(2.0, theme::TEXT), egui::StrokeKind::Outside);
+    }
     p.rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, if primary { GOLD } else { LINE }), egui::StrokeKind::Inside);
     let pad_x = (height * 0.14).clamp(6.0, 18.0);
     let icon = (height * 0.15).clamp(5.0, 13.0);
@@ -2059,6 +2128,9 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     p.rect_filled(rect, CornerRadius::same(11), bg);
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
     p.circle_filled(egui::pos2(x, rect.center().y), 8.0, theme::TEXT);
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(3.0), CornerRadius::same(14), Stroke::new(2.0, theme::TEXT), egui::StrokeKind::Outside);
+    }
     resp
 }
 
