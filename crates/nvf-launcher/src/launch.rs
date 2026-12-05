@@ -132,6 +132,68 @@ fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<M
     Ok(Mo2Check { instance: instance.clone(), game, profiles, profile: layout.profile_name(), plugins })
 }
 
+/// Folders under `roots` that look like a Mod Organizer 2 instance (they hold its program or
+/// INI), and the global instances in `global`. Looks two folders down from a root, three
+/// under a folder whose name says mods or games; it reads names only and stops at a find.
+pub fn find_instances(roots: &[PathBuf], global: Option<&Path>) -> Vec<PathBuf> {
+    fn folders(dir: &Path) -> Vec<PathBuf> {
+        let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+        // `file_type` does not follow links, so a link or junction is never walked into.
+        rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect()
+    }
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+        if dir.join("ModOrganizer.exe").is_file() || dir.join("ModOrganizer.ini").is_file() {
+            out.push(dir.to_path_buf());
+            return;
+        }
+        let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if name.starts_with('$') || name == "windows" || name.starts_with('.') {
+            return;
+        }
+        let deeper = ["mod", "games", "wabbajack", "mo2"].iter().any(|w| name.contains(w));
+        let depth = if deeper { depth.max(1) } else { depth };
+        if depth == 0 {
+            return;
+        }
+        for d in folders(dir) {
+            walk(&d, depth - 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    for d in global.map(folders).unwrap_or_default() {
+        if d.join("ModOrganizer.ini").is_file() {
+            out.push(d);
+        }
+    }
+    for root in roots {
+        for d in folders(root) {
+            walk(&d, 1, &mut out);
+        }
+    }
+    out
+}
+
+/// Every instance [`find_instances`] turns up on this PC that [`check_mo2`] accepts: on each
+/// drive, and on the Desktop, in Documents and in Downloads.
+pub fn find_modlists() -> Vec<Mo2Check> {
+    let mut roots: Vec<PathBuf> = if cfg!(windows) { ('C'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).filter(|p| p.is_dir()).collect() } else { Vec::new() };
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) {
+        roots.extend(["Desktop", "Documents", "Downloads", "OneDrive/Desktop", "OneDrive/Documents"].map(|d| home.join(d)));
+        if !cfg!(windows) {
+            roots.push(home);
+        }
+    }
+    let mut found: Vec<Mo2Check> = Vec::new();
+    for dir in find_instances(&roots, fnv_install::mo2::global_instances_dir().as_deref()) {
+        if let Ok(c) = check_mo2(&dir, "") {
+            if !found.iter().any(|f| f.instance == c.instance) {
+                found.push(c);
+            }
+        }
+    }
+    found
+}
+
 /// The game's arguments for playing through an MO2 instance and profile: its game folder's
 /// Data, the instance and the profile (the engine's `--data`, `--mo2`, `--profile`).
 /// `_picked` is the folder saved, kept for the callers; the instance used is the check's.
@@ -396,5 +458,23 @@ mod tests {
         ] {
             assert!(!is_web_url(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    #[test]
+    fn instances_are_found_in_mod_folders_and_not_deeper() {
+        let root = std::env::temp_dir().join(format!("nvf-find-mo2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for at in ["Modlists/Sunset", "stuff/Other", "stuff/a/TooDeep", "global/FNV"] {
+            std::fs::create_dir_all(root.join(at)).unwrap();
+            std::fs::write(root.join(at).join("ModOrganizer.ini"), "").unwrap();
+        }
+        let mut found = super::find_instances(std::slice::from_ref(&root), Some(&root.join("global")));
+        found.sort();
+        found.dedup();
+        assert_eq!(found, ["Modlists/Sunset", "global/FNV", "stuff/Other"].map(|p| root.join(p)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

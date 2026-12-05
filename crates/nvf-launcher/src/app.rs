@@ -211,6 +211,9 @@ pub struct App {
     /// The Game folder page's Mod Organizer 2 instance box and profile (`[Launcher]` `Mo2Instance`, `Mo2Profile`).
     mo2_edit: String,
     mo2_profile: String,
+    /// "Find my modlists": the search running, and what the last one found.
+    mo2_scan: Option<std::sync::mpsc::Receiver<Vec<launch::Mo2Check>>>,
+    mo2_found: Option<Vec<launch::Mo2Check>>,
     /// The start card's Custom… window, open while `Some`: the quest and film as typed there,
     /// put into the NVForever.ini card's start by its OK (#4288, #4313).
     start_custom: Option<crate::start::Fields>,
@@ -576,6 +579,8 @@ impl App {
             game_edit: String::new(),
             mo2_edit: String::new(),
             mo2_profile: String::new(),
+            mo2_scan: None,
+            mo2_found: None,
             start_custom: None,
             mods: None,
             mods_dirty: false,
@@ -854,19 +859,45 @@ impl App {
     fn mo2_card(&mut self, ui: &mut egui::Ui) {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Play a Mod Organizer 2 modlist (Nuclear Sunset, Tale of Two Wastelands, …) without starting MO2. Pick the folder that holds ModOrganizer.exe, or the instance's folder. NVForever only reads it.").small().color(WEAK));
+            ui.label(RichText::new("Playing a modlist (Nuclear Sunset, Tale of Two Wastelands, …)? Do these three steps; you do not need to start MO2, and NVForever only reads it.").small().color(WEAK));
             ui.add_space(4.0);
+            if let Some(found) = self.mo2_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                self.mo2_scan = None;
+                self.mo2_found = Some(found);
+            }
+            ui.label(RichText::new("1. Pick your modlist").strong());
+            ui.horizontal(|ui| {
+                if self.mo2_scan.is_some() {
+                    ui.add(egui::Spinner::new());
+                    ui.label("Looking on your drives…");
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                } else if ui.add(gold_button("Find my modlists", self.mo2_edit.trim().is_empty())).clicked() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(launch::find_modlists());
+                    });
+                    self.mo2_scan = Some(rx);
+                }
+                ui.label(RichText::new("or pick the folder yourself (the one with ModOrganizer.exe):").small().color(WEAK));
+            });
+            if let Some(found) = self.mo2_found.clone() {
+                if found.is_empty() {
+                    ui.label(RichText::new("None found. Use Browse… and pick the folder that holds ModOrganizer.exe.").color(BAD));
+                }
+                for c in found {
+                    let name = c.instance.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let on = c.instance.display().to_string() == self.mo2_edit.trim();
+                    if ui.selectable_label(on, format!("{name}   ({})", c.instance.display())).clicked() {
+                        self.mo2_edit = c.instance.display().to_string();
+                        self.mo2_profile = c.profile.clone();
+                    }
+                }
+            }
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("Mod Organizer 2 folder").desired_width(ui.available_width() - 260.0));
                 if cfg!(windows) && ui.button("Browse…").clicked() {
                     if let Some(d) = pick_folder("Your Mod Organizer 2 folder (the one holding ModOrganizer.exe)") {
                         self.mo2_edit = d.display().to_string();
-                    }
-                }
-                if ui.button("Find it").on_hover_text("Use the instance Mod Organizer 2 itself would open on this PC.").clicked() {
-                    match fnv_install::mo2::instance_dir() {
-                        Some(d) => self.mo2_edit = d.display().to_string(),
-                        None => self.message = Some(("No Mod Organizer 2 instance found on this PC: use Browse… to pick its folder.".into(), true)),
                     }
                 }
             });
@@ -878,7 +909,7 @@ impl App {
             match launch::check_mo2(std::path::Path::new(&dir), &self.mo2_profile) {
                 Ok(c) => {
                     ui.horizontal(|ui| {
-                        ui.label("Profile");
+                        ui.label(RichText::new("2. Choose the profile you play").strong());
                         egui::ComboBox::from_id_salt("mo2-profile").selected_text(c.profile.clone()).show_ui(ui, |ui| {
                             for p in &c.profiles {
                                 if ui.selectable_label(*p == c.profile, p).clicked() {
@@ -889,7 +920,11 @@ impl App {
                     });
                     ui.label(RichText::new(format!("{} plugins enabled; the game itself from {}.", c.plugins, c.game.display())).color(GOOD));
                     ui.horizontal(|ui| {
-                        if ui.button(RichText::new("Save").strong()).clicked() {
+                        let saved = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").is_some_and(|s| s == dir) && ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").is_some_and(|s| s == c.profile);
+                        ui.label(RichText::new("3.").strong());
+                        if saved {
+                            ui.label(RichText::new("Done: Play uses this modlist.").color(GOOD));
+                        } else if ui.add(gold_button("Use this modlist", true)).clicked() {
                             let (dir, profile) = (dir.clone(), c.profile.clone());
                             let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", &dir), LAUNCHER, "Mo2Profile", &profile));
                             self.after_write(r, Some("Saved: Play starts the game through this Mod Organizer 2 profile."));
@@ -6375,6 +6410,10 @@ impl App {
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
         ui.heading("Game folder");
+        ui.label(RichText::new("MODDED (MOD ORGANIZER 2)").small().strong().color(theme::GOLD_TEXT));
+        self.mo2_card(ui);
+        ui.add_space(12.0);
+        ui.label(RichText::new("WITHOUT A MODLIST").small().strong().color(theme::GOLD_TEXT));
         ui.label(RichText::new("Your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(WEAK));
         ui.add_space(8.0);
         card(ui, |ui| {
@@ -6427,9 +6466,6 @@ impl App {
                 Err(_) => {}
             }
         });
-        ui.add_space(12.0);
-        ui.label(RichText::new("MOD ORGANIZER 2").small().strong().color(theme::GOLD_TEXT));
-        self.mo2_card(ui);
         ui.add_space(12.0);
         ui.label(RichText::new("PROGRAM").small().strong().color(theme::GOLD_TEXT));
         card(ui, |ui| {
