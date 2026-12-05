@@ -1,7 +1,8 @@
 //! The test room (Light, 2026-12-04; notes\PROP-ROOM-PLAN.md step 2): the console's
 //! `testroom` takes the player to a quiet interior of the load order and lays out the load
-//! order's inventory items, a page at a time, to pick up and try (in the church on display
-//! counters, elsewhere on the floor in rows). The items are references made as PlaceAtMe
+//! order's inventory items, a page at a time, to pick up and try (in the church weapons
+//! hung on its walls and the rest on display counters, elsewhere on the floor in rows). The
+//! items are references made as PlaceAtMe
 //! makes them, and the next page or `testroom clear` deletes them again. Nothing of the
 //! room goes into a save: saving is refused while the player stands in it
 //! ([`stands_in_room`]), and a save made elsewhere leaves out what stands in it
@@ -27,6 +28,7 @@
 
 use bevy::prelude::*;
 use fnv_sim::forms::BaseData;
+use nvf_assets::model::ModelCtx;
 use fnv_sim::FormId;
 
 use crate::script::ScriptState;
@@ -51,6 +53,16 @@ pub fn stands_in_room(world: &World) -> bool {
     let (Some(sim), Some(loc)) = (world.get_resource::<SimState>(), world.get_resource::<crate::Location>()) else { return false };
     room_cell(sim).is_some_and(|c| loc.interior == Some(c.0))
 }
+/// The cell whose light and image space `interior` shows: the church's, for the borrowed
+/// interior in church mode (its own is a cold, short fog over a test floor); else its own.
+pub fn lit_as(interior: u32, room: Option<&TestRoom>, sim: Option<&SimState>) -> u32 {
+    let (Some(r), Some(sim)) = (room, sim) else { return interior };
+    if r.shell.is_some() || r.here || room_cell(sim).map(|c| c.0) != Some(interior) {
+        return interior;
+    }
+    sim.refs.cell_edids.get(&CHURCH.to_ascii_lowercase()).map_or(interior, |c| c.0)
+}
+
 /// Items laid out per page.
 pub const PAGE: usize = 200;
 /// Items per row, and the gap between them (game units).
@@ -158,6 +170,8 @@ pub struct TestRoom {
     shell: Option<String>,
     /// A page waiting for the player to arrive.
     pending: Option<(Filter, usize)>,
+    /// The page laid out last: its filter, number and how many there are.
+    shown: Option<(Filter, usize, usize)>,
     /// The references laid out now.
     placed: Vec<FormId>,
     /// True while waiting for the player to arrive for the list.
@@ -260,6 +274,54 @@ const ON_COUNTER: usize = 4;
 /// reference gives it.
 const HALL_LIGHT: &str = "MALightFillWarm";
 
+/// A flat stretch of wall that takes hung weapons: from x to x along it, the y of its
+/// face, the way into the room (+1 or -1 in y), and each row's foot height and the room
+/// above it.
+struct Panel {
+    x: [f32; 2],
+    y: f32,
+    out: f32,
+    rows: &'static [(f32, f32)],
+}
+
+/// Under the nave's south windows, over the display counters.
+const NAVE_ROW: &[(f32, f32)] = &[(2140.0, 158.0)];
+const TWO_ROWS: &[(f32, f32)] = &[(2090.0, 158.0), (2260.0, 158.0)];
+/// Over the transept's crafting stations.
+const SOUTH_CENTRE: &[(f32, f32)] = &[(2180.0, 220.0)];
+const NORTH_CENTRE: &[(f32, f32)] = &[(2200.0, 200.0)];
+const FAR_END: &[(f32, f32)] = &[(2090.0, 200.0)];
+
+/// The walls hung with weapons, in the order they fill: the nave first (seen on arrival),
+/// the transept's arms, then the far end behind the range [observed: `fnvtool phys cell`
+/// rays and the wall meshes of DLC04Cathedral01, 2026-12-05: the nave's and far end's
+/// walls at y ±480 with windows from z 2304 and piers between these stretches; the
+/// transept's end walls at y ±896 with windows from z 2432].
+const PANELS: [Panel; 15] = [
+    Panel { x: [-1120.0, -928.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
+    Panel { x: [-864.0, -672.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
+    Panel { x: [-608.0, -416.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
+    Panel { x: [-352.0, -160.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
+    Panel { x: [-96.0, 96.0], y: -480.0, out: 1.0, rows: NAVE_ROW },
+    Panel { x: [424.0, 856.0], y: 896.0, out: -1.0, rows: NORTH_CENTRE },
+    Panel { x: [184.0, 344.0], y: 896.0, out: -1.0, rows: TWO_ROWS },
+    Panel { x: [936.0, 1096.0], y: 896.0, out: -1.0, rows: TWO_ROWS },
+    Panel { x: [424.0, 856.0], y: -896.0, out: 1.0, rows: SOUTH_CENTRE },
+    Panel { x: [184.0, 344.0], y: -896.0, out: 1.0, rows: TWO_ROWS },
+    Panel { x: [936.0, 1096.0], y: -896.0, out: 1.0, rows: TWO_ROWS },
+    Panel { x: [1188.0, 1372.0], y: 480.0, out: -1.0, rows: FAR_END },
+    Panel { x: [1444.0, 1628.0], y: 480.0, out: -1.0, rows: FAR_END },
+    Panel { x: [1188.0, 1372.0], y: -480.0, out: 1.0, rows: FAR_END },
+    Panel { x: [1444.0, 1628.0], y: -480.0, out: 1.0, rows: FAR_END },
+];
+/// The width of wall one weapon takes; a wider one takes more.
+const SLOT: f32 = 48.0;
+/// How far off the wall's face a hung weapon's back lies (roots and bricks stand a few
+/// units proud).
+const OFF_WALL: f32 = 6.0;
+/// Weapons shown a page.
+const WALL_PAGE: usize = 60;
+
 /// Frames after the building goes up before the checks of [`TestRoom::settle`]: its
 /// collision is added a frame or two after it is placed.
 const SETTLE_FRAMES: u32 = 10;
@@ -287,10 +349,13 @@ pub enum Station {
     SpawnNpc,
     SpawnCreature,
     RemoveActors,
+    NextPage,
 }
 
 impl Station {
-    const ALL: [(Station, &'static str, &'static str); 3] = [
+    /// In the order they stand from the door.
+    const ALL: [(Station, &'static str, &'static str); 4] = [
+        (Station::NextPage, "page", "Show the next page"),
         (Station::SpawnNpc, "npc", "Spawn the next person"),
         (Station::SpawnCreature, "creature", "Spawn the next creature"),
         (Station::RemoveActors, "remove", "Remove spawned actors"),
@@ -315,6 +380,8 @@ enum Role {
     Locker(usize),
     /// An item shown on the counters.
     Shown,
+    /// A weapon hung on a wall: held where it is put (`PhysState::pin_created`).
+    Hung,
 }
 
 impl Role {
@@ -322,7 +389,7 @@ impl Role {
         match self {
             Role::Station(s) => Some(s.label().to_string()),
             Role::Locker(k) => Some(KINDS[k].1.to_string()),
-            Role::Building | Role::Shown => None,
+            Role::Building | Role::Shown | Role::Hung => None,
         }
     }
 }
@@ -343,14 +410,14 @@ pub struct Entry {
 pub const LAYOUT_FILE: &str = "test-room-layout.txt";
 
 /// The layout as written to the file: one piece a line, `piece|locker <kind>|station
-/// <npc|creature|remove>`, then the Editor ID, x y z and the turn in degrees.
+/// <npc|creature|remove|page>`, then the Editor ID, x y z and the turn in degrees.
 pub fn format_layout(entries: &[Entry]) -> String {
-    let mut s = String::from("# NVForever test room layout: one piece a line.\n# what EditorID x y z degrees   (what: piece, locker <kind>, station <npc|creature|remove>)\n");
+    let mut s = String::from("# NVForever test room layout: one piece a line.\n# what EditorID x y z degrees   (what: piece, locker <kind>, station <npc|creature|remove|page>)\n");
     for e in entries {
         let what = match e.role {
             Role::Locker(k) => format!("locker {}", KINDS[k].0),
             Role::Station(st) => format!("station {}", st.word()),
-            Role::Building | Role::Shown => "piece".to_string(),
+            Role::Building | Role::Shown | Role::Hung => "piece".to_string(),
         };
         s.push_str(&format!("{what} {} {:.0} {:.0} {:.0} {:.0}\n", e.edid, e.pos[0], e.pos[1], e.pos[2], e.deg));
     }
@@ -400,7 +467,7 @@ fn default_layout() -> Vec<Entry> {
     // The stations by the door, to the left of where the player arrives (this locker's door
     // faces its +y).
     for (i, (s, _, _)) in Station::ALL.iter().enumerate() {
-        v.push(e("LockerVault01Empty", -960.0 + i as f32 * 90.0, STATION_Y, z, 180.0, Role::Station(*s)));
+        v.push(e("LockerVault01Empty", -1050.0 + i as f32 * 90.0, STATION_Y, z, 180.0, Role::Station(*s)));
     }
     // A locker of every kind further along the same wall (this one's door faces its -y).
     for i in 0..KINDS.len() {
@@ -408,11 +475,32 @@ fn default_layout() -> Vec<Entry> {
     }
     // The display counters along the south wall.
     for i in 0..COUNTERS {
-        v.push(e(COUNTER, -1040.0 + i as f32 * 260.0, COUNTER_Y, z, 0.0, Role::Building));
+        v.push(e(COUNTER, -1016.0 + i as f32 * 260.0, COUNTER_Y, z, 0.0, Role::Building));
     }
-    // Light down the hall and in the transept's arms.
-    for [x, y] in [[-900.0, 0.0], [-200.0, 0.0], [640.0, 0.0], [1500.0, 0.0], [640.0, 550.0], [640.0, -550.0]] {
+    // Light down the hall, in the transept's arms and along the nave's weapon wall.
+    for [x, y] in [[-900.0, 0.0], [-200.0, 0.0], [640.0, 0.0], [1500.0, 0.0], [640.0, 550.0], [640.0, -550.0], [-760.0, -300.0], [-120.0, -300.0]] {
         v.push(e(HALL_LIGHT, x, y, FLOOR_Z + 400.0, 0.0, Role::Building));
+    }
+    // The hall dressed up: a runner down the nave, chandeliers, fire barrels by the altar
+    // and the door, banners on the transept's end walls and trophies over the door
+    // [design: Light, "spruce up the room to look cooler"; placed from the rays on the
+    // walls and ceiling (3369) and each record's bounds].
+    for i in 0..7 {
+        v.push(e("dlc04mhallrug01", -768.0 + i as f32 * 256.0, 0.0, FLOOR_Z + 1.0, 0.0, Role::Building));
+    }
+    v.push(e("dlc04mhallrugend01", -1024.0, 0.0, FLOOR_Z + 1.0, 0.0, Role::Building));
+    v.push(e("dlc04mhallrugend02", 1024.0, 0.0, FLOOR_Z + 1.0, 0.0, Role::Building));
+    for x in [-640.0, 640.0, 1500.0] {
+        v.push(e("TenPennyChandelier", x, 0.0, 3116.0, 0.0, Role::Building));
+    }
+    for [x, y] in [[1500.0, 260.0], [1500.0, -260.0], [-1060.0, 300.0], [-1060.0, -300.0]] {
+        v.push(e("Barrel02Fire256", x, y, FLOOR_Z, 0.0, Role::Building));
+    }
+    for [x, y] in [[170.0, 690.0], [1110.0, 690.0], [170.0, -690.0], [1110.0, -690.0]] {
+        v.push(e("BrotherhoodOfSteelBanner", x, y, 2450.0, 90.0, Role::Building));
+    }
+    for y in [300.0, -300.0] {
+        v.push(e("MountedBrahminhead01", -1152.0, y, 2450.0, 180.0, Role::Building));
     }
     v
 }
@@ -495,6 +583,125 @@ fn shown_spot(counters: &[([f32; 3], f32)], i: usize) -> Option<[f32; 3]> {
     let (sin, cos) = deg.to_radians().sin_cos();
     let back = -17.0;
     Some([c[0] + cos * along + sin * back, c[1] - sin * along + cos * back, c[2] + 90.0])
+}
+
+/// An item at least this long on its longest side hangs on a wall; a smaller one (a
+/// grenade, a mine, knuckles) is laid on a counter.
+const HANG_MIN: f32 = 24.0;
+
+/// A model's bounds in its own frame: lowest and highest corner.
+type ItemBounds = ([f32; 3], [f32; 3]);
+
+/// The drawn bounds of the model at `path`, for hanging it: the model's, with its root's
+/// transform undone (a reference's takes its place). The records' own bounds (OBND) are
+/// zero for many weapons [observed: WeapNV9mmPistol, WeapGrenadeFrag].
+fn drawn_bounds(models: &mut ModelCtx, path: &str) -> Option<ItemBounds> {
+    let m = models.model_swapped(path, false, &[])?;
+    let (lo, hi) = m.bounds?;
+    let back = m.root.inverse();
+    let (mut a, mut b) = (Vec3::MAX, Vec3::MIN);
+    for k in 0..8 {
+        let c = Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
+        let p = back.transform_point3(c);
+        (a, b) = (a.min(p), b.max(p));
+    }
+    Some((a.to_array(), b.to_array()))
+}
+
+/// Where each of the weapons of `sizes` (how long, and how wide across the wall) hangs:
+/// the first row with the room for it, as many slots of [`SLOT`] side by side as its
+/// width takes. For each, the point of the wall under which it is centred (its foot at
+/// that height, [`OFF_WALL`] out) and the way into the room; `None` when no row takes it.
+fn wall_spots(sizes: &[(f32, f32)]) -> Vec<Option<([f32; 3], [f32; 3])>> {
+    let rows: Vec<(&Panel, f32, f32)> = PANELS.iter().flat_map(|p| p.rows.iter().map(move |&(z, high)| (p, z, high))).collect();
+    let mut used = vec![0usize; rows.len()];
+    sizes
+        .iter()
+        .map(|&(long, wide)| {
+            let need = ((wide + 4.0) / SLOT).ceil().max(1.0) as usize;
+            rows.iter().enumerate().find_map(|(i, &(p, z, high))| {
+                let width = p.x[1] - p.x[0];
+                let slots = (width / SLOT) as usize;
+                if long > high || used[i] + need > slots {
+                    return None;
+                }
+                let x = p.x[0] + (width - slots as f32 * SLOT) / 2.0 + (used[i] as f32 + need as f32 / 2.0) * SLOT;
+                used[i] += need;
+                Some(([x, p.y + p.out * OFF_WALL, z], [0.0, p.out, 0.0]))
+            })
+        })
+        .collect()
+}
+
+/// A page's placements: the items with bounds (weapons) long enough to hang go on the
+/// walls, the rest on the counters, and what finds those full on the walls.
+fn lay_out(items: &[(FormId, Option<ItemBounds>)], counters: &[([f32; 3], f32)]) -> Vec<Job> {
+    let room = counters.len() * ON_COUNTER;
+    let sides = |(lo, hi): ItemBounds| {
+        let mut s = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        s.sort_by(f32::total_cmp);
+        s
+    };
+    let lie = |base: FormId, i: usize| shown_spot(counters, i).map(|pos| Job::Place { base, pos, rot: [0.0; 3], role: Role::Shown, entry: None });
+    let (mut jobs, mut hung, mut lying) = (Vec::new(), Vec::new(), 0);
+    for &(base, bounds) in items {
+        match bounds {
+            Some(b) if sides(b)[2] >= HANG_MIN || lying >= room => hung.push((base, b)),
+            _ => {
+                jobs.extend(lie(base, lying));
+                lying += 1;
+            }
+        }
+    }
+    let sizes: Vec<(f32, f32)> = hung.iter().map(|&(_, b)| (sides(b)[2], sides(b)[1])).collect();
+    for ((base, (lo, hi)), at) in hung.into_iter().zip(wall_spots(&sizes)) {
+        if let Some((at, out)) = at {
+            let (rot, offset) = hang(lo, hi, out);
+            jobs.push(Job::Place { base, pos: std::array::from_fn(|i| at[i] + offset[i]), rot, role: Role::Hung, entry: None });
+        } else {
+            jobs.extend(lie(base, lying));
+            lying += 1;
+        }
+    }
+    jobs
+}
+
+/// How an item with these bounds hangs flat against a wall
+/// whose normal into the room is `out` (level, along an axis): its longest side up, the
+/// end reaching further from its origin at the top (a hand holds it at the origin, so that
+/// is a gun's muzzle or a blade's tip [hypothesis from how the models are made]), its
+/// thinnest side out of the wall. Returns the reference's angles, and where its origin
+/// goes from the point of the wall under which it is centred, its foot at that height.
+fn hang(lo: [f32; 3], hi: [f32; 3], out: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let size = |i: usize| hi[i] - lo[i];
+    let long = (0..3).max_by(|&a, &b| size(a).total_cmp(&size(b))).unwrap_or(1);
+    let thin = (0..3).filter(|&i| i != long).min_by(|&a, &b| size(a).total_cmp(&size(b))).unwrap_or(0);
+    let wide = 3 - long - thin;
+    let tip = if lo[long] + hi[long] >= 0.0 { 1.0 } else { -1.0 };
+    // Where each of the model's axes points, as the rotation's columns.
+    let mut to = [[0.0f32; 3]; 3];
+    to[long] = [0.0, 0.0, tip];
+    to[thin] = out;
+    to[wide] = [out[1], -out[0], 0.0];
+    let det = |t: &[[f32; 3]; 3]| {
+        t[0][0] * (t[1][1] * t[2][2] - t[1][2] * t[2][1]) - t[1][0] * (t[0][1] * t[2][2] - t[0][2] * t[2][1]) + t[2][0] * (t[0][1] * t[1][2] - t[0][2] * t[1][1])
+    };
+    if det(&to) < 0.0 {
+        to[wide] = [-to[wide][0], -to[wide][1], 0.0];
+    }
+    let mut m = [0.0f32; 9];
+    for (c, col) in to.iter().enumerate() {
+        for r in 0..3 {
+            m[r * 3 + c] = col[r];
+        }
+    }
+    // The model's point that goes on the spot: the foot end, the back face, centred across.
+    let mut p = [0.0f32; 3];
+    p[long] = if tip > 0.0 { lo[long] } else { hi[long] };
+    p[thin] = lo[thin];
+    p[wide] = (lo[wide] + hi[wide]) / 2.0;
+    let offset = std::array::from_fn(|r| -(m[r * 3] * p[0] + m[r * 3 + 1] * p[1] + m[r * 3 + 2] * p[2]));
+    (fnv_world::transform::ref_angles(&m), offset)
 }
 
 /// Run the placements, returning what each made.
@@ -661,6 +868,9 @@ fn room(
     mut travel: MessageWriter<crate::loading::TravelRequest>,
     mut changed: MessageWriter<crate::RefChanged>,
     mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>,
+    d: Res<crate::PlayWorld>,
+    mut models: ModelCtx,
+    mut phys: ResMut<crate::phys::PhysState>,
 ) {
     // The room: a shell named with `testroom shell`; else, unless `testroom here`, the void
     // cell (TestDance has no floor of its own [observed: Light, 2026-12-04, the items fell])
@@ -788,21 +998,46 @@ fn room(
             }
         }
     }
-    // Church mode: the page is shown on the display counters, queued behind the hall.
+    // Church mode: a page of weapons hangs on the walls (the small ones lie on the
+    // counters), a page of anything else lies on the counters; queued behind the hall.
     if church_mode {
         if let Some((filter, page)) = r.pending.take() {
-            let per = (r.counters.len() * ON_COUNTER).max(1);
+            let per = if Filter::word("weapons") == Some(filter.clone()) { WALL_PAGE } else { (r.counters.len() * ON_COUNTER).max(1) };
             let (items, total) = page_items(&sim, &filter, page, per);
             let pages = total.div_ceil(per).max(1);
             r.page_bases = items.clone();
-            let gone = std::mem::take(&mut r.placed);
+            r.shown = Some((filter, page, pages));
+            // A page still going up goes with the one before: its items not yet placed are
+            // dropped from the queue.
+            let mut gone = std::mem::take(&mut r.placed);
+            let mut unplaced = 0;
+            r.queue.retain(|j| match j {
+                Job::Clear(ids) => {
+                    gone.extend_from_slice(ids);
+                    false
+                }
+                Job::Place { role: Role::Shown | Role::Hung, .. } => {
+                    unplaced += 1;
+                    false
+                }
+                Job::Place { .. } => true,
+            });
+            r.total = r.total.saturating_sub(unplaced);
             r.queue.push_back(Job::Clear(gone));
-            let spots: Vec<(FormId, [f32; 3])> = items.into_iter().enumerate().filter_map(|(i, b)| Some((b, shown_spot(&r.counters, i)?))).collect();
-            r.total += spots.len();
-            for (base, pos) in spots {
-                r.queue.push_back(Job::Place { base, pos, rot: [0.0, 0.0, 0.0], role: Role::Shown, entry: None });
-            }
-            r.out.push(format!("Test room: page {page} of {pages} on the display counters ({total} in all; testroom <kind> <page> for more)"));
+            let sized: Vec<(FormId, Option<ItemBounds>)> = items
+                .into_iter()
+                .map(|base| {
+                    let weapon = sim.forms.sig(base) == Some(*b"WEAP");
+                    let path = weapon.then(|| crate::dropped::created_model_path(&d, &sim.world, base, 0)).flatten();
+                    (base, path.and_then(|p| drawn_bounds(&mut models, &p)))
+                })
+                .collect();
+            let jobs = lay_out(&sized, &r.counters);
+            r.total += jobs.len();
+            r.queue.extend(jobs);
+            let line = format!("Test room: page {page} of {pages} ({total} in all)");
+            msg(&mut corner, line.clone());
+            r.out.push(format!("{line}; testroom <kind> <page>, or the Next page station"));
         }
     }
     if !r.queue.is_empty() {
@@ -836,6 +1071,13 @@ fn room(
                     r.church.push(id);
                 }
                 Role::Shown => r.placed.push(id),
+                Role::Hung => {
+                    // Before its collision is made (`phys`'s `RefChanged` pass).
+                    if let Some(at) = sim.world.peek(id).map(|s| s.pos) {
+                        phys.pin_created(id.0, at);
+                    }
+                    r.placed.push(id);
+                }
             }
             r.built += 1;
         }
@@ -950,6 +1192,10 @@ fn room(
     if let Some(s) = r.station_pressed.take() {
         let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
         match s {
+            Station::NextPage => {
+                let next = r.shown.as_ref().map(|(f, page, pages)| (f.clone(), if page >= pages { 1 } else { page + 1 }));
+                r.pending = next.or_else(|| Filter::word("weapons").map(|f| (f, 1)));
+            }
             Station::RemoveActors => {
                 let n = take_out(&mut sim, &mut changed, std::mem::take(&mut r.actors));
                 msg(&mut corner, format!("{n} spawned actor(s) removed"));
@@ -1121,6 +1367,85 @@ mod tests {
         assert_eq!(Ask::parse("remove").unwrap(), Ask::Remove);
         assert_eq!(Ask::parse("save").unwrap(), Ask::Save);
         assert!(Ask::parse("place").is_err());
+    }
+
+    #[test]
+    fn a_hung_weapon_lies_flat_on_the_wall_tip_up() {
+        // A rifle along y, held at its origin: stock 30 behind, barrel 80 ahead.
+        let rifle: ItemBounds = ([-3.0, -30.0, -10.0], [3.0, 80.0, 12.0]);
+        // A blade along x pointing the other way, thinnest on z.
+        let blade: ItemBounds = ([-60.0, -8.0, -2.0], [10.0, 8.0, 2.0]);
+        for (bounds, out) in [(rifle, [0.0f32, 1.0, 0.0]), (rifle, [0.0, -1.0, 0.0]), (blade, [0.0, 1.0, 0.0]), (blade, [1.0, 0.0, 0.0])] {
+            let (angles, offset) = hang(bounds.0, bounds.1, out);
+            let m = fnv_world::transform::ref_rotation(angles);
+            let spot = [100.0f32, -470.0, 2150.0];
+            let mut lo = [f32::MAX; 3];
+            let mut hi = [f32::MIN; 3];
+            for k in 0..8 {
+                let c: [f32; 3] = std::array::from_fn(|i| if k & (1 << i) == 0 { bounds.0[i] } else { bounds.1[i] });
+                for r in 0..3 {
+                    let w = spot[r] + offset[r] + m[r * 3] * c[0] + m[r * 3 + 1] * c[1] + m[r * 3 + 2] * c[2];
+                    lo[r] = lo[r].min(w);
+                    hi[r] = hi[r].max(w);
+                }
+            }
+            let n = out.iter().position(|v| *v != 0.0).expect("a normal");
+            let along = 1 - n;
+            let size = |i: usize| bounds.1[i] - bounds.0[i];
+            let longest = (0..3).map(size).fold(0.0, f32::max);
+            let thinnest = (0..3).map(size).fold(f32::MAX, f32::min);
+            // Stands on the foot height, its longest side up.
+            assert!((lo[2] - spot[2]).abs() < 0.1 && (hi[2] - lo[2] - longest).abs() < 0.1, "{bounds:?} {out:?}: z {} to {}", lo[2], hi[2]);
+            // Against the wall, thinnest side out of it.
+            let (near, far) = if out[n] > 0.0 { (lo[n], hi[n]) } else { (-hi[n], -lo[n]) };
+            assert!((near - spot[n] * out[n]).abs() < 0.1 && (far - near - thinnest).abs() < 0.1, "{bounds:?} {out:?}: out {near} to {far}");
+            // Centred across.
+            assert!(((lo[along] + hi[along]) / 2.0 - spot[along]).abs() < 0.1, "{bounds:?} {out:?}: across {} to {}", lo[along], hi[along]);
+        }
+        // The rifle's muzzle (+y 80) is up, the blade's tip (-x 60) is up.
+        let up = |b: ItemBounds, model: [f32; 3]| {
+            let m = fnv_world::transform::ref_rotation(hang(b.0, b.1, [0.0, 1.0, 0.0]).0);
+            m[6] * model[0] + m[7] * model[1] + m[8] * model[2]
+        };
+        assert!(up(rifle, [0.0, 1.0, 0.0]) > 0.99);
+        assert!(up(blade, [-1.0, 0.0, 0.0]) > 0.99);
+    }
+
+    #[test]
+    fn wall_weapons_keep_apart_and_overflow_to_none() {
+        // A page of rifles, a few wide launchers and one too long for the nave.
+        let mut sizes = vec![(110.0, 22.0); 40];
+        sizes.extend([(120.0, 60.0); 3]);
+        sizes.push((190.0, 20.0));
+        let spots = wall_spots(&sizes);
+        let placed: Vec<(f32, f32, [f32; 3])> = spots.iter().zip(&sizes).map(|(s, &(long, wide))| (long, wide, s.expect("room on the walls").0)).collect();
+        for (i, a) in placed.iter().enumerate() {
+            for b in &placed[i + 1..] {
+                let same_wall = (a.2[1] - b.2[1]).abs() < 1.0;
+                let across = (a.2[0] - b.2[0]).abs() >= (a.1 + b.1) / 2.0;
+                let above = a.2[2] + a.0 <= b.2[2] || b.2[2] + b.0 <= a.2[2];
+                assert!(!same_wall || across || above, "{a:?} and {b:?} overlap");
+            }
+        }
+        // The nave's wall fills first; the long one is not on it.
+        assert!((spots[0].expect("first").0[1] + 480.0 - OFF_WALL).abs() < 1e-3);
+        assert!(spots[43].expect("long").0[1].abs() > 800.0 || spots[43].expect("long").0[0] > 1100.0);
+        // Longer than any row, or past the walls' room: none.
+        assert_eq!(wall_spots(&[(500.0, 20.0)]), vec![None]);
+        assert!(wall_spots(&vec![(100.0, 20.0); 200]).iter().any(Option::is_none));
+    }
+
+    #[test]
+    fn small_items_lie_on_the_counters_and_weapons_hang() {
+        let counters: Vec<([f32; 3], f32)> = default_layout().iter().filter(|e| e.edid == COUNTER).map(|e| (e.pos, e.deg)).collect();
+        let rifle: ItemBounds = ([-3.0, -30.0, -10.0], [3.0, 80.0, 12.0]);
+        let grenade: ItemBounds = ([-5.0, -5.0, -7.0], [5.0, 5.0, 7.0]);
+        let items = [(FormId(1), Some(rifle)), (FormId(2), Some(grenade)), (FormId(3), None)];
+        let roles: Vec<(u32, bool)> = lay_out(&items, &counters).iter().filter_map(|j| match j {
+            Job::Place { base, role, .. } => Some((base.0, *role == Role::Hung)),
+            Job::Clear(_) => None,
+        }).collect();
+        assert_eq!(roles, vec![(2, false), (3, false), (1, true)]);
     }
 
     #[test]

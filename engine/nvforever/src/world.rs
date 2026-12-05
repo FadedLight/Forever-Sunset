@@ -1477,15 +1477,18 @@ pub fn cell_lighting(
     script: Option<Res<nvf_play::script::ScriptState>>,
     mut sky: ResMut<crate::sky::SkyState>,
     mut seen: Local<Option<CellLightingKey>>,
+    (room, sim): (Option<Res<nvf_play::test_room::TestRoom>>, Option<Res<nvf_play::sim::SimState>>),
 ) {
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    let key = (streamer.interior, game.map(fnv_game::Game::lighting_token));
+    // The test room is lit as the church it copies.
+    let cell = streamer.interior.map(|c| nvf_play::test_room::lit_as(c, room.as_deref(), sim.as_deref()));
+    let key = (cell, game.map(fnv_game::Game::lighting_token));
     let travelled = travels.read().count() > 0;
     if *seen == Some(key) && !travelled {
         return;
     }
     *seen = Some(key);
-    let light = streamer.interior.and_then(|cell| effective_cell_lighting(&world, game, cell));
+    let light = cell.and_then(|cell| effective_cell_lighting(&world, game, cell));
     if sky.interior != light {
         sky.set_interior(light);
     }
@@ -1572,7 +1575,9 @@ pub fn cell_image_space(
     script: Option<Res<nvf_play::script::ScriptState>>,
     mut sky: ResMut<crate::sky::SkyState>,
     mut state: Local<CellImageSpaceState>,
+    (room, sim): (Option<Res<nvf_play::test_room::TestRoom>>, Option<Res<nvf_play::sim::SimState>>),
 ) {
+    let interior = streamer.interior.map(|c| nvf_play::test_room::lit_as(c, room.as_deref(), sim.as_deref()));
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     let token = game.map(|g| g.image_space_sync_token());
     let instance_id = token.map(|(id, _)| id);
@@ -1593,7 +1598,7 @@ pub fn cell_image_space(
         None
     };
     let load_key = CellImageSpaceLoadKey {
-        interior: streamer.interior,
+        interior,
         exterior: ext_cell,
         world: world.world,
         instance_id,
@@ -1605,7 +1610,7 @@ pub fn cell_image_space(
     }
     state.load_key = Some(load_key);
     state.trait_rev = trait_rev;
-    if let Some(cell) = streamer.interior {
+    if let Some(cell) = interior {
         state.active_exterior_cell_space = None;
         let mut scripted = false;
         let space = if rebind {

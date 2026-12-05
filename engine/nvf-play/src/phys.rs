@@ -102,6 +102,8 @@ pub struct PhysState {
     /// caches keyed on loaded physics refs (e.g. `crate::mines`) never alias equal-length
     /// cell swaps [design].
     ref_cell_or_created_rev: u64,
+    /// Created references held where they were put, and where ([`PhysState::pin_created`]).
+    pinned: HashMap<u32, [f32; 3]>,
     /// Placed references with one dynamic collision object, in the world now.
     pub placed_dynamic: BTreeMap<u32, PlacedDynamic>,
     /// Placed references whose pose [`PhysState::settle_placed`] wrote to the simulation
@@ -245,6 +247,7 @@ impl Default for PhysState {
             ref_cell: HashMap::new(),
             created: BTreeMap::new(),
             ref_cell_or_created_rev: 0,
+            pinned: HashMap::new(),
             placed_dynamic: BTreeMap::new(),
             moved_now: Vec::new(),
             follow_only: BTreeSet::new(),
@@ -1616,6 +1619,15 @@ impl PhysState {
         self.bump_ref_cell_or_created();
     }
 
+    /// Hold created reference `id` where it is put, `at`: its collision is built static,
+    /// so it neither falls nor is pushed (the test room's weapons on its walls) [design].
+    /// Asked before its collision is added; kept across resets, so a cell loading again
+    /// holds it too. A reference of that ID elsewhere (a save loaded gives IDs out again)
+    /// is not held.
+    pub fn pin_created(&mut self, id: u32, at: [f32; 3]) {
+        self.pinned.insert(id, at);
+    }
+
     /// Add a created reference's collision: its base form's model at the simulation's
     /// pose, scale 1. Returns whether it now has collision. A model whose collision is
     /// several dynamic bodies falls as one ([`one_dynamic_body`]).
@@ -1645,6 +1657,8 @@ impl PhysState {
             Some((_, o)) => Arc::new(vec![o.clone()]),
             None => objects,
         };
+        let held = self.pinned.get(&id).is_some_and(|at| (0..3).all(|i| (at[i] - s.pos[i]).abs() < 1.0));
+        let objects = if held { Arc::new(held_still(&objects)) } else { objects };
         let pose = RefPose { form_id: id, position: s.pos, rotation: ref_rotation(s.rot), scale: 1.0 };
         // A panic converting or adding the bodies (`nvf_assets::guard`): no collision for
         // this reference, and nothing of it left in the world.
@@ -2576,4 +2590,9 @@ pub fn one_dynamic_body(objects: &[fnv_collide::CollisionObject]) -> Option<fnv_
         shape: Arc::new(fnv_collide::Shape::Compound { children }),
         ..first.clone()
     })
+}
+
+/// `objects` with every dynamic body made static, where it stands.
+pub fn held_still(objects: &[fnv_collide::CollisionObject]) -> Vec<fnv_collide::CollisionObject> {
+    objects.iter().map(|o| fnv_collide::CollisionObject { motion: if o.motion == Motion::Dynamic { Motion::Static } else { o.motion }, ..o.clone() }).collect()
 }
