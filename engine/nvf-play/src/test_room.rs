@@ -81,6 +81,8 @@ pub enum Ask {
     Actors(String),
     /// Lay pages out where the player stands from now on (no church).
     Here,
+    /// Put the rest of the hall up at once.
+    Instant,
 }
 
 impl Ask {
@@ -96,6 +98,7 @@ impl Ask {
             ["find", text, ..] => Ok(Ask::Go { filter: Filter::Find(text.to_ascii_lowercase()), page: page_at(2)? }),
             ["list"] => Ok(Ask::List),
             ["here"] => Ok(Ask::Here),
+            ["instant"] => Ok(Ask::Instant),
             ["actors", text, ..] => Ok(Ask::Actors(text.to_ascii_lowercase())),
             ["actors"] => Err("actors: missing <name>".to_string()),
             [word, ..] => match Filter::word(word) {
@@ -136,6 +139,25 @@ pub struct TestRoom {
     /// Light's log 2026-12-05, the start at (3319, 2218, 7150), the church's marker at
     /// (-1044, 2, 2048)]).
     going: Option<([f32; 3], u32)>,
+    /// The hall's pieces still to put up, a few a frame, and the count put up of all.
+    queue: std::collections::VecDeque<Job>,
+    total: usize,
+    built: usize,
+    /// The tenth of the build last shown in the corner.
+    shown_step: usize,
+    /// `testroom instant`: put the rest up at once.
+    instant: bool,
+    /// The names the hall's lockers and stations go by, by reference.
+    labels: std::collections::HashMap<u32, String>,
+    stations: std::collections::HashMap<u32, Station>,
+    /// The lockers put up, with the kind each holds, and whether they were filled.
+    lockers: Vec<(FormId, usize)>,
+    filled: bool,
+    /// A station the player just used.
+    station_pressed: Option<Station>,
+    /// The next person and creature the stations spawn.
+    next_npc: usize,
+    next_creature: usize,
 }
 
 /// Feet nearer than this to where the travel went count as arrived.
@@ -147,10 +169,188 @@ const ARRIVE_FRAMES: u32 = 600;
 /// [observed: `fnvtool world cells` over Light's load order, 2026-12-04: 468 references;
 /// design: Light, "a giant church ... without the other in game characters"].
 pub const CHURCH: &str = "DLC04Cathedral01";
-/// What of the church is copied: its building, never its people, containers, doors,
-/// scripts or loose clutter [design: Light, "clean it up and make it look cool"].
-/// Statics, collections of statics and lights.
-const CHURCH_SIGS: [&[u8; 4]; 3] = [b"STAT", b"SCOL", b"LIGH"];
+/// What of the church is copied: its lights, and of its statics only the building (walls,
+/// roof, sky), the altar, the wall lamps and the light beams; never its people,
+/// containers, doors, scripts, pews, rubble or litter [design: Light, "clean it up and
+/// make it look cool", 2026-12-05 "strip the props"; observed: `fnvtool world refs` of
+/// the cell, its 227 statics: 16 DLC04Cathedral* building pieces, 95 FX* beams and mist,
+/// the rest clutter].
+fn keep_piece(sig: &[u8; 4], edid: &str) -> bool {
+    let e = edid.to_ascii_lowercase();
+    sig == b"LIGH" || ((sig == b"STAT" || sig == b"SCOL") && ["dlc04cathedral", "fx", "dlc04altar", "dlc04lightmansion"].iter().any(|p| e.starts_with(p)))
+}
+
+// ---- The hall's layout, in the church's own frame [observed: its references, fnvtool
+// world refs 2026-12-05: the door at x -1387, the COC marker at (-1044, 2) facing east,
+// the altar at x 1448, the floor at z 2048, mattresses against the side walls at
+// y -845 and 729] -------------------------------------------------------------------
+
+const FLOOR_Z: f32 = 2048.0;
+/// The range's targets stand here, in front of the altar; the player shoots from the west.
+const RANGE_X: f32 = 1050.0;
+/// The lockers' row along the north wall and the counters' along the south wall.
+const NORTH_Y: f32 = 650.0;
+const SOUTH_Y: f32 = -650.0;
+/// Display counters, and the items laid on each.
+const COUNTERS: usize = 7;
+const ON_COUNTER: usize = 4;
+/// Items shown a page on the counters.
+pub const SHOWN: usize = COUNTERS * ON_COUNTER;
+/// Pieces put up a frame while the hall builds (all at once after `testroom instant`).
+const PER_FRAME: usize = 4;
+/// The lockers: the label and the `testroom` word of the kind each holds.
+const KINDS: [(&str, &str); 9] = [
+    ("weapons", "Weapons"),
+    ("armor", "Armor and clothing"),
+    ("aid", "Aid"),
+    ("ammo", "Ammo"),
+    ("mods", "Weapon mods"),
+    ("misc", "Misc items"),
+    ("books", "Books and magazines"),
+    ("notes", "Notes and holotapes"),
+    ("keys", "Keys"),
+];
+
+/// A station in the hall the player uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Station {
+    SpawnNpc,
+    SpawnCreature,
+    RemoveActors,
+}
+
+/// What a piece put up is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Building,
+    Station(Station),
+    /// A locker of [`KINDS`]`[i]`.
+    Locker(usize),
+    /// An item shown on the counters.
+    Shown,
+}
+
+/// One step of putting the hall up.
+#[derive(Clone, Debug)]
+enum Job {
+    Place { base: FormId, pos: [f32; 3], rot: [f32; 3], role: Role, label: Option<String> },
+    /// The items shown before taken away.
+    Clear(Vec<FormId>),
+}
+
+/// The hall's pieces, in the order they go up: the building, its lights, the benches
+/// and the range, the lockers and stations, then the counters.
+fn plan_hall(sim: &SimState, church: FormId) -> Vec<Job> {
+    let mut building = Vec::new();
+    let mut lights = Vec::new();
+    for p in sim.refs.by_cell.get(&church).into_iter().flatten().filter_map(|id| sim.refs.get(*id)) {
+        let Some(b) = sim.forms.bases.get(&p.base) else { continue };
+        if p.sig != *b"REFR" || !keep_piece(&b.sig, b.edid.as_deref().unwrap_or("")) {
+            continue;
+        }
+        let job = Job::Place { base: p.base, pos: p.pos, rot: p.rot, role: Role::Building, label: None };
+        if b.sig == *b"LIGH" { lights.push(job) } else { building.push(job) }
+    }
+    let mut jobs = building;
+    jobs.extend(lights);
+    let base = |edid: &str| sim.forms.by_edid(edid);
+    let face = |deg: f32| [0.0, 0.0, deg.to_radians()];
+    let put = |jobs: &mut Vec<Job>, edid: &str, x: f32, y: f32, deg: f32, role: Role, label: Option<String>| match base(edid) {
+        Some(b) => jobs.push(Job::Place { base: b, pos: [x, y, FLOOR_Z + 2.0], rot: face(deg), role, label }),
+        None => warn!("test room: no {edid} in the load order; left out"),
+    };
+    // Crafting by the altar.
+    put(&mut jobs, "WorkBench", 1250.0, 560.0, 180.0, Role::Building, None);
+    put(&mut jobs, "ReloadingBench", 1250.0, -560.0, 0.0, Role::Building, None);
+    put(&mut jobs, "CampfireCrafting01", 1000.0, 560.0, 180.0, Role::Building, None);
+    put(&mut jobs, "GSChemistrySet", 1000.0, -560.0, 0.0, Role::Building, None);
+    // The range: targets and two testing dummies, facing the player down the nave.
+    put(&mut jobs, "TargetWall02", RANGE_X + 150.0, 0.0, 270.0, Role::Building, None);
+    put(&mut jobs, "MutantTarget01", RANGE_X, -180.0, 270.0, Role::Building, None);
+    put(&mut jobs, "MutantTarget02", RANGE_X, 180.0, 270.0, Role::Building, None);
+    put(&mut jobs, "TestingDummy", RANGE_X - 60.0, -360.0, 270.0, Role::Building, None);
+    put(&mut jobs, "TestingDummy", RANGE_X - 60.0, 360.0, 270.0, Role::Building, None);
+    // A locker of every kind along the north wall, doors to the nave.
+    for (i, (_, label)) in KINDS.iter().enumerate() {
+        put(&mut jobs, "Locker01Empty", -800.0 + i as f32 * 160.0, NORTH_Y, 180.0, Role::Locker(i), Some((*label).to_string()));
+    }
+    // The stations by the door.
+    for (i, (s, label)) in [(Station::SpawnNpc, "Spawn the next person"), (Station::SpawnCreature, "Spawn the next creature"), (Station::RemoveActors, "Remove spawned actors")].into_iter().enumerate() {
+        put(&mut jobs, "LockerVault01Empty", -1150.0 + i as f32 * 150.0, SOUTH_Y, 0.0, Role::Station(s), Some(label.to_string()));
+    }
+    // The display counters along the south wall.
+    for i in 0..COUNTERS {
+        put(&mut jobs, "GroceryDisplayCounter01", counter_x(i), SOUTH_Y, 0.0, Role::Building, None);
+    }
+    jobs
+}
+
+fn counter_x(i: usize) -> f32 {
+    -500.0 + i as f32 * 190.0
+}
+
+/// Where item `i` of the shown page is dropped: above its counter, to settle on its top.
+fn shown_spot(i: usize) -> [f32; 3] {
+    let (c, k) = (i / ON_COUNTER, i % ON_COUNTER);
+    [counter_x(c) + (k as f32 - (ON_COUNTER as f32 - 1.0) / 2.0) * 40.0, SOUTH_Y, FLOOR_Z + 110.0]
+}
+
+/// Run jobs, returning what each placement made.
+fn run_jobs(rt: &mut crate::script::Runtime, cell: Option<FormId>, jobs: Vec<Job>) -> Vec<(FormId, Role, Option<String>)> {
+    let mut made = Vec::new();
+    for j in jobs {
+        match j {
+            Job::Place { base, pos, rot, role, label } => match rt.game.place_for_test_room_rotated(base, cell, pos, rot) {
+                Ok(id) => made.push((id, role, label)),
+                Err(e) => debug!("test room: {base} not placed: {e}"),
+            },
+            Job::Clear(gone) => {
+                for g in gone {
+                    let _ = rt.game.world.set_enabled(g, false);
+                }
+            }
+        }
+    }
+    made
+}
+
+/// The actors a station spawns, in name order: named ones of the record type.
+fn actor_list(sim: &SimState, sig: &[u8; 4]) -> Vec<FormId> {
+    let mut v: Vec<(String, FormId)> = sim
+        .forms
+        .bases
+        .values()
+        .filter(|b| b.sig == *sig && matches!(b.data, BaseData::Actor(_)))
+        .filter_map(|b| Some((b.name.clone().filter(|n| !n.trim().is_empty())?, b.id)))
+        .collect();
+    v.sort();
+    v.dedup_by(|a, b| a.0 == b.0);
+    v.into_iter().map(|(_, id)| id).collect()
+}
+
+fn msg(corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>, text: String) {
+    info!("test room: {text}");
+    if let Some(m) = corner.as_deref_mut() {
+        m.push(crate::script_events::Note { text, icon: None, seconds: Some(2.0) });
+    }
+}
+
+/// Between finding the crosshair's target and activating it: the hall's lockers and
+/// stations go by their own names, and E on a station is the room's, not the locker's.
+fn stations(mut r: ResMut<TestRoom>, mut target: ResMut<crate::activate::Target>, input: crate::bindings::ControlInput) {
+    let Some(t) = target.0.as_mut() else { return };
+    if let Some(label) = r.labels.get(&t.form_id) {
+        if t.name != *label {
+            t.name = label.clone();
+        }
+    }
+    if let Some(s) = r.stations.get(&t.form_id).copied() {
+        if input.just_pressed(crate::bindings::Control::Activate) {
+            r.station_pressed = Some(s);
+            target.0 = None;
+        }
+    }
+}
 /// Actors summoned at most at once.
 pub const ACTORS: usize = 10;
 
@@ -158,7 +358,14 @@ pub struct TestRoomPlugin;
 
 impl Plugin for TestRoomPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TestRoom>().add_systems(Update, (open_on_start, room).chain());
+        app.init_resource::<TestRoom>().add_systems(Update, (open_on_start, room).chain()).add_systems(
+            Update,
+            stations
+                .in_set(crate::PlaySet::Activation)
+                .after(crate::activate::find_target)
+                .before(crate::activate::activate)
+                .run_if(in_state(crate::PlayState::Playing)),
+        );
     }
 }
 
@@ -184,19 +391,24 @@ fn open_on_start(
     }
 }
 
-/// The page's items, in a steady order (by record type, then FormID).
-pub fn page_items(sim: &SimState, filter: &Filter, page: usize) -> (Vec<FormId>, usize) {
-    let mut all: Vec<(&[u8; 4], FormId)> = sim
-        .forms
-        .bases
-        .values()
-        .filter(|b| matches!(b.data, BaseData::Item(_)) && filter.takes(&b.sig, b.edid.as_deref(), b.name.as_deref()))
-        .map(|b| (&b.sig, b.id))
-        .collect();
-    all.sort();
-    let total = all.len();
-    let start = (page.max(1) - 1) * PAGE;
-    (all.into_iter().skip(start).take(PAGE).map(|(_, id)| id).collect(), total)
+/// The page's items, `per` a page, in a steady order (by record type, then name). Shown
+/// once each: items without a name (not meant to be picked up) are left out, and of items
+/// of one record type with the same name the latest plugin's is kept [design: Light,
+/// 2026-12-05, the same item from several plugins shown once].
+pub fn page_items(sim: &SimState, filter: &Filter, page: usize, per: usize) -> (Vec<FormId>, usize) {
+    let mut one: std::collections::BTreeMap<([u8; 4], String), FormId> = std::collections::BTreeMap::new();
+    for b in sim.forms.bases.values() {
+        if !matches!(b.data, BaseData::Item(_)) || !filter.takes(&b.sig, b.edid.as_deref(), b.name.as_deref()) {
+            continue;
+        }
+        let Some(name) = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else { continue };
+        // FormIDs grow with the load order: the larger is the later plugin's.
+        let e = one.entry((b.sig, name.to_ascii_lowercase())).or_insert(b.id);
+        *e = (*e).max(b.id);
+    }
+    let total = one.len();
+    let start = (page.max(1) - 1).saturating_mul(per);
+    (one.into_values().skip(start).take(per).collect(), total)
 }
 
 /// Where item `i` of a page lies: rows of [`ROW`], [`GAP`] apart, starting [`AHEAD`] in
@@ -224,6 +436,7 @@ fn room(
     player: Option<Res<crate::player::Player>>,
     loading: Option<Res<crate::loading::Loading>>,
     mut travel: MessageWriter<crate::loading::TravelRequest>,
+    mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>,
 ) {
     // The room: a shell named with `testroom shell`; else, unless `testroom here`, the void
     // cell (TestDance has no floor of its own [observed: Light, 2026-12-04, the items fell])
@@ -274,6 +487,10 @@ fn room(
             Ask::Actors(text) => {
                 r.pending_actors = Some(text);
             }
+            Ask::Instant => {
+                r.instant = true;
+                r.out.push("Test room: the rest goes up at once".into());
+            }
             Ask::Here => {
                 r.here = true;
                 r.shell = None;
@@ -315,29 +532,121 @@ fn room(
         r.going = None;
     }
     let (feet, heading) = (p.feet, p.heading);
-    // Church mode: the church's building copied into the void room, once per arrival
-    // (a loaded save drops the copies; they are made again).
-    if church_mode && (r.pending.is_some() || r.pending_actors.is_some()) {
+    // Church mode: the hall (the church's building, its benches, range, lockers and
+    // stations) planned once per arrival (a loaded save drops the copies; they are made
+    // again), then put up a few pieces a frame below.
+    if church_mode && (r.pending.is_some() || r.pending_actors.is_some() || r.station_pressed.is_some()) && r.queue.is_empty() {
         if let (Some(from), Some(rt)) = (church, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
-            let still = r.church.first().is_some_and(|c| rt.game.world.get(*c).is_ok());
+            let still = r.church.first().is_some_and(|c| rt.game.world.is_enabled(*c).unwrap_or(false));
             if !still {
-                let pieces: Vec<(FormId, [f32; 3], [f32; 3])> = sim
-                    .refs
-                    .by_cell
-                    .get(&from)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| sim.refs.get(*id))
-                    .filter(|p| p.sig == *b"REFR" && sim.forms.sig(p.base).is_some_and(|s| CHURCH_SIGS.contains(&&s)))
-                    .map(|p| (p.base, p.pos, p.rot))
-                    .collect();
-                let cell = shell;
-                let copied = crate::script::with_world(rt, &mut sim, |rt| {
-                    pieces.iter().filter_map(|(base, pos, rot)| rt.game.place_for_test_room_rotated(*base, cell, *pos, *rot).ok()).collect::<Vec<_>>()
+                let jobs = plan_hall(&sim, from);
+                info!("test room: building the hall: {} piece(s)", jobs.len());
+                r.church.clear();
+                r.labels.clear();
+                r.stations.clear();
+                r.lockers.clear();
+                r.filled = false;
+                r.built = 0;
+                r.total = jobs.len();
+                r.queue = jobs.into();
+            }
+        }
+    }
+    // Church mode: the page is shown on the display counters, queued behind the hall.
+    if church_mode {
+        if let Some((filter, page)) = r.pending.take() {
+            let (items, total) = page_items(&sim, &filter, page, SHOWN);
+            let pages = total.div_ceil(SHOWN).max(1);
+            r.page_bases = items.clone();
+            let gone = std::mem::take(&mut r.placed);
+            r.queue.push_back(Job::Clear(gone));
+            for (i, base) in items.into_iter().enumerate() {
+                r.queue.push_back(Job::Place { base, pos: shown_spot(i), rot: [0.0, 0.0, 0.0], role: Role::Shown, label: None });
+            }
+            r.total += SHOWN.min(total);
+            r.out.push(format!("Test room: page {page} of {pages} on the display counters ({total} in all; testroom <kind> <page> for more)"));
+        }
+    }
+    if !r.queue.is_empty() {
+        let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+        let n = if r.instant { r.queue.len() } else { PER_FRAME };
+        let jobs: Vec<Job> = (0..n).filter_map(|_| r.queue.pop_front()).collect();
+        let cell = shell;
+        let made = crate::script::with_world(rt, &mut sim, |rt| run_jobs(rt, cell, jobs));
+        for (id, role, label) in made {
+            if let Some(l) = label {
+                r.labels.insert(id.0, l);
+            }
+            match role {
+                Role::Building => r.church.push(id),
+                Role::Station(s) => {
+                    r.stations.insert(id.0, s);
+                    r.church.push(id);
+                }
+                Role::Locker(k) => {
+                    r.lockers.push((id, k));
+                    r.church.push(id);
+                }
+                Role::Shown => r.placed.push(id),
+            }
+            r.built += 1;
+        }
+        // Lockers filled once all of them stand.
+        if r.queue.is_empty() && !r.lockers.is_empty() && !r.filled {
+            r.filled = true;
+            let lockers = r.lockers.clone();
+            let fills: Vec<(FormId, Vec<FormId>)> = lockers.iter().map(|(id, k)| (*id, page_items(&sim, &Filter::word(KINDS[*k].0).expect("known kind"), 1, usize::MAX).0)).collect();
+            let given = crate::script::with_world(rt, &mut sim, |rt| fills.iter().map(|(id, items)| items.iter().filter(|i| rt.game.world.add_item(*id, **i, 1).is_ok()).count()).sum::<usize>());
+            info!("test room: lockers filled: {given} item(s) in {}", lockers.len());
+        }
+        let step = (r.total / 10).max(1);
+        if r.queue.is_empty() || r.built / step != r.shown_step {
+            r.shown_step = r.built / step;
+            let text = if r.queue.is_empty() { "Test room ready".to_string() } else { format!("Test room: building {}/{}", r.built, r.total) };
+            if let Some(m) = corner.as_deref_mut() {
+                m.push(crate::script_events::Note { text: text.clone(), icon: None, seconds: Some(1.0) });
+            }
+            if r.queue.is_empty() {
+                info!("test room: the hall is up: {} piece(s), {} station(s), {} locker(s), {} shown", r.church.len(), r.stations.len(), r.lockers.len(), r.placed.len());
+                r.out.push("Test room ready".into());
+                r.instant = false;
+            }
+        }
+    }
+    // A station used: an actor spawned on the range, or the spawned ones taken away.
+    if let Some(s) = r.station_pressed.take() {
+        let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+        match s {
+            Station::RemoveActors => {
+                let gone = std::mem::take(&mut r.actors);
+                let n = gone.len();
+                crate::script::with_world(rt, &mut sim, |rt| {
+                    for g in gone {
+                        let _ = rt.game.world.set_enabled(g, false);
+                    }
                 });
-                info!("test room: the church's building copied into the room: {} of {} piece(s)", copied.len(), pieces.len());
-                r.out.push(format!("Test room: the church is up ({} pieces)", copied.len()));
-                r.church = copied;
+                msg(&mut corner, format!("{n} spawned actor(s) removed"));
+            }
+            Station::SpawnNpc | Station::SpawnCreature => {
+                let sig: &[u8; 4] = if s == Station::SpawnNpc { b"NPC_" } else { b"CREA" };
+                let list = actor_list(&sim, sig);
+                let at_n = if s == Station::SpawnNpc { r.next_npc } else { r.next_creature } % list.len().max(1);
+                if let Some(base) = list.get(at_n).copied() {
+                    if s == Station::SpawnNpc {
+                        r.next_npc = at_n + 1;
+                    } else {
+                        r.next_creature = at_n + 1;
+                    }
+                    let i = r.actors.len();
+                    let at = [RANGE_X - 250.0, ((i % 5) as f32 - 2.0) * 120.0, FLOOR_Z + 16.0];
+                    let cell = shell;
+                    let made = crate::script::with_world(rt, &mut sim, |rt| rt.game.place_for_test_room(base, cell, at, -std::f32::consts::FRAC_PI_2).ok());
+                    let name = sim.forms.bases.get(&base).and_then(|b| b.name.clone()).unwrap_or_else(|| format!("{base}"));
+                    if let Some(id) = made {
+                        r.actors.push(id);
+                        msg(&mut corner, format!("Spawned {name} ({} of {})", at_n + 1, list.len()));
+                    }
+                }
             }
         }
     }
@@ -379,7 +688,7 @@ fn room(
     let Some((filter, page)) = r.pending.clone() else { return };
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     r.pending = None;
-    let (items, total) = page_items(&sim, &filter, page);
+    let (items, total) = page_items(&sim, &filter, page, PAGE);
     r.page_bases = items.clone();
     let gone = std::mem::take(&mut r.placed);
     let (placed, failed) = crate::script::with_world(rt, &mut sim, |rt| {
@@ -448,6 +757,33 @@ mod tests {
         // The next row is one gap further.
         let c = spot([0.0, 0.0, 0.0], 0.0, ROW);
         assert!((c[1] - AHEAD - GAP).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_hall_keeps_the_building_and_drops_the_clutter() {
+        assert!(keep_piece(b"STAT", "DLC04CathedralIntWalls01"));
+        assert!(keep_piece(b"STAT", "FXLightBeam02"));
+        assert!(keep_piece(b"STAT", "DLC04Altar01"));
+        assert!(keep_piece(b"LIGH", "IndLightAmbWarm"));
+        assert!(!keep_piece(b"STAT", "DLC04Pew01STATIC"));
+        assert!(!keep_piece(b"STAT", "RockCanyonRubblePile05rad287"));
+        assert!(!keep_piece(b"STAT", "COCMarkerHeading"));
+        assert!(!keep_piece(b"CONT", "DLC04CathedralChest"));
+        assert_eq!(Ask::parse("instant").unwrap(), Ask::Instant);
+    }
+
+    #[test]
+    fn shown_items_sit_over_their_counters() {
+        for i in 0..SHOWN {
+            let s = shown_spot(i);
+            let c = counter_x(i / ON_COUNTER);
+            assert!((s[0] - c).abs() <= 60.0 + 1e-3, "item {i} at {s:?}, counter at {c}");
+            assert!(s[2] > FLOOR_Z);
+        }
+        // Every locker kind is a word `testroom` knows.
+        for (word, _) in KINDS {
+            assert!(Filter::word(word).is_some(), "{word}");
+        }
     }
 
     #[test]
