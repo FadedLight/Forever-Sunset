@@ -176,7 +176,14 @@ pub struct PsHid {
     rx: Mutex<Receiver<PadMessage>>,
     pad: Option<Entity>,
     last: PadState,
+    /// An Xbox pad was seen (DS4Windows' stand-in for this same pad) and this reader
+    /// stood aside; logged once.
+    stood_aside: bool,
 }
+
+/// Microsoft's USB vendor id: the Xbox 360 pad DS4Windows makes in the PlayStation pad's
+/// place reports it [hypothesis: DS4Windows emulates an Xbox 360 controller through ViGEm].
+const MICROSOFT: u16 = 0x045E;
 
 pub struct PsHidPlugin;
 
@@ -191,7 +198,7 @@ impl Plugin for PsHidPlugin {
             warn!("ps pad: the reader thread did not start: {e}");
             return;
         }
-        app.insert_resource(PsHid { rx: Mutex::new(rx), pad: None, last: PadState::default() })
+        app.insert_resource(PsHid { rx: Mutex::new(rx), pad: None, last: PadState::default(), stood_aside: false })
             .add_systems(PreUpdate, forward.before(bevy::input::InputSystems));
     }
 }
@@ -264,7 +271,15 @@ fn reader(tx: std::sync::mpsc::Sender<PadMessage>) {
 }
 
 /// The thread's news as Bevy's raw gamepad messages, for a gamepad entity of its own.
-fn forward(mut hid: ResMut<PsHid>, mut commands: Commands, mut raw: MessageWriter<RawGamepadEvent>) {
+fn forward(mut hid: ResMut<PsHid>, mut commands: Commands, mut raw: MessageWriter<RawGamepadEvent>, mut connections: MessageWriter<GamepadConnectionEvent>, pads: Query<(Entity, &Gamepad)>) {
+    // With DS4Windows running the same pad also arrives as an Xbox pad: every press would
+    // count twice (a tap of L3 toggling twice), so this reader stands aside.
+    let own = hid.pad;
+    let xbox = pads.iter().any(|(e, g)| Some(e) != own && g.vendor_id() == Some(MICROSOFT));
+    if xbox && !hid.stood_aside {
+        info!("ps pad: an Xbox pad is connected (DS4Windows?): the direct reader stands aside");
+    }
+    hid.stood_aside = xbox;
     let msgs: Vec<PadMessage> = match hid.rx.lock() {
         Ok(rx) => rx.try_iter().collect(),
         Err(_) => return,
@@ -275,15 +290,27 @@ fn forward(mut hid: ResMut<PsHid>, mut commands: Commands, mut raw: MessageWrite
                 let e = commands.spawn_empty().id();
                 hid.pad = Some(e);
                 hid.last = PadState::default();
-                raw.write(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Connected { name, vendor_id: Some(SONY), product_id: Some(product) })));
+                // Bevy makes the gamepad (its Gamepad component) from the connection
+                // message of its own, as bevy_gilrs sends it beside the raw one; without
+                // it every button and stick below was dropped [observed: Light's log
+                // nvforever-20261205-032922-2416.log, reports read, no input seen].
+                let event = GamepadConnectionEvent::new(e, GamepadConnection::Connected { name, vendor_id: Some(SONY), product_id: Some(product) });
+                raw.write(RawGamepadEvent::Connection(event.clone()));
+                connections.write(event);
+                info!("ps pad: gamepad {e} made for it");
             }
             PadMessage::Disconnected => {
                 if let Some(e) = hid.pad.take() {
-                    raw.write(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
+                    let event = GamepadConnectionEvent::new(e, GamepadConnection::Disconnected);
+                    raw.write(RawGamepadEvent::Connection(event.clone()));
+                    connections.write(event);
                 }
             }
             PadMessage::State(s) => {
                 let Some(gamepad) = hid.pad else { continue };
+                if xbox {
+                    continue;
+                }
                 let last = hid.last;
                 for (i, b) in BUTTONS.iter().enumerate() {
                     if s.buttons[i] != last.buttons[i] {

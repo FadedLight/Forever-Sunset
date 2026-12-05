@@ -130,7 +130,18 @@ pub struct TestRoom {
     page_bases: Vec<FormId>,
     /// The actors summoned now.
     actors: Vec<FormId>,
+    /// Where a travel into the room was sent to, and the frames waited for the player to
+    /// stand there: nothing is laid out until then (a save already in the void cell sat
+    /// far from the church and the room was built where the player stood [observed:
+    /// Light's log 2026-12-05, the start at (3319, 2218, 7150), the church's marker at
+    /// (-1044, 2, 2048)]).
+    going: Option<([f32; 3], u32)>,
 }
+
+/// Feet nearer than this to where the travel went count as arrived.
+const ARRIVED_WITHIN: f32 = 512.0;
+/// Frames waited for the travel before laying out wherever the player is.
+const ARRIVE_FRAMES: u32 = 600;
 
 /// The building copied into the void room: Point Lookout's Ark & Dove Cathedral
 /// [observed: `fnvtool world cells` over Light's load order, 2026-12-04: 468 references;
@@ -199,6 +210,11 @@ pub fn spot(feet: [f32; 3], heading: f32, i: usize) -> [f32; 3] {
     [feet[0] + fx * ahead + rx * side, feet[1] + fy * ahead + ry * side, feet[2] + 8.0]
 }
 
+/// Horizontal distance between two points.
+fn flat_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
 #[allow(clippy::too_many_arguments)]
 fn room(
     mut r: ResMut<TestRoom>,
@@ -233,16 +249,21 @@ fn room(
             }
             Ask::Go { filter, page } => {
                 if let (Some(cell), Some(name)) = (shell, shell_name.as_deref()) {
-                    if loc.as_deref().and_then(|l| l.interior) != Some(cell.0) {
-                        // In church mode the player arrives where the church's door or
-                        // marker stands, inside the copied building.
-                        let arrive_in = if church_mode { church.unwrap_or(cell) } else { cell };
-                        let Some(at) = crate::player::safe::cell_spot(sim.refs, arrive_in.0) else {
-                            r.out.push(format!("Test room: {name} has no marker or door to arrive at"));
-                            continue;
-                        };
+                    // In church mode the player arrives where the church's marker or door
+                    // stands, inside the copied building: also when already in the void
+                    // cell but somewhere else in it.
+                    let arrive_in = if church_mode { church.unwrap_or(cell) } else { cell };
+                    let Some(at) = crate::player::safe::cell_spot(sim.refs, arrive_in.0) else {
+                        r.out.push(format!("Test room: {name} has no marker or door to arrive at"));
+                        continue;
+                    };
+                    let in_cell = loc.as_deref().and_then(|l| l.interior) == Some(cell.0);
+                    let far = player.as_deref().is_none_or(|p| flat_dist(p.feet, at.feet) > ARRIVED_WITHIN);
+                    if !in_cell || (church_mode && far) {
                         travel.write(crate::loading::TravelRequest(crate::Travel { world: None, interior: Some(cell.0), feet: at.feet, heading_deg: at.heading.to_degrees(), pitch_deg: None }));
+                        info!("test room: travel to {name} at ({:.0}, {:.0}, {:.0})", at.feet[0], at.feet[1], at.feet[2]);
                         r.out.push(format!("Test room: going to {name}"));
+                        r.going = Some((at.feet, 0));
                     }
                 }
                 r.pending = Some((filter, page));
@@ -281,6 +302,18 @@ fn room(
         return;
     }
     let Some(p) = player.as_deref() else { return };
+    // A travel sent: wait until the player stands where it went (it goes out a frame or two
+    // later, under a loading screen), or give up waiting and lay out where they are.
+    if let Some((to, waited)) = r.going {
+        if flat_dist(p.feet, to) > ARRIVED_WITHIN && waited < ARRIVE_FRAMES {
+            r.going = Some((to, waited + 1));
+            return;
+        }
+        if waited >= ARRIVE_FRAMES {
+            warn!("test room: the player never reached ({:.0}, {:.0}, {:.0}); laying out at ({:.0}, {:.0}, {:.0})", to[0], to[1], to[2], p.feet[0], p.feet[1], p.feet[2]);
+        }
+        r.going = None;
+    }
     let (feet, heading) = (p.feet, p.heading);
     // Church mode: the church's building copied into the void room, once per arrival
     // (a loaded save drops the copies; they are made again).
