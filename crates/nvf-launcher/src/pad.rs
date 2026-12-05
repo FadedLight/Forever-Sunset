@@ -50,12 +50,13 @@ impl Pad {
     }
 }
 
-/// The first connected pad's buttons, or `None` with no pad.
+/// The buttons of the pad in XInput slot `slot` (0 to 3), or of the first connected one;
+/// `None` with no such pad.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub fn read() -> Option<u32> {
+pub fn read(slot: Option<u32>) -> Option<u32> {
     use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
-    (0..4).find_map(|i| {
+    (0..4).filter(|i| slot.is_none_or(|s| s == *i)).find_map(|i| {
         // SAFETY: XINPUT_STATE is plain integers, so zero is a value of it.
         let mut s: XINPUT_STATE = unsafe { std::mem::zeroed() };
         // SAFETY: `s` is a live XINPUT_STATE the call writes into.
@@ -74,7 +75,7 @@ pub fn read() -> Option<u32> {
 }
 
 #[cfg(not(windows))]
-pub fn read() -> Option<u32> {
+pub fn read(_slot: Option<u32>) -> Option<u32> {
     None
 }
 

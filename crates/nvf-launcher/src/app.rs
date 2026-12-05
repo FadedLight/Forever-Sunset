@@ -184,6 +184,41 @@ struct NewestSave {
     shot: Option<Arc<[u8]>>,
 }
 
+/// Which controller drives the launcher.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PadPick {
+    Any,
+    /// XInput's slot, 0 to 3.
+    Slot(u32),
+    /// Mouse and keyboard only.
+    Off,
+}
+
+impl PadPick {
+    fn read(s: &str) -> PadPick {
+        match s.trim() {
+            "off" => PadPick::Off,
+            n => n.parse::<u32>().ok().filter(|n| (1..=4).contains(n)).map_or(PadPick::Any, |n| PadPick::Slot(n - 1)),
+        }
+    }
+
+    fn stored(self) -> String {
+        match self {
+            PadPick::Any => "auto".into(),
+            PadPick::Slot(s) => (s + 1).to_string(),
+            PadPick::Off => "off".into(),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            PadPick::Any => "Any controller".into(),
+            PadPick::Slot(s) => format!("Controller {}", s + 1),
+            PadPick::Off => "Mouse and keyboard only".into(),
+        }
+    }
+}
+
 /// A row of the Settings page, and why it is greyed if it is.
 type Tile = (Row, Option<String>);
 
@@ -222,6 +257,9 @@ pub struct App {
     full: bool,
     /// The kept choice, applied on the first frame.
     full_at_start: bool,
+    /// The controller chosen in the top bar, kept as `[Launcher]` `Input`. The mouse and
+    /// keyboard work whatever it is.
+    input_pick: PadPick,
     /// The start card's Custom… window, open while `Some`: the quest and film as typed there,
     /// put into the NVForever.ini card's start by its OK (#4288, #4313).
     start_custom: Option<crate::start::Fields>,
@@ -594,6 +632,7 @@ impl App {
             pad_look: 0.0,
             full: false,
             full_at_start: false,
+            input_pick: PadPick::Any,
             start_custom: None,
             mods: None,
             mods_dirty: false,
@@ -731,6 +770,7 @@ impl App {
         };
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
+        app.input_pick = ini_get(&app.ini_text, LAUNCHER, "Input").map_or(PadPick::Any, |s| PadPick::read(&s));
         app.full_at_start = ini_get(&app.ini_text, LAUNCHER, "FullScreen").is_some_and(|s| s == "1");
         app.bar_h = ini_get(&app.ini_text, LAUNCHER, "BottomBar").and_then(|s| s.parse::<f32>().ok()).unwrap_or(56.0).clamp(48.0, 160.0);
         if app.page == Page::Mods {
@@ -1673,6 +1713,22 @@ impl App {
                             launch::open_folder(&h.root);
                         }
                     }
+                    let mut pick = self.input_pick;
+                    egui::ComboBox::from_id_salt("input-device").selected_text(pick.label()).show_ui(ui, |ui| {
+                        // Looked up only while the list is open.
+                        let was = pick;
+                        let slots = (0..4).filter(move |s| crate::pad::read(Some(*s)).is_some() || was == PadPick::Slot(*s)).map(PadPick::Slot);
+                        for p in std::iter::once(PadPick::Any).chain(slots).chain([PadPick::Off]) {
+                            ui.selectable_value(&mut pick, p, p.label());
+                        }
+                    });
+                    ui.label(RichText::new("Input").small().color(WEAK)).on_hover_text("The mouse and keyboard always work.");
+                    if pick != self.input_pick {
+                        self.input_pick = pick;
+                        self.pad_on = false;
+                        self.pad_look = 0.0;
+                        self.set_launcher_key("Input", &pick.stored());
+                    }
                     if ui.button(if self.full { "Exit full screen" } else { "Full screen" }).on_hover_text("F11, or View on a controller").clicked() {
                         let ctx = ui.ctx().clone();
                         self.set_full(&ctx, !self.full);
@@ -1730,11 +1786,19 @@ impl App {
     fn read_pad(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         use crate::pad;
         let now = ctx.input(|i| i.time);
+        let slot = match self.input_pick {
+            PadPick::Off => {
+                self.pad_on = false;
+                return;
+            }
+            PadPick::Any => None,
+            PadPick::Slot(s) => Some(s),
+        };
         // With no pad, look once a second: asking an empty XInput slot is slow.
         if !self.pad_on && now < self.pad_look {
             return;
         }
-        let down = pad::read();
+        let down = pad::read(slot);
         self.pad_on = down.is_some();
         let Some(down) = down else {
             self.pad_look = now + 1.0;
