@@ -35,6 +35,8 @@ struct Defaults {
 /// A ratio to NVR's default is held to this range, so one extreme preset value cannot
 /// blow the picture out or switch an effect off [engineering choice].
 const RATIO_RANGE: (f32, f32) = (0.25, 3.0);
+/// The most NVR's bloom ratio scales the game's glows and our bloom pass by.
+const BLOOM_RATIO_CAP: f32 = 1.5;
 
 /// The look read from the NVR settings; all ratios are 1 without them.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
@@ -390,7 +392,9 @@ fn apply(
     let strength = strength.as_deref().copied().unwrap_or_default();
     let (bloom_strength, sharpen_strength) = (strength.bloom.clamp(0.0, crate::post::STRENGTH_MAX), strength.sharpen.clamp(0.0, crate::post::STRENGTH_MAX));
     let (day, interior) = sky.as_deref().map_or((1.0, false), |s| (smoothstep(-2.0, 3.0, s.sun_elevation()), s.interior.is_some()));
-    let ratio = look.bloom_now(day, interior);
+    // Both glows scaled by NVR's night x3 gave wide halos round lamps in Megaton at night
+    // [observed: Light, 2026-12-05]; held to x1.5.
+    let ratio = look.bloom_now(day, interior).min(BLOOM_RATIO_CAP);
     // `image_space_glow` writes the strength afresh every frame it has the sky (and only
     // then), so it is scaled once per frame on top of that, never twice.
     if sky.is_some() {
