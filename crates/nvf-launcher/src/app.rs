@@ -1548,7 +1548,7 @@ impl eframe::App for App {
         }
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
-            _ => crate::fork::app_name().into(),
+            _ => "NV Forever - Nuclear Sunset".into(),
         };
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         let ctx = &ui.ctx().clone();
@@ -1717,7 +1717,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(44.0)));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
-                    ui.label(RichText::new(crate::fork::app_name()).font(crate::fonts::title(22.0)).color(GOLD));
+                    ui.label(RichText::new("NV Forever - Nuclear Sunset").font(crate::fonts::title(22.0)).color(GOLD));
                     ui.label(RichText::new("Launcher").small().color(WEAK));
                 });
                 self.countdown(ui);
