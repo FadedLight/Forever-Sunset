@@ -483,6 +483,13 @@ impl App {
             if let Some(t) = &self.dash.tab {
                 ui.label(head(&t.to_uppercase(), 20.0, ink_c));
             }
+            if BLADES[self.dash.blade] == "MODLIST" {
+                let now = self.saved_mo2().map_or("Playing now: no modlist (the game folder alone)".to_string(), |(_, c)| {
+                    format!("Playing now: {}  /  {}", c.instance.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), c.profile)
+                });
+                ui.label(head(&now, 20.0, ink_c));
+                ui.add_space(6.0);
+            }
             egui::ScrollArea::vertical().id_salt(("dash", self.dash.blade, self.dash.tab.clone())).auto_shrink([false, false]).show(ui, |ui| {
                 let gap = 12.0;
                 ui.spacing_mut().item_spacing = Vec2::splat(gap);
@@ -502,10 +509,20 @@ impl App {
                                 act = Some(it.act.clone());
                             }
                             let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                            p.rect_filled(rect, CornerRadius::same(3), if sel { ink_c } else { plate });
-                            p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(if it.on { 3.0 } else { 1.0 }, if it.on { ink_c } else { dim }), StrokeKind::Inside);
-                            let (ink, soft) = if sel { (back, back) } else { (ink_c, dim) };
-                            p.text(rect.left_top() + Vec2::new(14.0, 10.0), egui::Align2::LEFT_TOP, &it.title, crate::fonts::title(if list { 18.0 } else { 22.0 }), ink);
+                            let used = plate.lerp_to_gamma(ink_c, 0.25);
+                            p.rect_filled(rect, CornerRadius::same(3), if sel { ink_c } else if it.on { used } else { plate });
+                            p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(if it.on { 4.0 } else { 1.0 }, if it.on { ink_c } else { dim }), StrokeKind::Inside);
+                            let (ink, soft) = if sel { (back, back) } else if it.on { (ink_c, ink_c) } else { (ink_c, dim) };
+                            // A long name takes a second line on a tile.
+                            let title = p.layout(it.title.clone(), crate::fonts::title(18.0), ink, if list { f32::INFINITY } else { width - 28.0 });
+                            let below = if list { 36.0 } else { 14.0 + title.size().y };
+                            p.galley(rect.left_top() + Vec2::new(14.0, 10.0), title, ink);
+                            // The one in use says so, whether or not the cursor is on it.
+                            if it.on && !list {
+                                let badge = egui::Rect::from_min_size(rect.left_bottom() + Vec2::new(14.0, -34.0), Vec2::new(86.0, 24.0));
+                                p.rect_filled(badge, CornerRadius::same(2), if sel { back } else { ink_c });
+                                p.text(badge.center(), egui::Align2::CENTER_CENTER, "ACTIVE", crate::fonts::title(14.0), if sel { ink_c } else { back });
+                            }
                             let value = match &it.act {
                                 Act::Setting(key) => self.rows.iter().find(|r| &r.key == key).map(|r| format!("<  {}  >", self.dash_value(r))),
                                 _ => None,
@@ -516,7 +533,7 @@ impl App {
                             }
                             let wrap = (width - 28.0 - value_w).max(60.0);
                             let words = p.layout(it.sub.clone(), FontId::proportional(13.0), soft, wrap);
-                            p.with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect())).galley(rect.left_top() + Vec2::new(14.0, if list { 36.0 } else { 46.0 }), words, soft);
+                            p.with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect())).galley(rect.left_top() + Vec2::new(14.0, below), words, soft);
                         }
                     });
                 }
