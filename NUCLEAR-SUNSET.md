@@ -124,6 +124,9 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
   **Brightness** and **Warmth** sliders, each neutral at its middle (so a fresh install
   changes nothing), applied last so the glow is graded with the picture. Not in the original.
   Not yet checked in game.
+- **Rain effects**: the lens rain and Wet World only ran for weathers with a precipitation
+  model, and none of the game's weathers has one, so they never showed. They now follow the
+  weather's Rainy flag. No 3D falling drops yet. Not yet checked in game.
 
 **2026-12-05, `ns-2026.12.05`** (full notes on the release page)
 - **Controller**: tap L3 sprints and keeps sprinting until forward is released, you crouch,
