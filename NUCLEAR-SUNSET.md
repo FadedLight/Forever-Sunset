@@ -92,6 +92,26 @@ The **Input** list at the top picks which controller drives the launcher, or non
 keyboard always work.
 Without Steam, the launcher reads Xbox pads and anything DS4Windows presents as one.
 
+## Linux (experimental)
+
+Each release can carry `NVForever-ns-<date>-x86_64-unknown-linux-gnu.tar.gz`: the same programs
+as the Windows zip, built by GitHub Actions from this branch (the `ns-linux` workflow), plus
+`Play Nuclear Sunset.sh`. It needs glibc 2.39 or newer (the build stops if a program asks for
+more). It has **not been run on Linux by the fork's owner**: the build checks only that it
+links and that the glibc floor holds. NVForever reads your Nuclear Sunset folders directly
+(`--mo2` and `--profile`); nothing runs under Wine or Proton, and MO2 does not need to be open.
+Mod Organizer 2 itself does not run on Linux natively, so you need the installed Nuclear
+Sunset folder (for example made with Wabbajack through Proton) where Linux can read it.
+
+1. Unpack the archive to a folder of its own, not inside the game or MO2 folder.
+2. Open `Play Nuclear Sunset.sh` and set `MO2` (the folder with `ModOrganizer.exe`) and
+   `PROFILE` (the profile as MO2 shows it), or set them in the environment.
+3. Run `./"Play Nuclear Sunset.sh"`. Add `--console` to see the log in the terminal.
+
+Graphics use Vulkan, the usual graphics API on Linux. NVForever's own home, with `NVForever.ini`
+and the `logs` folder, is `~/.local/share/nvforever` (or `$XDG_DATA_HOME/nvforever`, or the
+folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` folder.
+
 ## Changelog
 
 **2026-12-05, `ns-2026.12.05`** (full notes on the release page)
@@ -454,3 +474,7 @@ cargo build --release -p nvforever
 Run with the modlist: `nvforever --data "<Stock New Vegas>\Data" --mo2 "<MO2 instance>" --profile "<profile>"`
 (plus the release's `--esm-schema`/`--nif-schema` folders). NVForever never writes into the
 game folder or `Documents\My Games\FalloutNV`.
+
+The Windows zip is packed on the owner's PC with `tools\nuclear-sunset\package.ps1`. The Linux
+archive is built by GitHub Actions: push a tag `ns-linux-<date>` (the date must equal
+`fork::BUILD`), download the workflow's artifact, check it and attach it to the release.
