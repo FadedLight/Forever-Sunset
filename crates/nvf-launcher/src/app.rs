@@ -184,6 +184,8 @@ struct NewestSave {
     shot: Option<Arc<[u8]>>,
 }
 
+mod dash;
+
 /// Which controller drives the launcher.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PadPick {
@@ -260,6 +262,7 @@ pub struct App {
     /// The controller chosen in the top bar, kept as `[Launcher]` `Input`. The mouse and
     /// keyboard work whatever it is.
     input_pick: PadPick,
+    dash: dash::Dash,
     /// The start card's Custom… window, open while `Some`: the quest and film as typed there,
     /// put into the NVForever.ini card's start by its OK (#4288, #4313).
     start_custom: Option<crate::start::Fields>,
@@ -633,6 +636,7 @@ impl App {
             full: false,
             full_at_start: false,
             input_pick: PadPick::Any,
+            dash: Default::default(),
             start_custom: None,
             mods: None,
             mods_dirty: false,
@@ -759,6 +763,11 @@ impl App {
                 app.dlss_licence = true;
                 app.tab = app.tabs.iter().position(|t| t == "Graphics").unwrap_or(0);
                 Page::Settings
+            }
+            // Test aid: `dash:<blade>`: the dashboard, in a window.
+            Ok(p) if p.starts_with("dash:") => {
+                app.dash.open_at(&p["dash:".len()..]);
+                Page::Home
             }
             // `settings:<tab>`: that tab of the Settings page.
             Ok(p) if p.starts_with("settings:") => {
@@ -1534,7 +1543,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.pad_on {
             egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
-                ui.label(RichText::new("Controller:  stick / D-pad move   ·   A choose   ·   B back   ·   LB / RB page   ·   LT / RT settings tab   ·   View full screen").small().color(WEAK));
+                ui.label(RichText::new("Controller: press any button for the controller dashboard").small().color(WEAK));
             });
         }
         let title = match &self.profile_pick {
@@ -1566,6 +1575,11 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(50));
         } else if running {
             ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        if (self.full && !self.dash.off) || self.dash.forced {
+            self.dashboard(ui, running);
+            self.test_shot(ctx);
+            return;
         }
         self.top_bar(ui);
         self.bottom_bar(ui, ctx, running);
@@ -1775,6 +1789,8 @@ impl App {
         let height = ctx.input(|i| i.viewport().monitor_size).map_or(0.0, |s| s.y * ctx.zoom_factor());
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
         ctx.set_zoom_factor(if on { (height / 760.0).clamp(1.0, 1.8) } else { 1.0 });
+        // Full screen chosen again shows the dashboard again.
+        self.dash.off = false;
         if self.full != on {
             self.full = on;
             self.set_launcher_key("FullScreen", if on { "1" } else { "0" });
@@ -1783,7 +1799,7 @@ impl App {
 
     /// The controller as keys, only while this window has the focus and no game runs from it
     /// (a pad playing the game must not click here).
-    fn read_pad(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+    fn read_pad(&mut self, ctx: &egui::Context, input: &egui::RawInput) {
         use crate::pad;
         let now = ctx.input(|i| i.time);
         let slot = match self.input_pick {
@@ -1812,33 +1828,18 @@ impl App {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
         let hit = self.pad.pressed(down, now);
-        if hit & (pad::LB | pad::RB) != 0 {
-            const PAGES: [Page; 6] = [Page::Home, Page::Settings, Page::Mods, Page::Game, Page::Coop, Page::Benchmark];
-            let at = PAGES.iter().position(|p| *p == self.page).unwrap_or(0);
-            self.page = PAGES[(at + if hit & pad::RB != 0 { 1 } else { PAGES.len() - 1 }) % PAGES.len()];
-            self.message = None;
-            if self.page == Page::Mods {
-                self.enter_mods();
-            }
-        }
-        if hit & (pad::LT | pad::RT) != 0 && self.page == Page::Settings && !self.tabs.is_empty() {
-            let n = self.tabs.len();
-            self.tab = (self.tab + if hit & pad::RT != 0 { 1 } else { n - 1 }) % n;
-            self.find.clear();
+        if hit == 0 {
+            return;
         }
         if hit & pad::VIEW != 0 {
+            self.dash.forced = false;
             self.set_full(ctx, !self.full);
-        }
-        let focused = ctx.memory(|m| m.focused()).is_some();
-        for (bit, key) in [(pad::UP, egui::Key::ArrowUp), (pad::DOWN, egui::Key::ArrowDown), (pad::LEFT, egui::Key::ArrowLeft), (pad::RIGHT, egui::Key::ArrowRight), (pad::A, egui::Key::Enter), (pad::B, egui::Key::Escape)] {
-            if hit & bit == 0 {
-                continue;
-            }
-            // Nothing focused yet: the first move picks the first button.
-            let key = if !focused && bit & (pad::A | pad::B) == 0 { egui::Key::Tab } else { key };
-            for pressed in [true, false] {
-                input.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
-            }
+        } else if (self.full && !self.dash.off) || self.dash.forced {
+            self.dash.hits |= hit;
+        } else {
+            // The first press on the desktop pages opens the dashboard.
+            self.dash.off = false;
+            self.dash.forced = true;
         }
     }
 
@@ -1914,8 +1915,12 @@ impl App {
                             // The test room (nvf-play `test_room`): the newest save, then the
                             // church with the load order's items [design: Light, 2026-12-04].
                             if let Some(s) = self.newest.clone() {
-                                if ui.button("Open test room").on_hover_text("Loads your newest save, then goes to the test church with every item laid out").clicked() {
-                                    self.start(ctx, Start::TestRoom(s.path));
+                                if ui.button("Open test room (modded)").on_hover_text("Loads your newest save, then goes to the test church (if your mods have it) with every item laid out").clicked() {
+                                    self.start(ctx, Start::TestRoom(s.path.clone()));
+                                    ui.close();
+                                }
+                                if ui.button("Open test room (New Vegas)").on_hover_text("The same, in New Vegas's own room").clicked() {
+                                    self.start(ctx, Start::VegasRoom(s.path));
                                     ui.close();
                                 }
                             }

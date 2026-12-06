@@ -46,7 +46,7 @@ use halls::{Hall, Panel, HALLS};
 
 /// The interior the room borrows unless `testroom shell` names another.
 pub const DEFAULT_SHELL: &str = "TestDance";
-/// Set to 1, the room opens once the game can be played (the launcher's Open test room).
+/// Set to 1 (or `vegas`, [`hall_of`]), the room opens once the game can be played (the launcher's Open test room).
 /// Not passed on to the run a load starts (nvforever `handoff.rs`).
 pub const ENV: &str = "NVF_TEST_ROOM";
 
@@ -74,9 +74,11 @@ pub fn lit_as(interior: u32, room: Option<&TestRoom>, sim: Option<&SimState>) ->
 }
 
 /// The hall this load order gets, with the cell it is copied from: the first of [`HALLS`]
-/// whose cell it has.
+/// whose cell it has. [`ENV`] `vegas` (the launcher's New Vegas test room) passes over the
+/// church to New Vegas's own room.
 fn hall_of(sim: &SimState) -> Option<(&'static Hall, FormId)> {
-    HALLS.iter().find_map(|h| sim.refs.cell_edids.get(&h.cell.to_ascii_lowercase()).map(|c| (*h, *c)))
+    let skip = usize::from(std::env::var_os(ENV).is_some_and(|v| v == "vegas"));
+    HALLS.iter().skip(skip).find_map(|h| sim.refs.cell_edids.get(&h.cell.to_ascii_lowercase()).map(|c| (*h, *c)))
 }
 
 /// Where the player arrives in the hall: its own spot, else its cell's marker or door.
@@ -734,7 +736,7 @@ fn open_on_start(
     state: Option<Res<State<crate::PlayState>>>,
     mut done: Local<bool>,
 ) {
-    if *done || std::env::var_os(ENV).is_none_or(|v| v != "1") {
+    if *done || std::env::var_os(ENV).is_none_or(|v| v != "1" && v != "vegas") {
         return;
     }
     let in_game = state.as_deref().is_some_and(|s| *s.get() == crate::PlayState::Playing);

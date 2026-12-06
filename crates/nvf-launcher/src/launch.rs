@@ -46,6 +46,8 @@ pub enum Start {
     /// The newest save, then straight to the test room (`testroom`, nvf-play
     /// `test_room`; Light, 2026-12-04, an Open test room button).
     TestRoom(PathBuf),
+    /// [`Start::TestRoom`] in New Vegas's own room, whatever else the load order has.
+    VegasRoom(PathBuf),
 }
 
 impl Start {
@@ -55,7 +57,7 @@ impl Start {
             Start::Load(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
             Start::NewGame => vec!["--play".into(), "--new-game".into()],
             Start::Explorer => vec!["--explore".into()],
-            Start::TestRoom(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
+            Start::TestRoom(p) | Start::VegasRoom(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
         }
     }
 }
@@ -225,8 +227,14 @@ pub fn spawn_with(exe: &Path, start: &Start, extra: &[String], mod_layers: &[Pat
         c.arg(layer);
     }
     // The test room: the game goes there once the save is loaded (nvf-play `test_room`).
-    if matches!(start, Start::TestRoom(_)) {
-        c.env("NVF_TEST_ROOM", "1");
+    match start {
+        Start::TestRoom(_) => {
+            c.env("NVF_TEST_ROOM", "1");
+        }
+        Start::VegasRoom(_) => {
+            c.env("NVF_TEST_ROOM", "vegas");
+        }
+        _ => {}
     }
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);

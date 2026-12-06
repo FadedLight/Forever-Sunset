@@ -1,0 +1,515 @@
+//! The dashboard (Nuclear Sunset fork; Light, 2026-12-05, "sort of like the xbox 360
+//! dashboard but fallout themed"): the launcher in full screen. Blades across the top,
+//! large tiles below, and a cursor of its own, so a controller never jumps about.
+
+use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Frame, Margin, RichText, Sense, Stroke, StrokeKind, Vec2};
+
+use super::*;
+use crate::pad;
+
+const BACK: Color32 = Color32::from_rgb(0x0B, 0x08, 0x04);
+const AMBER: Color32 = Color32::from_rgb(0xFF, 0xB6, 0x42);
+const DIM: Color32 = Color32::from_rgb(0x8A, 0x63, 0x24);
+const PLATE: Color32 = Color32::from_rgb(0x1A, 0x12, 0x07);
+const LIT: Color32 = Color32::from_rgb(0xFF, 0xB6, 0x42);
+
+const BLADES: [&str; 6] = ["PLAY", "SETTINGS", "MODLIST", "MODS", "EXTRAS", "SYSTEM"];
+const COLUMNS: usize = 4;
+
+#[derive(Default)]
+pub(super) struct Dash {
+    blade: usize,
+    sel: usize,
+    /// The Settings tab opened.
+    tab: Option<String>,
+    /// The selection moved: bring it into view.
+    moved: bool,
+    /// Presses waiting for the next frame (`pad` bits).
+    pub(super) hits: u32,
+    /// Left for the desktop pages while still in full screen.
+    pub(super) off: bool,
+    /// Test aid: shown in a window too.
+    pub(super) forced: bool,
+    mods: Option<Vec<(bool, String)>>,
+}
+
+impl Dash {
+    pub(super) fn open_at(&mut self, name: &str) {
+        self.forced = true;
+        // `settings/Audio`: with that tab open.
+        let (name, tab) = name.split_once('/').map_or((name, None), |(b, t)| (b, Some(t.to_string())));
+        self.blade = BLADES.iter().position(|b| b.eq_ignore_ascii_case(name)).unwrap_or(0);
+        self.tab = tab;
+    }
+}
+
+#[derive(Clone)]
+enum Act {
+    Nothing,
+    Start(Start),
+    Coop,
+    OpenTab(String),
+    Setting(String),
+    FindModlists,
+    UseModlist(String, String),
+    ClearModlist,
+    Benchmark,
+    Url(String),
+    Folder,
+    Desktop(Page),
+    CloseOnPlay,
+    Input,
+    Window,
+    Quit,
+}
+
+struct Item {
+    title: String,
+    sub: String,
+    act: Act,
+    /// Shown in the accent: the choice in use.
+    on: bool,
+}
+
+fn item(title: impl Into<String>, sub: impl Into<String>, act: Act) -> Item {
+    Item { title: title.into(), sub: sub.into(), act, on: false }
+}
+
+/// Where the cursor goes from `at` among `n` items in `columns`.
+fn step(at: usize, n: usize, columns: usize, hit: u32) -> usize {
+    let last = n.saturating_sub(1);
+    let at = at.min(last);
+    if hit & pad::UP != 0 {
+        at.checked_sub(columns).unwrap_or(at)
+    } else if hit & pad::DOWN != 0 {
+        // A short last row is still reached.
+        if at / columns < last / columns { (at + columns).min(last) } else { at }
+    } else if columns > 1 && hit & pad::LEFT != 0 {
+        at.saturating_sub(1)
+    } else if columns > 1 && hit & pad::RIGHT != 0 {
+        (at + 1).min(last)
+    } else {
+        at
+    }
+}
+
+/// `i` moved by `by` among `n`, round the ends.
+fn turn(i: usize, n: usize, by: i32) -> usize {
+    (i as i32 + by).rem_euclid(n.max(1) as i32) as usize
+}
+
+impl App {
+    /// A row's value as words.
+    fn dash_value(&self, row: &Row) -> String {
+        let Some(v) = self.current(&row.key).or_else(|| row.default.clone()) else { return "game default".into() };
+        match &row.kind {
+            Some(kind) if menu_fits(kind, &v) => match kind {
+                menu::Kind::Switch => if v.trim() == "1" { "On" } else { "Off" }.into(),
+                menu::Kind::Slider { steps, .. } => {
+                    let f: f32 = v.trim().parse().unwrap_or(0.0);
+                    menu::Step::nearest(steps, f).map_or_else(|| format!("{:.0}%", f * 100.0), |s| s.to_string())
+                }
+                menu::Kind::List { choices } => list_choice(choices, &v).map_or(v.clone(), |c| c.label.clone()),
+            },
+            _ => {
+                if let Some(c) = self.display_choices(&row.key) {
+                    return crate::display::chosen(&row.key, &c, &v).map_or(v.clone(), |i| c[i].label.clone());
+                }
+                match Kind::of_value(&v) {
+                    Kind::Switch => if v.trim() == "1" { "On" } else { "Off" }.into(),
+                    Kind::Slider => format!("{:.0}%", v.trim().parse::<f32>().unwrap_or(0.0) * 100.0),
+                    Kind::Text => v,
+                }
+            }
+        }
+    }
+
+    /// The row's value one step along (`by` -1 or 1), or `None` when it is not changed here.
+    fn dash_next(&self, row: &Row, by: i32) -> Option<String> {
+        use crate::display;
+        if display::read_only(&row.key) || row.key == "reports-delete" || row.needs.iter().any(|r| !self.holds(r)) {
+            return None;
+        }
+        let v = self.current(&row.key).or_else(|| row.default.clone())?;
+        let part = |f: f32, d: f32| part_text((f + d * by as f32).clamp(0.0, 1.0));
+        if row.key == "resolution" {
+            let (window, full) = display::split_resolution(&v);
+            let monitor = self.current("monitor");
+            let c = display::full_choices(display::chosen_monitor(&self.monitors, monitor.as_deref()), &full);
+            let i = display::chosen("resolution", &c, &full).unwrap_or(0);
+            return c.get(turn(i, c.len(), by)).map(|c| display::join_resolution(&window, &c.stored));
+        }
+        if let Some(kind) = row.kind.as_ref().filter(|k| menu_fits(k, &v)) {
+            return match kind {
+                menu::Kind::Switch => Some(if v.trim() == "1" { "0" } else { "1" }.into()),
+                menu::Kind::Slider { min, step, .. } => {
+                    let f: f32 = v.trim().parse().unwrap_or(*min);
+                    Some(part_text(game_fit(f + step.max(0.05) * by as f32, *min, *step)))
+                }
+                menu::Kind::List { choices } => {
+                    let i = list_choice(choices, &v).and_then(|n| choices.iter().position(|c| c.name == n.name)).unwrap_or(0);
+                    choices.get(turn(i, choices.len(), by)).map(|c| with_list_choice(&v, &c.name))
+                }
+            };
+        }
+        if let Some(c) = self.display_choices(&row.key) {
+            let i = display::chosen(&row.key, &c, &v).unwrap_or(0);
+            return c.get(turn(i, c.len(), by)).map(|c| c.stored.clone());
+        }
+        if let Some(list) = self.lists.get(row.key.as_str()) {
+            let now = catalog::list_value(&row.key, &v);
+            let i = list.iter().position(|c| *c == now).unwrap_or(0);
+            return list.get(turn(i, list.len(), by)).map(|c| c.to_string());
+        }
+        match Kind::of_value(&v) {
+            Kind::Switch => Some(if v.trim() == "1" { "0" } else { "1" }.into()),
+            Kind::Slider => Some(part(v.trim().parse().unwrap_or(0.0), 0.05)),
+            Kind::Text => None,
+        }
+    }
+
+    /// Changes a row and saves it at once, unless the game is open (it would write over it).
+    fn dash_change(&mut self, key: &str, by: i32, running: bool) {
+        use crate::display;
+        let Some(row) = self.rows.iter().find(|r| r.key == key).cloned() else { return };
+        if running {
+            self.message = Some(("Close the game to change settings.".into(), true));
+            return;
+        }
+        let Some(new) = self.dash_next(&row, by) else {
+            self.message = Some((format!("{} is not changed here.", row.label), true));
+            return;
+        };
+        // As `setting_row`: a named colour writes its parts; a part moved makes it Custom.
+        if let (Some(parts), Some(rgb)) = (display::colour_parts(key), display::preset_rgb(&new)) {
+            for (k, c) in parts.into_iter().zip(rgb) {
+                self.set_edit(k, part_text(f32::from(c) / 255.0));
+            }
+        }
+        if let Some(colour) = display::colour_of_part(key) {
+            self.set_edit(colour, display::CUSTOM.to_string());
+        }
+        self.set_edit(key, new);
+        let r = self.save_settings();
+        self.after_write(r, None);
+    }
+
+    fn dash_items(&mut self, running: bool) -> Vec<Item> {
+        match BLADES[self.dash.blade] {
+            "PLAY" => {
+                let mut v = Vec::new();
+                if running {
+                    v.push(item("Running…", "the game is open", Act::Nothing));
+                    return v;
+                }
+                if let Some(s) = &self.newest {
+                    v.push(item("Continue", format!("{} · {}", s.name, s.detail), Act::Start(Start::Load(s.path.clone()))));
+                }
+                v.push(item("Main menu", "load or start a game", Act::Start(Start::MainMenu)));
+                v.push(item("New game", "straight into the opening", Act::Start(Start::NewGame)));
+                v.push(item("Co-op", "the main menu: then host or join", Act::Coop));
+                if let Some(s) = &self.newest {
+                    v.push(item("Test room (modded)", "your newest save, then the church if your mods have it", Act::Start(Start::TestRoom(s.path.clone()))));
+                    v.push(item("Test room (New Vegas)", "your newest save, then New Vegas's own room", Act::Start(Start::VegasRoom(s.path.clone()))));
+                }
+                v.push(item("Explorer", "free camera", Act::Start(Start::Explorer)));
+                v
+            }
+            "SETTINGS" => match &self.dash.tab {
+                None => self.tabs.iter().zip(&self.tab_labels).map(|(t, l)| item(l.clone(), format!("{} settings", self.rows.iter().filter(|r| &r.tab == t).count()), Act::OpenTab(t.clone()))).collect(),
+                Some(t) => self
+                    .rows
+                    .iter()
+                    .filter(|r| &r.tab == t && (!r.unlisted || self.stored.contains_key(&r.key)) && r.shown_with.as_ref().is_none_or(|rule| self.holds(rule)))
+                    .map(|r| {
+                        let why = r.needs.iter().find(|rule| !self.holds(rule)).map(|rule| format!("Greyed out: {}", rule.why));
+                        Item { title: r.label.clone(), sub: why.unwrap_or_else(|| r.note.clone()), act: Act::Setting(r.key.clone()), on: false }
+                    })
+                    .collect(),
+            },
+            "MODLIST" => {
+                let saved = self.saved_mo2();
+                let mut v = vec![item(if self.mo2_scan.is_some() { "Looking…" } else { "Find my modlists" }, "search this PC's drives", Act::FindModlists)];
+                if let Some((_, c)) = &saved {
+                    for p in &c.profiles {
+                        let on = *p == c.profile;
+                        v.push(Item { title: p.clone(), sub: if on { "the profile Play uses".into() } else { "play this profile".into() }, act: Act::UseModlist(c.instance.display().to_string(), p.clone()), on });
+                    }
+                    v.push(item("Play without a modlist", "use the game folder alone", Act::ClearModlist));
+                }
+                for c in self.mo2_found.iter().flatten() {
+                    let name = c.instance.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    v.push(item(name, c.instance.display().to_string(), Act::UseModlist(c.instance.display().to_string(), c.profile.clone())));
+                }
+                v
+            }
+            "MODS" => {
+                if self.dash.mods.is_none() {
+                    let list = self.saved_mo2().and_then(|(_, c)| fnv_install::mo2::Layout::open(&c.instance, Some(&c.profile)).ok()).and_then(|l| std::fs::read_to_string(l.profile.join("modlist.txt")).ok());
+                    self.dash.mods = Some(
+                        list.unwrap_or_default()
+                            .lines()
+                            .filter_map(|l| l.strip_prefix('+').map(|n| (true, n)).or_else(|| l.strip_prefix('-').map(|n| (false, n))))
+                            .filter(|(_, n)| !n.ends_with("_separator"))
+                            .map(|(on, n)| (on, n.to_string()))
+                            .collect(),
+                    );
+                }
+                let mut v = vec![item("Manage mods", "the desktop Mods page (mouse)", Act::Desktop(Page::Mods))];
+                v.extend(self.dash.mods.iter().flatten().map(|(on, n)| Item { title: n.clone(), sub: if *on { "On (change it in Mod Organizer 2)".into() } else { "Off".into() }, act: Act::Nothing, on: *on }));
+                v
+            }
+            "EXTRAS" => {
+                let mut v = vec![item("Benchmark", "run the benchmark scenes", Act::Benchmark), item("NVForever folder", "settings, saves, logs", Act::Folder), item("Website", news::SITE, Act::Url(news::SITE.to_string())), item("GitHub", REPO, Act::Url(REPO.to_string()))];
+                if let Some(l) = &self.latest {
+                    v.push(item(format!("Update to v{}", l.version), "on the desktop pages", Act::Desktop(Page::Home)));
+                }
+                v.push(item("News", "read it on the desktop pages", Act::Desktop(Page::Home)));
+                v.push(item("Benchmark results", "the desktop Benchmark page", Act::Desktop(Page::Benchmark)));
+                v.push(item("Folders and programs", "the desktop Game folder page", Act::Desktop(Page::Game)));
+                v
+            }
+            _ => {
+                let close = self.launcher_flag("CloseOnPlay", false);
+                vec![
+                    item("Controller", self.input_pick.label(), Act::Input),
+                    item("Close on Play", if close { "On" } else { "Off" }, Act::CloseOnPlay),
+                    item("Leave full screen", "back to the window", Act::Window),
+                    item("Desktop pages", "stay full screen, use the mouse", Act::Desktop(Page::Home)),
+                    item("Quit", "close the launcher", Act::Quit),
+                ]
+            }
+        }
+    }
+
+    fn dash_do(&mut self, ctx: &egui::Context, act: Act, running: bool) {
+        match act {
+            Act::Nothing => {}
+            Act::Start(s) => self.start(ctx, s),
+            Act::Coop => self.start_coop(ctx),
+            Act::OpenTab(t) => {
+                self.dash.tab = Some(t);
+                self.dash.sel = 0;
+                self.dash.moved = true;
+            }
+            Act::Setting(key) => self.dash_change(&key, 1, running),
+            Act::FindModlists => {
+                if self.mo2_scan.is_none() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(launch::find_modlists());
+                    });
+                    self.mo2_scan = Some(rx);
+                }
+            }
+            Act::UseModlist(dir, profile) => {
+                let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", &dir), LAUNCHER, "Mo2Profile", &profile));
+                self.after_write(r, Some("Play uses this modlist."));
+                self.mo2_edit = dir;
+                self.mo2_profile = profile;
+                self.dash.mods = None;
+            }
+            Act::ClearModlist => {
+                let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", ""), LAUNCHER, "Mo2Profile", ""));
+                self.after_write(r, Some("Mod Organizer 2 cleared."));
+                self.mo2_edit.clear();
+                self.dash.mods = None;
+            }
+            Act::Benchmark => {
+                if !running {
+                    self.start_benchmark();
+                }
+            }
+            Act::Url(u) => launch::open_url(&u),
+            Act::Folder => {
+                if let Some(h) = &self.home {
+                    launch::open_folder(&h.root);
+                }
+            }
+            Act::Desktop(page) => {
+                self.dash.off = true;
+                self.dash.forced = false;
+                self.page = page;
+                if page == Page::Mods {
+                    self.enter_mods();
+                }
+            }
+            Act::CloseOnPlay => {
+                let on = self.launcher_flag("CloseOnPlay", false);
+                self.set_launcher_key("CloseOnPlay", if on { "0" } else { "1" });
+            }
+            Act::Input => {
+                // Not Off here: a controller choosing it could not choose again.
+                let mut all = vec![PadPick::Any];
+                all.extend((0..4).filter(|s| pad::read(Some(*s)).is_some()).map(PadPick::Slot));
+                let i = all.iter().position(|p| *p == self.input_pick).unwrap_or(0);
+                self.input_pick = all[turn(i, all.len(), 1)];
+                let stored = self.input_pick.stored();
+                self.set_launcher_key("Input", &stored);
+            }
+            Act::Window => {
+                self.dash.forced = false;
+                self.set_full(ctx, false);
+            }
+            Act::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    pub(super) fn dashboard(&mut self, ui: &mut egui::Ui, running: bool) {
+        let ctx = ui.ctx().clone();
+        if let Some(found) = self.mo2_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.mo2_scan = None;
+            self.message = found.is_empty().then(|| ("No modlist found: pick the folder on the Game folder page.".to_string(), true));
+            self.mo2_found = Some(found);
+        }
+        if self.mo2_scan.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        // The keyboard drives it as the pad does.
+        let mut hit = std::mem::take(&mut self.dash.hits);
+        ctx.input_mut(|i| {
+            for (key, bit) in [(egui::Key::ArrowUp, pad::UP), (egui::Key::ArrowDown, pad::DOWN), (egui::Key::ArrowLeft, pad::LEFT), (egui::Key::ArrowRight, pad::RIGHT), (egui::Key::Enter, pad::A), (egui::Key::Escape, pad::B), (egui::Key::PageUp, pad::LB), (egui::Key::PageDown, pad::RB)] {
+                if i.consume_key(egui::Modifiers::NONE, key) {
+                    hit |= bit;
+                }
+            }
+        });
+        if hit & (pad::LB | pad::RB) != 0 {
+            self.dash.blade = turn(self.dash.blade, BLADES.len(), if hit & pad::RB != 0 { 1 } else { -1 });
+            self.dash.tab = None;
+            self.dash.sel = 0;
+            self.dash.moved = true;
+            self.dash.mods = None;
+            self.message = None;
+        }
+        if hit & pad::B != 0 {
+            if let Some(t) = self.dash.tab.take() {
+                self.dash.sel = self.tabs.iter().position(|x| *x == t).unwrap_or(0);
+            } else {
+                self.dash.sel = 0;
+                self.dash.blade = 0;
+            }
+            self.dash.moved = true;
+        }
+        let list = self.dash.tab.is_some() || BLADES[self.dash.blade] == "MODS";
+        let columns = if list { 1 } else { COLUMNS };
+        let mut items = self.dash_items(running);
+        let at = step(self.dash.sel, items.len(), columns, hit);
+        self.dash.moved |= at != self.dash.sel;
+        self.dash.sel = at;
+        let mut act = None;
+        if let Some(Item { act: Act::Setting(key), .. }) = items.get(self.dash.sel) {
+            if hit & (pad::LEFT | pad::RIGHT) != 0 {
+                let key = key.clone();
+                self.dash_change(&key, if hit & pad::RIGHT != 0 { 1 } else { -1 }, running);
+                items = self.dash_items(running);
+            }
+        }
+        if hit & pad::A != 0 {
+            act = items.get(self.dash.sel).map(|i| i.act.clone());
+        }
+
+        let head = |text: &str, size: f32, color| RichText::new(text).font(crate::fonts::title(size)).color(color);
+        egui::Panel::top("dash-top").frame(Frame::new().fill(BACK).inner_margin(Margin::symmetric(32, 14))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(head("NUCLEAR SUNSET", 30.0, AMBER));
+                ui.label(RichText::new(format!("NVForever v{}", version())).monospace().color(DIM));
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                for (i, name) in BLADES.iter().enumerate() {
+                    let on = i == self.dash.blade;
+                    let b = egui::Button::new(head(name, if on { 22.0 } else { 18.0 }, if on { BACK } else { AMBER })).fill(if on { LIT } else { BACK }).stroke(Stroke::new(1.0, DIM)).min_size(Vec2::new(130.0, 40.0));
+                    if ui.add(b).clicked() {
+                        self.dash.blade = i;
+                        self.dash.tab = None;
+                        self.dash.sel = 0;
+                        self.dash.moved = true;
+                        self.dash.mods = None;
+                    }
+                }
+            });
+        });
+        egui::Panel::bottom("dash-foot").frame(Frame::new().fill(BACK).inner_margin(Margin::symmetric(32, 10))).show(ui, |ui| {
+            if let Some((m, bad)) = &self.message {
+                ui.label(RichText::new(m).color(if *bad { BAD } else { GOOD }));
+            }
+            let change = if self.dash.tab.is_some() { "   ◀ ▶ change" } else { "" };
+            ui.label(RichText::new(format!("A select   B back   LB / RB blade{change}   View leave full screen")).monospace().color(DIM));
+        });
+        let moved = std::mem::take(&mut self.dash.moved);
+        egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::symmetric(32, 8))).show(ui, |ui| {
+            if let Some(t) = &self.dash.tab {
+                ui.label(head(&t.to_uppercase(), 20.0, AMBER));
+            }
+            egui::ScrollArea::vertical().id_salt(("dash", self.dash.blade, self.dash.tab.clone())).auto_shrink([false, false]).show(ui, |ui| {
+                let gap = 12.0;
+                ui.spacing_mut().item_spacing = Vec2::splat(gap);
+                let width = ((ui.available_width() - gap * (columns - 1) as f32 - 12.0) / columns as f32).max(100.0);
+                let height = if list { 62.0 } else { 120.0 };
+                for (row, line) in items.chunks(columns).enumerate() {
+                    ui.horizontal(|ui| {
+                        for (col, it) in line.iter().enumerate() {
+                            let i = row * columns + col;
+                            let sel = i == self.dash.sel;
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+                            if sel && moved {
+                                resp.scroll_to_me(Some(Align::Center));
+                            }
+                            if resp.clicked() {
+                                self.dash.sel = i;
+                                act = Some(it.act.clone());
+                            }
+                            let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                            p.rect_filled(rect, CornerRadius::same(3), if sel { LIT } else { PLATE });
+                            p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(if it.on { 3.0 } else { 1.0 }, if it.on { AMBER } else { DIM }), StrokeKind::Inside);
+                            let (ink, soft) = if sel { (BACK, BACK) } else { (AMBER, DIM) };
+                            p.text(rect.left_top() + Vec2::new(14.0, 10.0), egui::Align2::LEFT_TOP, &it.title, crate::fonts::title(if list { 18.0 } else { 22.0 }), ink);
+                            let value = match &it.act {
+                                Act::Setting(key) => self.rows.iter().find(|r| &r.key == key).map(|r| format!("◀ {} ▶", self.dash_value(r))),
+                                _ => None,
+                            };
+                            let value_w = if value.is_some() { 260.0 } else { 0.0 };
+                            if let Some(v) = value {
+                                p.text(rect.right_center() - Vec2::new(14.0, 0.0), egui::Align2::RIGHT_CENTER, v, crate::fonts::title(18.0), ink);
+                            }
+                            let wrap = (width - 28.0 - value_w).max(60.0);
+                            let words = p.layout(it.sub.clone(), FontId::proportional(13.0), soft, wrap);
+                            p.with_clip_rect(rect.shrink(4.0).intersect(ui.clip_rect())).galley(rect.left_top() + Vec2::new(14.0, if list { 36.0 } else { 46.0 }), words, soft);
+                        }
+                    });
+                }
+                if items.is_empty() {
+                    ui.label(RichText::new("Nothing here.").color(DIM));
+                }
+            });
+            // Old screen lines over it all.
+            let r = ui.ctx().content_rect();
+            let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("dash-lines")));
+            let mut y = r.top();
+            while y < r.bottom() {
+                p.hline(r.x_range(), y, Stroke::new(1.0, Color32::from_black_alpha(40)));
+                y += 3.0;
+            }
+        });
+        if let Some(a) = act {
+            self.dash_do(&ctx, a, running);
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_stays_in_the_grid_and_reaches_a_short_last_row() {
+        assert_eq!(step(0, 6, 4, pad::UP), 0);
+        assert_eq!(step(3, 6, 4, pad::DOWN), 5);
+        assert_eq!(step(5, 6, 4, pad::DOWN), 5);
+        assert_eq!(step(5, 6, 4, pad::RIGHT), 5);
+        assert_eq!(step(2, 6, 1, pad::LEFT), 2, "a list: left and right change values");
+        assert_eq!(turn(0, 5, -1), 4);
+    }
+}
