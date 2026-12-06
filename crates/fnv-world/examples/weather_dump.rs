@@ -28,6 +28,12 @@ const MASTERS: [&str; 10] = [
     "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm",
 ];
 
+/// The file name of plugin `pi` in the list given (the list may be paths and longer than
+/// [`MASTERS`]).
+fn plugin_name(masters: &[String], pi: usize) -> String {
+    masters.get(pi).map(|m| Path::new(m).file_name().map_or_else(|| m.clone(), |n| n.to_string_lossy().into_owned())).unwrap_or_else(|| format!("#{pi}"))
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let data = Path::new(&a[1]);
@@ -43,11 +49,11 @@ fn main() {
         return;
     }
     if want == "--fog" {
-        fog_survey(&lo, &schema);
+        fog_survey(&lo, &schema, &masters);
         return;
     }
     if want == "--sounds" {
-        sound_survey(&lo, &schema);
+        sound_survey(&lo, &schema, &masters);
         return;
     }
     if want == "--day" {
@@ -59,7 +65,7 @@ fn main() {
         return;
     }
     if want == "--imad" {
-        imad_survey(&lo, &schema);
+        imad_survey(&lo, &schema, &masters);
         return;
     }
     let mut clim_id = None;
@@ -140,7 +146,7 @@ fn survey(lo: &LoadOrder, schema: &Schema) {
     println!("black midnight ambient but non-black night ambient: {} {:?}", black_mid_ambient.len(), &black_mid_ambient[..black_mid_ambient.len().min(12)]);
 }
 
-fn fog_survey(lo: &LoadOrder, schema: &Schema) {
+fn fog_survey(lo: &LoadOrder, schema: &Schema, masters: &[String]) {
     // Weather form ID -> climates listing it.
     let mut users: std::collections::HashMap<u32, Vec<String>> = Default::default();
     for (pi, recs) in lo.records.iter().enumerate() {
@@ -178,7 +184,7 @@ fn fog_survey(lo: &LoadOrder, schema: &Schema) {
             println!(
                 "{:7} {:18} {:#010x} {:32} day {:>9.0}..{:<9.0} night {:>9.0}..{:<9.0} power {:.2}/{:.2} fogcol {fog_col} climates {:?}",
                 tag,
-                MASTERS[pi],
+                plugin_name(masters, pi),
                 id,
                 w.edid.clone().unwrap_or_default(),
                 f[0], f[1], f[2], f[3], f[4], f[5],
@@ -203,7 +209,7 @@ fn dump_floats(lo: &LoadOrder, schema: &Schema, id: u32) {
 
 /// Cinematic tracks of every IMAD and cinematic values of every IMGS (raw keys, no
 /// interpretation beyond xEdit's layout [documented: wbDefinitionsFNV.pas IMAD, IMGS]).
-fn imad_survey(lo: &LoadOrder, schema: &Schema) {
+fn imad_survey(lo: &LoadOrder, schema: &Schema, masters: &[String]) {
     let floats = |d: &[u8]| d.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect::<Vec<_>>();
     for (pi, recs) in lo.records.iter().enumerate() {
         for r in recs.iter().filter(|r| &r.header.sig == b"IMGS") {
@@ -211,7 +217,7 @@ fn imad_survey(lo: &LoadOrder, schema: &Schema) {
             let Some(d) = f.raw(b"DNAM") else { continue };
             let base = if d.data.len() >= 152 { 100 } else { 96 };
             let v = floats(d.data.get(base..base + 32).unwrap_or_default());
-            println!("IMGS {:18} {:40} sat/avglum/contrast/bright/tint/amount {:?}", MASTERS[pi], f.string(b"EDID").unwrap_or_default(), v);
+            println!("IMGS {:18} {:40} sat/avglum/contrast/bright/tint/amount {:?}", plugin_name(masters, pi), f.string(b"EDID").unwrap_or_default(), v);
         }
     }
     for (pi, recs) in lo.records.iter().enumerate() {
@@ -226,7 +232,7 @@ fn imad_survey(lo: &LoadOrder, schema: &Schema) {
             };
             println!(
                 "IMAD {:18} {:40} 11[{}]+[{}] 12[{}]+[{}] 13[{}]+[{}] 14[{}]+[{}]",
-                MASTERS[pi],
+                plugin_name(masters, pi),
                 f.string(b"EDID").unwrap_or_default(),
                 track(0x11), track(0x51), track(0x12), track(0x52), track(0x13), track(0x53), track(0x14), track(0x54)
             );
@@ -234,7 +240,7 @@ fn imad_survey(lo: &LoadOrder, schema: &Schema) {
     }
 }
 
-fn sound_survey(lo: &LoadOrder, schema: &Schema) {
+fn sound_survey(lo: &LoadOrder, schema: &Schema, masters: &[String]) {
     let mut users: std::collections::HashMap<u32, Vec<String>> = Default::default();
     for (pi, recs) in lo.records.iter().enumerate() {
         for r in recs.iter().filter(|r| &r.header.sig == b"CLMT") {
@@ -270,7 +276,7 @@ fn sound_survey(lo: &LoadOrder, schema: &Schema) {
             let sounds: Vec<String> = w.sounds.iter().map(|s| format!("{:?}:{}", s.kind, edid(s.sound))).collect();
             println!(
                 "{:18} {:#010x} {:28} class {:#04x} wind {:3} precip {:?} fade {:?} lightning freq {} fade {:?} colour {:?} sounds [{}] used by {:?}",
-                MASTERS[pi],
+                plugin_name(masters, pi),
                 id,
                 w.edid.clone().unwrap_or_default(),
                 w.classification,
