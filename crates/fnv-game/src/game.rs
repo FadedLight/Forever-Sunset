@@ -4775,6 +4775,12 @@ impl<'a> Game<'a> {
         if self.udf.len() >= MAX_UDF_DEPTH {
             return Err(format!("more than {MAX_UDF_DEPTH} nested user-defined function calls"));
         }
+        // SetScriptDisabled holds a function script too: NS QuickSelect switches BATH's
+        // hotkey functions off with it [observed: the mod's source; hypothesis: the
+        // original, which the mod relies on].
+        if !self.lambda_slots.contains_key(&id) && self.other.jip10.disabled_scripts.contains(&FormId(id)) {
+            return Ok(XVal::Num(0.0));
+        }
         let data = self.data;
         let opts = self.opts();
         let self_ref = match on {
@@ -9651,9 +9657,11 @@ impl Host for Exec<'_, '_> {
         if let Some(v) = self.game.world.setting_f32(name) {
             return Some(XVal::Num(f64::from(v)));
         }
-        match self.game.world.setting_value(name)? {
-            fnv_sim::settings::Setting::Str(s) => Some(XVal::Str(s.clone())),
-            _ => None,
+        match self.game.world.setting_value(name) {
+            Some(fnv_sim::settings::Setting::Str(s)) => Some(XVal::Str(s.clone())),
+            Some(_) => None,
+            // Not in the data files: our own label (`fnv_ui::strings`).
+            None => fnv_ui::strings::script_label(name).map(|s| XVal::Str(s.to_owned())),
         }
     }
 

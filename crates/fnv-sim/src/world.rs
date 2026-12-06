@@ -2006,6 +2006,7 @@ impl<'a> World<'a> {
                 _ => Err(SimError::NotCarried { actor, item }),
             };
         }
+        let was_on = self.refs.get(&actor).and_then(|s| s.inventory.as_ref()).is_some_and(|i| i.is_equipped(item));
         let clashing: Vec<FormId> = self
             .refs
             .get(&actor)
@@ -2021,6 +2022,12 @@ impl<'a> World<'a> {
         }
         let equipped = inv.set_equipped_at(item, at);
         debug_assert!(equipped, "can_equip_at said a unit was free");
+        // A lock-on left behind by a unit no longer worn (dropped while locked) does not
+        // come back with the next one put on; a script that wants it sets it after
+        // equipping [hypothesis: the original's lock goes with the worn unit].
+        if !was_on && self.equip_lock(actor, item) == Some(EquipLock::NoUnequip) {
+            self.lock_equip(actor, item, None)?;
+        }
         Ok(Equip { consumed: false, unequipped })
     }
 

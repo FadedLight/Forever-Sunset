@@ -221,10 +221,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Num(0.0),
             }
         }
+        // `invRef.EquipMe [noUnequip] [hideMessage]` and `UnequipMe [noEquip]
+        // [hideMessage]`: no lock unless the script asks for one [observed: NS
+        // QuickSelect calls `EquipMe 0 1`, BATH a bare `EquipMe`, and both swap again].
         "equipme" | "unequipme" => {
             let Some((c, item)) = subject.and_then(|r| g.temp_item(r)) else { return Some(Ok(XVal::Num(0.0))) };
             let f = if name == "equipme" { "EquipItem" } else { "UnequipItem" };
-            if let Err(e) = crate::functions::console::call_words(g, Some(c), f, &[format!("{:08X}", item.0), "1".into()], "EquipMe") {
+            let words = [format!("{:08X}", item.0), int(args, 0, 0).to_string(), int(args, 1, 0).to_string()];
+            if let Err(e) = crate::functions::console::call_words(g, Some(c), f, &words, "EquipMe") {
                 return Some(Err(e));
             }
             XVal::Num(0.0)
