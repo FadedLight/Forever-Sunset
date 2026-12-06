@@ -1541,14 +1541,14 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if self.pad_on {
+        if self.pad_on && !((self.full && !self.dash.off) || self.dash.forced) {
             egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::PANEL).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
                 ui.label(RichText::new("Controller: press any button for the controller dashboard").small().color(WEAK));
             });
         }
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
-            _ => "NVForever Launcher".into(),
+            _ => "NV Forever - Nuclear Sunset".into(),
         };
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         let ctx = &ui.ctx().clone();
@@ -1717,7 +1717,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(44.0)));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(GOLD));
+                    ui.label(RichText::new("NV Forever - Nuclear Sunset").font(crate::fonts::title(22.0)).color(GOLD));
                     ui.label(RichText::new("Launcher").small().color(WEAK));
                 });
                 self.countdown(ui);

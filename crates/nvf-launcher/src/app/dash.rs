@@ -7,13 +7,35 @@ use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Frame, Margin, Ri
 use super::*;
 use crate::pad;
 
-const BACK: Color32 = Color32::from_rgb(0x0B, 0x08, 0x04);
-const AMBER: Color32 = Color32::from_rgb(0xFF, 0xB6, 0x42);
-const DIM: Color32 = Color32::from_rgb(0x8A, 0x63, 0x24);
-const PLATE: Color32 = Color32::from_rgb(0x1A, 0x12, 0x07);
-const LIT: Color32 = Color32::from_rgb(0xFF, 0xB6, 0x42);
+const fn rgb(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
 
-const BLADES: [&str; 6] = ["PLAY", "SETTINGS", "MODLIST", "MODS", "EXTRAS", "SYSTEM"];
+/// A dashboard's colours: the page, the words, the quiet words and edges, a tile.
+struct Look {
+    name: &'static str,
+    sub: &'static str,
+    back: Color32,
+    ink: Color32,
+    dim: Color32,
+    plate: Color32,
+}
+
+const fn look(name: &'static str, sub: &'static str, back: u32, ink: u32, dim: u32, plate: u32) -> Look {
+    Look { name, sub, back: rgb(back), ink: rgb(ink), dim: rgb(dim), plate: rgb(plate) }
+}
+
+/// The themes, the first the one taken with none kept (`[Launcher]` `Theme`, by name).
+const LOOKS: [Look; 6] = [
+    look("Mojave Amber", "New Vegas's own HUD colour", 0x0B0804, 0xFFB642, 0x8A6324, 0x1A1207),
+    look("Capital Green", "the Capital Wasteland's Pip-Boy", 0x030A05, 0x3CFF8A, 0x1F8A4A, 0x08180E),
+    look("Vault Blue", "vault suit blue and yellow", 0x06101F, 0xF5D04C, 0x8C93B8, 0x0F2140),
+    look("Old World Blues", "Big MT's cold light", 0x040B12, 0x6FD8FF, 0x37799A, 0x0A1A26),
+    look("Dead Money", "the Sierra Madre's red and gold", 0x120506, 0xE8B25C, 0x9A4A3C, 0x240B0C),
+    look("Terminal White", "plain, high contrast", 0x000000, 0xF2F2F2, 0x9A9A9A, 0x141414),
+];
+
+const BLADES: [&str; 7] = ["PLAY", "SETTINGS", "MODLIST", "MODS", "EXTRAS", "THEMES", "SYSTEM"];
 const COLUMNS: usize = 4;
 
 #[derive(Default)]
@@ -31,6 +53,8 @@ pub(super) struct Dash {
     /// Test aid: shown in a window too.
     pub(super) forced: bool,
     mods: Option<Vec<(bool, String)>>,
+    /// The theme in [`LOOKS`], once read from the INI.
+    look: Option<usize>,
 }
 
 impl Dash {
@@ -57,6 +81,7 @@ enum Act {
     Url(String),
     Folder,
     Desktop(Page),
+    Theme(usize),
     CloseOnPlay,
     Input,
     Window,
@@ -194,6 +219,11 @@ impl App {
         self.after_write(r, None);
     }
 
+    fn dash_look(&mut self) -> usize {
+        let kept = ini_get(&self.ini_text, LAUNCHER, "Theme");
+        *self.dash.look.get_or_insert_with(|| kept.and_then(|n| LOOKS.iter().position(|l| l.name == n)).unwrap_or(0))
+    }
+
     fn dash_items(&mut self, running: bool) -> Vec<Item> {
         match BLADES[self.dash.blade] {
             "PLAY" => {
@@ -269,6 +299,10 @@ impl App {
                 v.push(item("Folders and programs", "the desktop Game folder page", Act::Desktop(Page::Game)));
                 v
             }
+            "THEMES" => {
+                let now = self.dash_look();
+                LOOKS.iter().enumerate().map(|(i, l)| Item { title: l.name.into(), sub: l.sub.into(), act: Act::Theme(i), on: i == now }).collect()
+            }
             _ => {
                 let close = self.launcher_flag("CloseOnPlay", false);
                 vec![
@@ -333,6 +367,10 @@ impl App {
                 if page == Page::Mods {
                     self.enter_mods();
                 }
+            }
+            Act::Theme(i) => {
+                self.dash.look = Some(i);
+                self.set_launcher_key("Theme", LOOKS[i].name);
             }
             Act::CloseOnPlay => {
                 let on = self.launcher_flag("CloseOnPlay", false);
@@ -409,17 +447,20 @@ impl App {
             act = items.get(self.dash.sel).map(|i| i.act.clone());
         }
 
+        let look = &LOOKS[self.dash_look()];
+        let (back, ink_c, dim, plate) = (look.back, look.ink, look.dim, look.plate);
         let head = |text: &str, size: f32, color| RichText::new(text).font(crate::fonts::title(size)).color(color);
-        egui::Panel::top("dash-top").frame(Frame::new().fill(BACK).inner_margin(Margin::symmetric(32, 14))).show(ui, |ui| {
+        egui::Panel::top("dash-top").frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 14))).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(head("NUCLEAR SUNSET", 30.0, AMBER));
-                ui.label(RichText::new(format!("NVForever v{}", version())).monospace().color(DIM));
+                ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(52.0)));
+                ui.label(head("NV Forever - Nuclear Sunset", 30.0, ink_c));
+                ui.label(RichText::new(format!("v{}", version())).monospace().color(dim));
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for (i, name) in BLADES.iter().enumerate() {
                     let on = i == self.dash.blade;
-                    let b = egui::Button::new(head(name, if on { 22.0 } else { 18.0 }, if on { BACK } else { AMBER })).fill(if on { LIT } else { BACK }).stroke(Stroke::new(1.0, DIM)).min_size(Vec2::new(130.0, 40.0));
+                    let b = egui::Button::new(head(name, if on { 22.0 } else { 18.0 }, if on { back } else { ink_c })).fill(if on { ink_c } else { back }).stroke(Stroke::new(1.0, dim)).min_size(Vec2::new(122.0, 40.0));
                     if ui.add(b).clicked() {
                         self.dash.blade = i;
                         self.dash.tab = None;
@@ -430,17 +471,17 @@ impl App {
                 }
             });
         });
-        egui::Panel::bottom("dash-foot").frame(Frame::new().fill(BACK).inner_margin(Margin::symmetric(32, 10))).show(ui, |ui| {
+        egui::Panel::bottom("dash-foot").frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 10))).show(ui, |ui| {
             if let Some((m, bad)) = &self.message {
                 ui.label(RichText::new(m).color(if *bad { BAD } else { GOOD }));
             }
             let change = if self.dash.tab.is_some() { "   ◀ ▶ change" } else { "" };
-            ui.label(RichText::new(format!("A select   B back   LB / RB blade{change}   View leave full screen")).monospace().color(DIM));
+            ui.label(RichText::new(format!("A select   B back   LB / RB blade{change}   View leave full screen")).monospace().color(dim));
         });
         let moved = std::mem::take(&mut self.dash.moved);
-        egui::CentralPanel::default().frame(Frame::new().fill(BACK).inner_margin(Margin::symmetric(32, 8))).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 8))).show(ui, |ui| {
             if let Some(t) = &self.dash.tab {
-                ui.label(head(&t.to_uppercase(), 20.0, AMBER));
+                ui.label(head(&t.to_uppercase(), 20.0, ink_c));
             }
             egui::ScrollArea::vertical().id_salt(("dash", self.dash.blade, self.dash.tab.clone())).auto_shrink([false, false]).show(ui, |ui| {
                 let gap = 12.0;
@@ -461,12 +502,12 @@ impl App {
                                 act = Some(it.act.clone());
                             }
                             let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                            p.rect_filled(rect, CornerRadius::same(3), if sel { LIT } else { PLATE });
-                            p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(if it.on { 3.0 } else { 1.0 }, if it.on { AMBER } else { DIM }), StrokeKind::Inside);
-                            let (ink, soft) = if sel { (BACK, BACK) } else { (AMBER, DIM) };
+                            p.rect_filled(rect, CornerRadius::same(3), if sel { ink_c } else { plate });
+                            p.rect_stroke(rect, CornerRadius::same(3), Stroke::new(if it.on { 3.0 } else { 1.0 }, if it.on { ink_c } else { dim }), StrokeKind::Inside);
+                            let (ink, soft) = if sel { (back, back) } else { (ink_c, dim) };
                             p.text(rect.left_top() + Vec2::new(14.0, 10.0), egui::Align2::LEFT_TOP, &it.title, crate::fonts::title(if list { 18.0 } else { 22.0 }), ink);
                             let value = match &it.act {
-                                Act::Setting(key) => self.rows.iter().find(|r| &r.key == key).map(|r| format!("◀ {} ▶", self.dash_value(r))),
+                                Act::Setting(key) => self.rows.iter().find(|r| &r.key == key).map(|r| format!("<  {}  >", self.dash_value(r))),
                                 _ => None,
                             };
                             let value_w = if value.is_some() { 260.0 } else { 0.0 };
@@ -480,7 +521,7 @@ impl App {
                     });
                 }
                 if items.is_empty() {
-                    ui.label(RichText::new("Nothing here.").color(DIM));
+                    ui.label(RichText::new("Nothing here.").color(dim));
                 }
             });
             // Old screen lines over it all.
