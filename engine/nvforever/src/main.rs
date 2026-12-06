@@ -1240,7 +1240,8 @@ fn lodgen_job(args: &Args, world: &WorldData, game: &GameData) -> Result<lodgen:
                 r
             })
             .unwrap_or_default();
-        let locate = |p: &str| Some(fnv_install::plugins::plugin_path_in(data_dir, &roots, p)).filter(|f| f.is_file()).or_else(|| game.vfs.loose_path(p));
+        let found = fnv_install::plugins::PluginRoots::new(data_dir, &roots);
+        let locate = |p: &str| Some(found.path(p)).filter(|f| f.is_file()).or_else(|| game.vfs.loose_path(p));
         let (key, manifest) = lodgen::cache_key_with(&params, &world_name, &args.plugins, &locate);
         let dir = home.cache().join("lod").join(world_name.to_ascii_lowercase()).join(key);
         info!("generated LOD cache: {}", dir.display());
@@ -1670,7 +1671,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let opened = if stock_benchmark {
         world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &[], n))
     } else if mo2.is_some() {
-        world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &mods, n))
+        let found = fnv_install::plugins::PluginRoots::new(args.data(), &mods);
+        world::open_plugins(&args.plugins, |n| found.path(n))
     } else {
         let layered = fnv_install::plugins::layered_plugin_files(&launcher_layers, mods_dir.is_dir().then_some(mods_dir.as_path()));
         let link_into = mods_dir.is_dir().then_some(mods_dir.as_path());
