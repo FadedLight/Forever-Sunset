@@ -37,6 +37,14 @@ const LOOKS: [Look; 6] = [
 
 const BLADES: [&str; 7] = ["PLAY", "SETTINGS", "MODLIST", "MODS", "EXTRAS", "THEMES", "SYSTEM"];
 const COLUMNS: usize = 4;
+const NEWS: &str = "News";
+const BENCH: &str = "Benchmark results";
+
+/// Markdown made plain enough to read as it is.
+fn plain(s: &str) -> String {
+    s.lines().map(|l| l.trim_start_matches('#').trim_start()).collect::<Vec<_>>().join("
+").replace("**", "").replace('`', "")
+}
 
 #[derive(Default)]
 pub(super) struct Dash {
@@ -53,6 +61,11 @@ pub(super) struct Dash {
     /// Test aid: shown in a window too.
     pub(super) forced: bool,
     mods: Option<Vec<(bool, String)>>,
+    /// A news post or benchmark result being read: its title and words, and how far down.
+    reading: Option<(String, String)>,
+    scroll: f32,
+    /// The pad moved it: put the page there (else the wheel's place is kept).
+    scrolled: bool,
     /// The theme in [`LOOKS`], once read from the INI.
     look: Option<usize>,
 }
@@ -80,6 +93,10 @@ enum Act {
     Benchmark,
     Url(String),
     Folder,
+    GameFolder,
+    /// Opens a list inside Extras: [`NEWS`] or [`BENCH`].
+    OpenList(&'static str),
+    Read(String, String),
     Desktop(Page),
     Theme(usize),
     CloseOnPlay,
@@ -289,13 +306,23 @@ impl App {
                 v.extend(self.dash.mods.iter().flatten().map(|(on, n)| Item { title: n.clone(), sub: if *on { "On (change it in Mod Organizer 2)".into() } else { "Off".into() }, act: Act::Nothing, on: *on }));
                 v
             }
+            "EXTRAS" if self.dash.tab.as_deref() == Some(NEWS) => self.news.iter().map(|(p, _)| item(p.title.clone(), p.shown_date(), Act::Read(p.title.clone(), plain(&p.body)))).collect(),
+            "EXTRAS" if self.dash.tab.as_deref() == Some(BENCH) => {
+                if self.bench_results.is_none() {
+                    let found = self.home.as_ref().map(|h| crate::bench::last_press(&h.root.join(crate::bench::RESULTS_DIR))).unwrap_or_default();
+                    self.bench_results = Some(found.into_iter().filter_map(|f| crate::bench::read_result(&f.dir).map(|text| (f, text))).collect());
+                }
+                let now = std::time::SystemTime::now();
+                self.bench_results.iter().flatten().map(|(f, text)| item(f.suite.name(), crate::bench::age(now, f.when), Act::Read(f.suite.name().to_string(), plain(text)))).collect()
+            }
             "EXTRAS" => {
                 let mut v = vec![item("Benchmark", "run the benchmark scenes", Act::Benchmark), item("NVForever folder", "settings, saves, logs", Act::Folder), item("Website", news::SITE, Act::Url(news::SITE.to_string())), item("GitHub", REPO, Act::Url(REPO.to_string()))];
                 if let Some(l) = &self.latest {
                     v.push(item(format!("Update to v{}", l.version), "on the desktop pages", Act::Desktop(Page::Home)));
                 }
-                v.push(item("News", "read it on the desktop pages", Act::Desktop(Page::Home)));
-                v.push(item("Benchmark results", "the desktop Benchmark page", Act::Desktop(Page::Benchmark)));
+                v.push(item(NEWS, format!("{} posts", self.news.len()), Act::OpenList(NEWS)));
+                v.push(item(BENCH, "the newest runs", Act::OpenList(BENCH)));
+                v.push(item("Game folder", "open it", Act::GameFolder));
                 v.push(item("Folders and programs", "the desktop Game folder page", Act::Desktop(Page::Game)));
                 v
             }
@@ -360,6 +387,21 @@ impl App {
                     launch::open_folder(&h.root);
                 }
             }
+            Act::OpenList(name) => {
+                self.dash.tab = Some(name.to_string());
+                self.dash.sel = 0;
+                self.dash.moved = true;
+            }
+            Act::Read(title, text) => {
+                self.dash.reading = Some((title, text));
+                self.dash.scroll = 0.0;
+                self.dash.scrolled = true;
+            }
+            Act::GameFolder => {
+                if let Some(g) = self.game() {
+                    launch::open_folder(&g.root);
+                }
+            }
             Act::Desktop(page) => {
                 self.dash.off = true;
                 self.dash.forced = false;
@@ -412,6 +454,23 @@ impl App {
                 }
             }
         });
+        if self.dash.reading.is_some() {
+            if hit & pad::B != 0 {
+                self.dash.reading = None;
+            }
+            if hit & pad::UP != 0 {
+                self.dash.scroll = (self.dash.scroll - 120.0).max(0.0);
+                self.dash.scrolled = true;
+            }
+            if hit & pad::DOWN != 0 {
+                self.dash.scroll += 120.0;
+                self.dash.scrolled = true;
+            }
+            hit &= pad::LB | pad::RB;
+            if hit != 0 {
+                self.dash.reading = None;
+            }
+        }
         if hit & (pad::LB | pad::RB) != 0 {
             self.dash.blade = turn(self.dash.blade, BLADES.len(), if hit & pad::RB != 0 { 1 } else { -1 });
             self.dash.tab = None;
@@ -423,6 +482,7 @@ impl App {
         if hit & pad::B != 0 {
             if let Some(t) = self.dash.tab.take() {
                 self.dash.sel = self.tabs.iter().position(|x| *x == t).unwrap_or(0);
+
             } else {
                 self.dash.sel = 0;
                 self.dash.blade = 0;
@@ -475,11 +535,25 @@ impl App {
             if let Some((m, bad)) = &self.message {
                 ui.label(RichText::new(m).color(if *bad { BAD } else { GOOD }));
             }
-            let change = if self.dash.tab.is_some() { "   ◀ ▶ change" } else { "" };
+            let change = if self.dash.tab.is_some() && BLADES[self.dash.blade] == "SETTINGS" { "   ◀ ▶ change" } else { "" };
             ui.label(RichText::new(format!("A select   B back   LB / RB blade{change}   View leave full screen")).monospace().color(dim));
         });
         let moved = std::mem::take(&mut self.dash.moved);
         egui::CentralPanel::default().frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 8))).show(ui, |ui| {
+            if let Some((title, text)) = &self.dash.reading {
+                ui.label(head(title, 22.0, ink_c));
+                ui.label(RichText::new("up / down scroll   B close").monospace().color(dim));
+                let mut area = egui::ScrollArea::vertical().id_salt("dash-read").auto_shrink([false, false]);
+                if std::mem::take(&mut self.dash.scrolled) {
+                    area = area.vertical_scroll_offset(self.dash.scroll);
+                }
+                let out = area.show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).size(17.0).color(ink_c)).wrap());
+                });
+                // The wheel moves it too; never past the end.
+                self.dash.scroll = out.state.unclamped_offset().y;
+                return;
+            }
             if let Some(t) = &self.dash.tab {
                 ui.label(head(&t.to_uppercase(), 20.0, ink_c));
             }
