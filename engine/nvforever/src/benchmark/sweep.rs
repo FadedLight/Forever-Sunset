@@ -111,6 +111,7 @@ pub(crate) const DISPLAY_HEADINGS: &[(&str, Option<&str>)] = &[
         Some("a benchmark paces its own frames, uncapped, and runs none of the play mode's physics"),
     ),
     ("Upscaling and Anti-Aliasing", None),
+    ("Colour Grading", Some("they recolour the finished picture in the post pass the look rows above already sweep")),
     (
         "Frame Generation and Latency",
         Some("every benchmark draws without generated frames, and latency reduction changes when input shows, which a sweep does not measure"),

@@ -13,7 +13,9 @@
 //! original's time did bloom); the sharpening is contrast-adaptive against the four
 //! neighbours.
 //!
-//! On the main camera only, while it carries [`PostEffects`] with either part on.
+//! On the main camera only, while it carries [`PostEffects`] with either part on. The
+//! player's own colour grade ([`ColourGrade`]: saturation, contrast, brightness, warmth) is
+//! the composite's last step and runs it by itself when moved (Nuclear Sunset fork).
 //!
 //! The light glow (`graphics.rs`, on in vanilla) is not drawn here: it is Bevy's bloom on
 //! an HDR main view ([`glow_bloom`]), its strength set from the image space on cameras
@@ -96,6 +98,9 @@ pub struct PostEffects {
     /// ([`AMBIENT_LIGHT`]), y the second, wider clarity ([`CLARITY_WIDE`]), z depth cues
     /// ([`DEPTH_CUES`]); 0 none; w unused.
     pub look: Vec4,
+    /// The player's own colour grade ([`ColourGrade`]), last in the composite: x saturation,
+    /// y contrast, z brightness (1: as the picture is), w warmth (0: none).
+    pub colour: Vec4,
 }
 
 impl PostEffects {
@@ -110,7 +115,19 @@ impl PostEffects {
         } else {
             (BLOOM_THRESHOLD, BLOOM_KNEE, BLOOM_INTENSITY)
         };
-        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0), look: Vec4::ZERO }
+        PostEffects {
+            params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }),
+            extra: Vec4::ZERO,
+            grade: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            look: Vec4::ZERO,
+            colour: ColourGrade::default().uniform(),
+        }
+    }
+
+    /// With the player's colour grade ([`ColourGrade`]).
+    pub fn with_colour(mut self, grade: &ColourGrade) -> Self {
+        self.colour = grade.uniform();
+        self
     }
 
     /// With the clarity pass on or off.
@@ -135,9 +152,59 @@ impl PostEffects {
         self
     }
 
+    /// Whether the player's colour grade changes the picture.
+    pub fn colour_active(&self) -> bool {
+        self.colour != ColourGrade::default().uniform()
+    }
+
     /// Whether any pass of the composite's own is on.
     pub fn any_look(&self) -> bool {
-        self.extra.x > 0.0 || self.extra.y > 0.0 || self.extra.z > 0.0 || self.extra.w > 0.0 || self.look.x > 0.0 || self.look.y > 0.0 || self.look.z > 0.0
+        self.extra.x > 0.0 || self.extra.y > 0.0 || self.extra.z > 0.0 || self.extra.w > 0.0 || self.look.x > 0.0 || self.look.y > 0.0 || self.look.z > 0.0 || self.colour_active()
+    }
+}
+
+/// The player's own colour grade (Nuclear Sunset fork; the Display page's Colour Grading rows,
+/// settings.rs): saturation, contrast and brightness as factors on the picture (1: as it is),
+/// warmth from -1 (cooler) to 1 (warmer) with 0 none. The default changes nothing, so the rows
+/// cost nothing until moved. Applied last in the composite (post.wesl `composite`), so the glow
+/// is graded with the rest [design: Light 2026-12-06, "some options for color grading like
+/// saturation"].
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct ColourGrade {
+    pub saturation: f32,
+    pub contrast: f32,
+    pub brightness: f32,
+    pub warmth: f32,
+}
+
+impl Default for ColourGrade {
+    fn default() -> Self {
+        ColourGrade { saturation: 1.0, contrast: 1.0, brightness: 1.0, warmth: 0.0 }
+    }
+}
+
+impl ColourGrade {
+    /// Saturation runs from none (black and white) to twice the picture's.
+    pub const SATURATION_RANGE: (f32, f32) = (0.0, 2.0);
+    /// Contrast and brightness run from half to one and a half times.
+    pub const FACTOR_RANGE: (f32, f32) = (0.5, 1.5);
+    /// Warmth runs from -1 (cooler) to 1 (warmer).
+    pub const WARMTH_RANGE: (f32, f32) = (-1.0, 1.0);
+
+    /// This grade as the composite's uniform: x saturation, y contrast, z brightness, w warmth,
+    /// each held to its range.
+    pub fn uniform(&self) -> Vec4 {
+        Vec4::new(
+            self.saturation.clamp(Self::SATURATION_RANGE.0, Self::SATURATION_RANGE.1),
+            self.contrast.clamp(Self::FACTOR_RANGE.0, Self::FACTOR_RANGE.1),
+            self.brightness.clamp(Self::FACTOR_RANGE.0, Self::FACTOR_RANGE.1),
+            self.warmth.clamp(Self::WARMTH_RANGE.0, Self::WARMTH_RANGE.1),
+        )
+    }
+
+    /// Whether the grade changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        self.uniform() == Self::default().uniform()
     }
 }
 
@@ -270,15 +337,22 @@ pub fn bright_pass(scale: f32) -> f32 {
 #[extract_app(bevy::render::RenderApp)]
 pub struct BrightPass {
     pub params: Vec4,
-    /// Unused here; the same layout as [`PostEffects`] (no clarity, no grade, no look).
+    /// Unused here; the same layout as [`PostEffects`] (no clarity, no grade, no look, no colour).
     pub extra: Vec4,
     pub grade: Vec4,
     pub look: Vec4,
+    pub colour: Vec4,
 }
 
 impl Default for BrightPass {
     fn default() -> Self {
-        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), extra: Vec4::ZERO, grade: Vec4::new(1.0, 1.0, 0.0, 0.0), look: Vec4::ZERO }
+        BrightPass {
+            params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP),
+            extra: Vec4::ZERO,
+            grade: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            look: Vec4::ZERO,
+            colour: ColourGrade::default().uniform(),
+        }
     }
 }
 
@@ -372,6 +446,7 @@ impl Plugin for PostPlugin {
             UniformComponentPlugin::<BrightPass>::default(),
         ))
         .init_resource::<PostStrength>()
+        .init_resource::<ColourGrade>()
         .add_systems(PostUpdate, image_space_glow);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
@@ -709,5 +784,33 @@ mod tests {
         assert!((effective_glow_intensity(0.10, true, true) - 0.06).abs() < 1e-6);
         assert_eq!(effective_glow_intensity(0.10, true, false), 0.10);
         assert_eq!(effective_glow_intensity(0.10, false, true), 0.10);
+    }
+
+    /// The player's colour grade is no pass until it is moved, runs the composite alone when
+    /// it is, and is held to its ranges.
+    #[test]
+    fn the_colour_grade_is_no_pass_until_moved_and_is_held_to_its_ranges() {
+        let neutral = ColourGrade::default();
+        assert!(neutral.is_neutral());
+        let bare = PostEffects::new_with_hdr_glow(false, false, false);
+        assert!(!bare.colour_active() && !bare.any_look(), "a fresh picture has no pass of its own");
+        assert!(!bare.with_colour(&neutral).any_look(), "the neutral grade is none either");
+        for moved in [
+            ColourGrade { saturation: 0.0, ..neutral },
+            ColourGrade { contrast: 1.2, ..neutral },
+            ColourGrade { brightness: 0.8, ..neutral },
+            ColourGrade { warmth: -0.1, ..neutral },
+        ] {
+            let fx = bare.with_colour(&moved);
+            assert!(!moved.is_neutral() && fx.colour_active() && fx.any_look(), "{moved:?} runs the composite on its own");
+        }
+        assert_eq!(bare.with_colour(&ColourGrade { warmth: 0.25, ..neutral }).colour, Vec4::new(1.0, 1.0, 1.0, 0.25));
+        // A value out of its range is held to the range's end.
+        let wild = ColourGrade { saturation: 9.0, contrast: 0.0, brightness: 3.0, warmth: -4.0 };
+        assert_eq!(wild.uniform(), Vec4::new(2.0, 0.5, 1.5, -1.0));
+        assert_eq!(BrightPass::default().colour, neutral.uniform(), "the bright pass shares the layout and grades nothing");
+        // The look strengths scale the look passes only: the grade is not a strength.
+        let graded = bare.with_colour(&ColourGrade { saturation: 1.5, ..neutral }).scaled(&PostStrength { bloom: 0.0, ..PostStrength::default() });
+        assert_eq!(graded.colour.x, 1.5);
     }
 }

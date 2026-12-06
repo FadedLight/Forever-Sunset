@@ -1150,10 +1150,17 @@ fn apply(
     work: Option<ResMut<crate::quality_probe::Work>>,
     air: Option<Res<crate::medium_air_demand::AirWanted>>,
     // The post passes' strengths (post.rs `PostStrength`: the strength sliders and the live
-    // tune file); a change re-applies as a switch does.
-    (strength, mut last_strength): (Option<Res<crate::post::PostStrength>>, Local<Option<crate::post::PostStrength>>),
+    // tune file) and the player's colour grade (`ColourGrade`: the Colour Grading sliders); a
+    // change re-applies as a switch does.
+    (strength, mut last_strength, colour, mut last_colour): (
+        Option<Res<crate::post::PostStrength>>,
+        Local<Option<crate::post::PostStrength>>,
+        Option<Res<crate::post::ColourGrade>>,
+        Local<Option<crate::post::ColourGrade>>,
+    ),
 ) {
     let strength = strength.as_deref().copied().unwrap_or_default();
+    let colour = colour.as_deref().copied().unwrap_or_default();
     let cam_count = cams.iter().count();
     if cam_count == 0 {
         return;
@@ -1181,10 +1188,11 @@ fn apply(
     // counts as off. Track `hdr` so live Display-page HDR switches re-apply `Hdr` (#5065).
     let air = air.is_some_and(|a| a.0);
     let hdr = crate::hdr::on();
-    if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr) && *last_strength == Some(strength) {
+    if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr) && *last_strength == Some(strength) && *last_colour == Some(colour) {
         return;
     }
     *last_strength = Some(strength);
+    *last_colour = Some(colour);
     let first = done.is_none();
     let msaa_changed = done.as_ref().is_some_and(|(previous, saved, _, effective, ..)| {
         let previous_effective = if previous.screen_aa == ScreenAa::Off && *effective == UpscalerChoice::Off { *saved } else { Msaa::Off };
@@ -1205,9 +1213,9 @@ fn apply(
             e.remove::<AmbientOcclusion>();
         }
         // FSR already runs its own RCAS sharpening; do not sharpen the picture twice.
-        if g.bloom || g.clarity || g.local_contrast || g.bump_detail || g.ambient_light || g.clarity_wide || g.depth_cues || (g.sharpen && fsr.is_none()) {
-            e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail).with_look(g.ambient_light, g.clarity_wide, g.depth_cues).scaled(&strength));
-            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}, ambient light {}, wide clarity {}, depth cues {}; strengths {strength:?}", g.bloom, g.sharpen && fsr.is_none(), g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues);
+        if g.bloom || g.clarity || g.local_contrast || g.bump_detail || g.ambient_light || g.clarity_wide || g.depth_cues || (g.sharpen && fsr.is_none()) || !colour.is_neutral() {
+            e.insert(PostEffects::new_with_hdr_glow(g.bloom, g.sharpen && fsr.is_none(), nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail).with_look(g.ambient_light, g.clarity_wide, g.depth_cues).scaled(&strength).with_colour(&colour));
+            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}, ambient light {}, wide clarity {}, depth cues {}; strengths {strength:?}; colour grade {colour:?}", g.bloom, g.sharpen && fsr.is_none(), g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues);
         } else {
             e.remove::<PostEffects>();
         }

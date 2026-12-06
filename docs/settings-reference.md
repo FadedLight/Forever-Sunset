@@ -669,10 +669,12 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `ambient-light`: Ambient light
+### `ambient-light`: Ambient light (optional)
 
 - On the page: On: a soft light gathered from the surroundings lies over the picture, more where they
   are bright, with a little more colour in dull tones.
+- In full: Optional because Whole rework look leaves it alone: that row neither counts it
+  nor turns it on or off, so it stays as you set it (2026-12-06).
 - Command-line switches: `--graphics`
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
@@ -717,13 +719,61 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `rework-look`: Whole rework look
+### `whole-rework-look`: Whole rework look
 
-- On the page: On: Clarity, Local contrast, Bump detail, Ambient light and Depth cues all on
-  (Clarity (old) off); off: all off. Each can still be set on its own. Shows on while all
-  five are on.
+- On the page: On: Clarity, Local contrast, Bump detail and Depth cues all on (Clarity (old)
+  off); off: all off. Ambient light stays as you set it.
+- In full: Ambient light is optional and follows your own choice: this row neither counts it
+  nor sets it (until 2026-12-05 it was one of five). Shows on while the four are on. Each of
+  the five can still be set on its own. The key was `rework-look` until 2026-12-06: an INI
+  written before it holds that row's old value, which counted Ambient light, so the old line
+  is not read (it would have switched the four off at the next start).
 - Command-line switches: `--graphics`
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Display › Colour Grading
+
+### `colour-saturation`: Saturation
+
+- On the page: How colourful the picture is: 100% as it is, 0% black and white, up to 200%.
+  Not in the original.
+- In full: Your own colour grade, kept apart from the game's (Colour grade, under Graphics ›
+  Lighting and Effects, is the game's): the finished picture is pushed toward its grey or
+  away from it, the glow included. 0 % to 200 % in steps of 5 %, 100 % (no change) by
+  default; saved as a part of the range (0.5 is 100 %).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-contrast`: Contrast
+
+- On the page: How far light and dark stand apart: 100% as it is, lower is flatter, up to 150%.
+  Not in the original.
+- In full: Your own colour grade (see Saturation). Light and dark are pushed apart or
+  together about mid grey as the screen shows it, the colours kept; light over white is
+  held at white's factor, so a bright sky is not blown up. 50 % to 150 % in steps of 5 %,
+  100 % (no change) by default; saved as a part of the range (0.5 is 100 %).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-brightness`: Brightness
+
+- On the page: How bright the whole picture is, from 50% to 150%; 100% as it is. Not in the
+  original.
+- In full: Your own colour grade (see Saturation): the whole picture times the factor, after
+  the other three. 50 % to 150 % in steps of 5 %, 100 % (no change) by default; saved as a
+  part of the range (0.5 is 100 %). The game's own exposure still adapts under it.
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-warmth`: Warmth
+
+- On the page: The picture's colour temperature: 0 as it is, above 0 warmer (more orange),
+  below 0 cooler (more blue). Not in the original.
+- In full: Your own colour grade (see Saturation): red is raised and blue lowered (or the
+  reverse) at the same brightness. -100 to +100 in steps of 5, 0 (no change) by default;
+  saved as a part of the range (0.5 is 0).
+- More: NUCLEAR-SUNSET.md (Colour grading)
 - Registered in `engine/nvforever/src/settings.rs`
 
 ## Display › Frame Generation and Latency

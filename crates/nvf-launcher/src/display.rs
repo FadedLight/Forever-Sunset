@@ -127,6 +127,13 @@ pub fn steps(key: &str) -> Option<Vec<String>> {
         "bloom-strength" | "sharpen-strength" | "clarity-strength" | "local-contrast-strength" | "bump-detail-strength" | "ambient-light-strength" | "clarity-wide-strength" | "depth-cues-strength" => {
             Some((0..41).map(|i| format!("{}%", 5 * i)).collect())
         }
+        // The colour grade's four (engine settings.rs `colour_grade_rows`: the stored part is
+        // the value's place in its range, its middle the neutral value): saturation 0 % to
+        // 200 % and warmth -100 to 100 in steps of 5 (41 steps), contrast and brightness
+        // 50 % to 150 % in steps of 5 (21 steps).
+        "colour-saturation" => Some((0..41).map(|i| format!("{}%", 5 * i)).collect()),
+        "colour-contrast" | "colour-brightness" => Some((0..21).map(|i| format!("{}%", 50 + 5 * i)).collect()),
+        "colour-warmth" => Some((0..41).map(|i: i32| if i == 20 { "0".to_string() } else { format!("{:+}", (i - 20) * 5) }).collect()),
         // The Custom difficulty's three: 50-300% in steps of 5 (nvf-play difficulty.rs).
         "difficulty-player-damage" | "difficulty-npc-damage" | "difficulty-kill-xp" => Some((0..51).map(|i| format!("{}%", 50 + 5 * i)).collect()),
         k if colour_of_part(k).is_some() => Some((0..=255).map(|i: u32| i.to_string()).collect()),
@@ -394,6 +401,15 @@ mod tests {
         let strength = steps("volumetric-light-strength").unwrap();
         assert_eq!((strength.len(), strength[0].as_str(), strength[15].as_str(), strength[20].as_str()), (21, "0%", "150%", "200%"));
         assert_eq!(strength[(0.75f64 * 20.0).round() as usize], "150%");
+        // The colour grade's middles are their neutral values: a stored 0.5 reads 100 % (warmth: 0).
+        let at_middle = |key: &str| {
+            let words = steps(key).unwrap();
+            words[((words.len() - 1) as f64 * 0.5).round() as usize].clone()
+        };
+        assert_eq!((at_middle("colour-saturation").as_str(), at_middle("colour-contrast").as_str(), at_middle("colour-brightness").as_str(), at_middle("colour-warmth").as_str()), ("100%", "100%", "100%", "0"));
+        let warmth = steps("colour-warmth").unwrap();
+        assert_eq!((warmth.len(), warmth[0].as_str(), warmth[24].as_str(), warmth[40].as_str()), (41, "-100", "+20", "+100"));
+        assert_eq!((steps("colour-contrast").unwrap()[0].as_str(), steps("colour-brightness").unwrap()[20].as_str()), ("50%", "150%"));
         assert_eq!(steps("pipboy-blue").unwrap().len(), 256);
         assert_eq!(colour_of_part("hud-green"), Some("hud-colour"));
         assert_eq!(preset_rgb("blue"), Some([46, 207, 255]));

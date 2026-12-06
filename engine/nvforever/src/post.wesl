@@ -15,6 +15,9 @@ struct Post {
     grade: vec4<f32>,
     // x: ambient light, y: wider clarity, z: depth cues (0: none); w unused (post.rs PostEffects::look).
     look: vec4<f32>,
+    // The player's colour grade: x saturation, y contrast, z brightness (1: as the picture is),
+    // w warmth (0: none) (post.rs PostEffects::colour, ColourGrade).
+    colour: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -256,6 +259,24 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     if post.params.z > 0.0 {
         c += textureSampleLevel(glow, source_sampler, in.uv, 0.0).rgb * post.params.z;
+    }
+    if post.colour.x != 1.0 || post.colour.y != 1.0 || post.colour.z != 1.0 || post.colour.w != 0.0 {
+        // The player's colour grade (Nuclear Sunset fork, own code), last so the glow is graded
+        // with the rest. Warmth: a white balance, red up and blue down (or the reverse) at the
+        // same luminance. Saturation: about the luminance. Contrast: on the luminance about mid
+        // grey as it is shown (gamma 2.2), the colours kept; light over white takes white's
+        // factor, so a bright sky is not blown up. Brightness: a plain factor, last.
+        var balance = vec3(1.0 + 0.12 * post.colour.w, 1.0 + 0.02 * post.colour.w, 1.0 - 0.14 * post.colour.w);
+        balance /= luminance(balance);
+        c *= balance;
+        c = max(mix(vec3(luminance(c)), c, post.colour.x), vec3(0.0));
+        let lum = luminance(c);
+        if lum > 1e-4 {
+            let held = min(lum, 1.0);
+            let shown = pow(held, 1.0 / 2.2);
+            c *= pow(max((shown - 0.5) * post.colour.y + 0.5, 0.0), 2.2) / held;
+        }
+        c *= post.colour.z;
     }
     return vec4(c, src.a);
 }

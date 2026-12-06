@@ -1628,7 +1628,9 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         ),
         (
             "ambient-light",
-            "Ambient light",
+            // Optional: the whole rework look leaves it as it is [the owner, 2026-12-06: "Add
+            // (optional) to ambient light and make the whole rework look follow my settings"].
+            "Ambient light (optional)",
             "On: a soft light gathered from the surroundings lies over the picture, more where they are bright, with a little more colour in dull tones.",
             "--graphics",
             |w| w.resource::<Graphics>().ambient_light,
@@ -1651,19 +1653,26 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             |w, on| w.resource_mut::<Graphics>().depth_cues = on,
         ),
         (
-            "rework-look",
+            // The key was `rework-look` until 2026-12-06, when the row stopped counting Ambient
+            // light: an INI written before holds that row's old value (0 for the four on and
+            // Ambient light off, the owner's own), and the start applies a row whose stored value
+            // differs from its state, so under the old key it would have turned the four off.
+            "whole-rework-look",
             "Whole rework look",
-            "On: Clarity, Local contrast, Bump detail, Ambient light and Depth cues all on (Clarity (old) off); off: all off. Each can still be set on its own.",
+            "On: Clarity, Local contrast, Bump detail and Depth cues all on (Clarity (old) off); off: all off. Ambient light stays as you set it.",
             "--graphics",
+            // Ambient light is optional: neither read nor set here, so the row follows the
+            // player's own choice for it [the owner, 2026-12-06: "make the whole rework look
+            // follow my settings"].
             |w| {
                 let g = w.resource::<Graphics>();
-                g.local_contrast && g.bump_detail && g.ambient_light && g.clarity_wide && g.depth_cues
+                g.local_contrast && g.bump_detail && g.clarity_wide && g.depth_cues
             },
             // The old, finer Clarity is left out: it made cloud edges look odd [the owner,
             // 2026-12-03: "Let clarity 2 be the main clarity"].
             |w, on| {
                 let mut g = w.resource_mut::<Graphics>();
-                (g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues) = (on, on, on, on, on);
+                (g.local_contrast, g.bump_detail, g.clarity_wide, g.depth_cues) = (on, on, on, on);
                 g.clarity = false;
             },
         ),
@@ -1882,6 +1891,106 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
     // while its switch is off (`settings_layout::NEEDS`).
     for (i, (key, label, note)) in POST_STRENGTH_ROWS.into_iter().enumerate() {
         add_setting(app, Setting::slider(key, GROUP_GRAPHICS, label, note, post_strength_slider(i)));
+    }
+    // The player's own colour grade (Nuclear Sunset fork; post.rs `ColourGrade`): four sliders
+    // that change nothing at their middle (Display › Colour Grading).
+    for (key, label, note, slider) in colour_grade_rows() {
+        add_setting(app, Setting::slider(key, GROUP_GRAPHICS, label, note, slider));
+    }
+}
+
+/// The colour grade rows: key, label, note and slider, in the page's order [design: Light
+/// 2026-12-06, "some options for color grading like saturation"]. Each slider's middle is
+/// the neutral value (100%, or 0 for warmth), so a fresh INI changes nothing.
+fn colour_grade_rows() -> [(&'static str, &'static str, &'static str, Slider); 4] {
+    use crate::post::ColourGrade;
+    [
+        (
+            "colour-saturation",
+            "Saturation",
+            "How colourful the picture is: 100% as it is, 0% black and white, up to 200%. Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).saturation, ColourGrade::SATURATION_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.saturation = to_thousandth(grade_value(v, ColourGrade::SATURATION_RANGE))),
+                min: 0.0,
+                step: 0.025,
+                shown: Some(|v| format!("{:.0}%", grade_value(v, ColourGrade::SATURATION_RANGE) * 100.0)),
+            },
+        ),
+        (
+            "colour-contrast",
+            "Contrast",
+            "How far light and dark stand apart: 100% as it is, lower is flatter, up to 150%. Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).contrast, ColourGrade::FACTOR_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.contrast = to_thousandth(grade_value(v, ColourGrade::FACTOR_RANGE))),
+                min: 0.0,
+                step: 0.05,
+                shown: Some(|v| format!("{:.0}%", grade_value(v, ColourGrade::FACTOR_RANGE) * 100.0)),
+            },
+        ),
+        (
+            "colour-brightness",
+            "Brightness",
+            "How bright the whole picture is, from 50% to 150%; 100% as it is. Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).brightness, ColourGrade::FACTOR_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.brightness = to_thousandth(grade_value(v, ColourGrade::FACTOR_RANGE))),
+                min: 0.0,
+                step: 0.05,
+                shown: Some(|v| format!("{:.0}%", grade_value(v, ColourGrade::FACTOR_RANGE) * 100.0)),
+            },
+        ),
+        (
+            "colour-warmth",
+            "Warmth",
+            "The picture's colour temperature: 0 as it is, above 0 warmer (more orange), below 0 cooler (more blue). Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).warmth, ColourGrade::WARMTH_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.warmth = to_thousandth(grade_value(v, ColourGrade::WARMTH_RANGE))),
+                min: 0.0,
+                step: 0.025,
+                shown: Some(|v| warmth_text(grade_value(v, ColourGrade::WARMTH_RANGE))),
+            },
+        ),
+    ]
+}
+
+/// A colour grade value as its slider's part: the range `lo..=hi` as 0..=1, to the thousandth
+/// as the INI keeps it.
+fn grade_part(v: f32, (lo, hi): (f32, f32)) -> f32 {
+    to_thousandth(((v - lo) / (hi - lo)).clamp(0.0, 1.0))
+}
+
+/// The value a slider's part stands for in the range `lo..=hi`.
+fn grade_value(part: f32, (lo, hi): (f32, f32)) -> f32 {
+    lo + part.clamp(0.0, 1.0) * (hi - lo)
+}
+
+/// Warmth as the page shows it: -100 to 100 in whole numbers, 0 plain, a plus before the
+/// warmer.
+fn warmth_text(warmth: f32) -> String {
+    match (warmth * 100.0).round() as i32 {
+        0 => "0".to_string(),
+        n => format!("{n:+}"),
+    }
+}
+
+/// The player's colour grade (post.rs `ColourGrade`), the default while it is not there yet
+/// (the INI is read before every plugin's resource may exist).
+fn colour_grade(w: &World) -> crate::post::ColourGrade {
+    w.get_resource::<crate::post::ColourGrade>().copied().unwrap_or_default()
+}
+
+/// Change the player's colour grade, made when it is not there yet.
+fn set_colour_grade(w: &mut World, change: impl FnOnce(&mut crate::post::ColourGrade)) {
+    let mut grade = colour_grade(w);
+    change(&mut grade);
+    match w.get_resource_mut::<crate::post::ColourGrade>() {
+        Some(mut r) => {
+            r.set_if_neq(grade);
+        }
+        None => w.insert_resource(grade),
     }
 }
 
@@ -2165,7 +2274,7 @@ fn register_pipeline_waits(app: &mut App) {
     // others.
     for key in [
         "anti-aliasing", "shadow-filter", "upscaler", "upscaler-quality", "ambient-occlusion",
-        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen", "clarity", "local-contrast", "bump-detail", "ambient-light", "clarity-wide", "depth-cues", "rework-look",
+        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen", "clarity", "local-contrast", "bump-detail", "ambient-light", "clarity-wide", "depth-cues", "whole-rework-look",
         "light-shafts", "water-reflections", "water-effects", "water-mirror", "sun-shadows", "grade",
         "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "cloud-shadows", "terrain-shadows", "heat-haze", CLOUDS_KEY, VOLUMETRIC_LIGHT_KEY, MESH_BLEND_KEY, "distant-lights",
         // ALC shadows' first point and spot light shadow views specialize their passes.
@@ -3790,7 +3899,7 @@ dlss-model=Preset K
             ("ambient-light", &["--graphics"]),
             ("clarity-wide", &["--graphics"]),
             ("depth-cues", &["--graphics"]),
-            ("rework-look", &["--graphics"]),
+            ("whole-rework-look", &["--graphics"]),
             ("anisotropic", &["--graphics", "--graphics-only"]),
             (crate::graphics::AUTHORED_MATERIALS_KEY, &["--graphics-only"]),
             (crate::graphics::AUTHORED_REFLECTIONS_KEY, &["--graphics-only"]),
@@ -4705,5 +4814,92 @@ fps-counter=1
         app.update();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the INI is never written");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Ambient light is optional and the colour grade is the player's own (Nuclear Sunset fork).
+#[cfg(test)]
+mod colour_grade_tests {
+    use super::*;
+    use crate::post::ColourGrade;
+
+    fn rows_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(Graphics::preset(graphics::Preset::Vanilla));
+        register_graphics(&mut app);
+        app
+    }
+
+    fn row(app: &App, key: &str) -> nvf_play::settings::Setting {
+        *app.world().resource::<nvf_play::settings::Settings>().list().iter().find(|s| s.key == key).unwrap_or_else(|| panic!("no row {key}"))
+    }
+
+    /// Whole rework look neither counts Ambient light nor sets it, so it follows the player's
+    /// own choice for it, whichever way that went [the owner, 2026-12-06: "Add (optional) to
+    /// ambient light and make the whole rework look follow my settings"].
+    #[test]
+    fn the_whole_rework_look_leaves_ambient_light_as_the_player_set_it() {
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        let (look, ambient) = (row(&app, "whole-rework-look"), row(&app, "ambient-light"));
+        assert_eq!(ambient.label, "Ambient light (optional)");
+        for start in [false, true] {
+            app.world_mut().resource_mut::<Graphics>().ambient_light = start;
+            look.put(app.world_mut(), 1.0);
+            let g = *app.world().resource::<Graphics>();
+            assert!(g.local_contrast && g.bump_detail && g.clarity_wide && g.depth_cues, "the four are on");
+            assert!(!g.clarity, "the old Clarity stays out of the look");
+            assert_eq!(g.ambient_light, start, "turning the look on leaves Ambient light as it was");
+            // Ambient light flipped on its own: the look still shows On.
+            app.world_mut().resource_mut::<Graphics>().ambient_light = !start;
+            assert_eq!(look.value(app.world()), 1.0, "On while the four are on, Ambient light either way");
+            look.put(app.world_mut(), 0.0);
+            let g = *app.world().resource::<Graphics>();
+            assert!(!g.local_contrast && !g.bump_detail && !g.clarity_wide && !g.depth_cues, "the four are off");
+            assert_eq!(g.ambient_light, !start, "turning the look off leaves Ambient light as it was");
+            assert_eq!(look.value(app.world()), 0.0);
+        }
+        // One of the four off: not the whole look.
+        look.put(app.world_mut(), 1.0);
+        app.world_mut().resource_mut::<Graphics>().depth_cues = false;
+        assert_eq!(look.value(app.world()), 0.0);
+    }
+
+    /// The Colour Grading sliders change nothing at their middle (a fresh INI is no change),
+    /// move one part each, and read in the words the page shows.
+    #[test]
+    fn the_colour_grade_sliders_are_neutral_at_their_middle() {
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        let keys = ["colour-saturation", "colour-contrast", "colour-brightness", "colour-warmth"];
+        let rows = keys.map(|k| row(&app, k));
+        for s in &rows {
+            let slider = s.slider.expect("a slider");
+            assert_eq!(s.value(app.world()), 0.5, "{} starts at its middle", s.key);
+            assert!(nvf_play::settings::slider_values(&slider) > nvf_play::settings::LIST_MOST, "{} has more than a list's values", s.key);
+            assert_eq!(slider.fit(0.5), 0.5, "{}: the middle is a step", s.key);
+        }
+        let words = |at: f32| rows.map(|s| s.slider.unwrap().text(at));
+        assert_eq!(words(0.5), ["100%", "100%", "100%", "0"]);
+        assert_eq!(words(0.0), ["0%", "50%", "50%", "-100"]);
+        assert_eq!(words(1.0), ["200%", "150%", "150%", "+100"]);
+        assert_eq!(rows[3].slider.unwrap().text(0.6), "+20");
+        assert!(app.world().get_resource::<ColourGrade>().is_none_or(|g| g.is_neutral()));
+        let sliders = rows.map(|s| s.slider.unwrap());
+        for (s, part) in rows.iter().zip([0.75, 0.55, 0.0, 0.6]) {
+            s.put(app.world_mut(), part);
+        }
+        let g = *app.world().resource::<ColourGrade>();
+        assert_eq!(g, ColourGrade { saturation: 1.5, contrast: 1.05, brightness: 0.5, warmth: 0.2 });
+        assert!(!g.is_neutral());
+        // What the INI keeps comes back as the same grade.
+        for (s, slider) in rows.iter().zip(sliders) {
+            let kept = format!("{:.3}", s.value(app.world())).parse::<f32>().unwrap();
+            assert_eq!(slider.fit(kept), s.value(app.world()), "{} comes back unchanged", s.key);
+        }
+        for s in &rows {
+            s.put(app.world_mut(), 0.5);
+        }
+        assert!(app.world().resource::<ColourGrade>().is_neutral(), "back at the middle: no change");
     }
 }

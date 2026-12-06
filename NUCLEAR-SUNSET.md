@@ -54,9 +54,11 @@ window. Add `--console` to show one: `"Play Nuclear Sunset.cmd" --console`, or p
 `--console` after the exe's path in a shortcut. Every run is also logged in
 `Documents\My Games\NVForever\logs\`.
 
-**The rework look** (Clarity, Local contrast, Bump detail, Ambient light, Clarity 2, Depth
-cues) is off by default: Settings > Graphics > **Whole rework look**, each with its own
-strength slider.
+**The rework look** (Clarity, Local contrast, Bump detail and Depth cues, with Ambient light as
+an optional extra) is off by default: Settings > Display > Upscaling and Anti-Aliasing >
+**Whole rework look** turns the four on together and leaves Ambient light as you set it; each
+has its own strength slider. **Colour grading** (Settings > Display > Colour Grading) adds your
+own Saturation, Contrast, Brightness and Warmth, all neutral until you move them.
 
 **Reporting bugs**: press **F8** in game, then **N** to write a note (Enter saves); it is kept
 with where you stood in `Documents\My Games\NVForever\bug-log.jsonl`. Send that file and the
@@ -113,6 +115,15 @@ and the `logs` folder, is `~/.local/share/nvforever` (or `$XDG_DATA_HOME/nvforev
 folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` folder.
 
 ## Changelog
+
+**Next release (after `ns-2026.12.05`)**
+- **Settings**: Ambient light is marked "(optional)", and **Whole rework look** no longer
+  counts or sets it: it turns Clarity, Local contrast, Bump detail and Depth cues on or off
+  and shows On while those four are on, so Ambient light stays as you set it.
+- **Colour Grading** (Settings > Display): your own **Saturation**, **Contrast**,
+  **Brightness** and **Warmth** sliders, each neutral at its middle (so a fresh install
+  changes nothing), applied last so the glow is graded with the picture. Not in the original.
+  Not yet checked in game.
 
 **2026-12-05, `ns-2026.12.05`** (full notes on the release page)
 - **Controller**: tap L3 sprints and keeps sprinting until forward is released, you crouch,
