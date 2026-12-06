@@ -2412,3 +2412,8 @@ name = "简体中文"
 "Leave Lobby" = "离开大厅"
 "Players ({n} of {max}):" = "玩家（{n}/{max}）："
 "No answer from the host: check the code, and that their lobby is open." = "主机没有回应：请检查代码，并确认对方的大厅已开放。"
+# The settings page's tiles
+"Enter to change" = "按回车更改"
+"A to change" = "按 A 更改"
+"Left/Right, then Enter" = "左右调整后按回车"
+"Left/Right, then A or B" = "左右调整后按 A 或 B"

@@ -1174,3 +1174,8 @@ name = "Français"
 "Leave Lobby" = "Quitter le salon"
 "Players ({n} of {max}):" = "Joueurs ({n} sur {max}) :"
 "No answer from the host: check the code, and that their lobby is open." = "Pas de réponse de l'hôte : vérifiez le code, et que son salon est ouvert."
+# The settings page's tiles
+"Enter to change" = "Entrée pour modifier"
+"A to change" = "A pour modifier"
+"Left/Right, then Enter" = "Gauche/Droite, puis Entrée"
+"Left/Right, then A or B" = "Gauche/Droite, puis A ou B"

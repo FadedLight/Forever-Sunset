@@ -449,6 +449,30 @@ while out of reach, logged as `settings: <older key> <choice>`, the rows it sets
 player's and kept in the INI. The older key is no row of its own: it is not on the page, in
 the search or in the Changed list.
 
+### The tiled page
+
+The settings page draws its rows as tiles, side by side under their headings, like the
+launcher's dashboard [design: Light, 2026-12-05]. It is the same page: the same rows, tabs,
+headings, notes, search and Changed list; only the placing and the keys differ.
+`[UI] SettingsLayout=List` in NVForever.ini goes back to the list.
+
+- **When**: a tile is at least 330 interface units wide, up to 3 side by side. A view with
+  room for one only, touch input, and a run without a settings file (tests, unattended runs)
+  stay a list.
+- **Search**: with keyboard and mouse the search's box is always over the tiles; clicking it
+  opens the search. A controller does not show it.
+- **Names**: a tile cuts a name too long for it; the note then starts with the whole name.
+- **Lines** (`settings_view::grid_lines`): headings, crumbs and the Category row keep a line
+  of their own; the list's empty lines are not drawn; a line of tiles is two rows high.
+- **Moving**: Up and Down change line and keep the column over headings and short lines.
+  Left and Right (A and D) move along the line and stop at its ends. On a heading and the
+  Category row they do what they do in the list.
+- **Changing**: Enter or A on a tile does what it does in the list. A tile whose Left and
+  Right change a number (a slider, a sensitivity, a timing) takes them only after Enter or
+  A; Enter, Esc, Backspace or B stops changing it. A greyed slider is not entered.
+- **The window** scrolls by lines and never ends on a heading whose tiles are not shown.
+  While it scrolls, the note and the heading links under it stay where they are.
+
 ## 5. Custom colours (`ui_colour.rs`)
 
 The HUD's and the Pip-Boy's colour lists always offer Custom [design: #1953]. Taking it

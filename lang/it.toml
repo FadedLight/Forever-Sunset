@@ -1177,3 +1177,8 @@ name = "Italiano"
 "Leave Lobby" = "Esci dalla lobby"
 "Players ({n} of {max}):" = "Giocatori ({n} su {max}):"
 "No answer from the host: check the code, and that their lobby is open." = "Nessuna risposta dall'host: controlla il codice, e che la sua lobby sia aperta."
+# The settings page's tiles
+"Enter to change" = "Invio per modificare"
+"A to change" = "A per modificare"
+"Left/Right, then Enter" = "Sinistra/Destra, poi Invio"
+"Left/Right, then A or B" = "Sinistra/Destra, poi A o B"
