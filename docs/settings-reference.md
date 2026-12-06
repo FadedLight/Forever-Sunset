@@ -1144,7 +1144,7 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 - On the page: Left/Right or A: how long a button is held before a Hold binding acts. Kept
   as "Hold Time" in [Controller].
-- In full: 0.25, 0.3, 0.4 (the default), 0.5, 0.6 or 0.8 seconds, for every Hold binding
+- In full: 0.15, 0.2, 0.25, 0.3, 0.4 (the default) or 0.6 seconds, for every Hold binding
   the player makes ("Hold X"); the holds built into another control (holding Menu Mode for
   the light) keep their own times. With a controller only. docs/design/controller.md §2a.
 
@@ -1160,7 +1160,7 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 - On the page: Left/Right or A: how far apart a combo's two buttons may go down, in either
   order; a button in a combo waits this long. Kept as "Combo Window" in [Controller].
-- In full: 50, 75, 100 (the default), 125, 150 or 200 milliseconds. Two buttons of a combo
+- In full: 40, 60, 80, 100 (the default), 120 or 140 milliseconds. Two buttons of a combo
   that go down within it, in either order, act as the combo only; neither button's own
   binding acts. Any button that is part of a combo waits this long before its own binding
   acts (Sneak on LB with LB + RB bound), or acts late when let go sooner. With a controller

@@ -19,7 +19,7 @@ NVForever only reads it; it never changes your game or MO2 folders.
 1. **Unzip** the newest `NVForever-ns-*.zip` from this fork's [releases](https://github.com/FadedLight/NVForever-NuclearSunset/releases) to a folder of its own,
    **not** inside the game or the MO2 folder. Example: `C:\Games\NVForever-NS`.
 2. **Start `nvforever-launcher.exe`** from that folder and open the **GAME FOLDER** page.
-3. In the **Mod Organizer 2** card, click **Find it**. If that finds nothing, click
+3. In the **Modded (Mod Organizer 2)** card, click **Find my modlists** and pick yours. If it is not listed, click
    **Browse…** and pick your Nuclear Sunset folder: the one that holds `ModOrganizer.exe`
    (the folder you installed Nuclear Sunset to with Wabbajack, for example
    `D:\Modlists\NuclearSunset`).
@@ -28,7 +28,7 @@ NVForever only reads it; it never changes your game or MO2 folders.
 5. On the same page, set **New game start** to **TTW on**. This makes a new game start
    with Tale of Two Wastelands' opening instead of Doc Mitchell's. (This replaces the old
    step of editing `NVForever.ini` by hand.)
-6. Click **Save**, then **Play**. MO2 does not need to be open.
+6. Click **Use this modlist**, then **Play**. MO2 does not need to be open.
 
 **Without the launcher**: open `Play Nuclear Sunset.cmd` in Notepad and change the two
 `set` lines at the top to your own folder and profile, for example:
@@ -68,7 +68,72 @@ NVForever launcher from the same folder: its updater puts upstream's files there
 
 NVForever never writes into the game folder, the MO2 folders or `Documents\My Games\FalloutNV`.
 
+## Playing through Steam (controller, Steam Input)
+
+Add the launcher to Steam and Steam Input lets a PlayStation, Switch or other pad act as an
+Xbox pad, for the launcher and for the game it starts.
+
+1. In Steam: **Games** > **Add a Non-Steam Game to My Library** > **Browse**, pick
+   `nvforever-launcher.exe`, then **Add Selected Programs**.
+2. In your **Library**, right-click it > **Properties** > **Controller**, and set the
+   override to **Enable Steam Input**.
+3. For a PlayStation pad, also turn on PlayStation support under **Steam** > **Settings** >
+   **Controller**.
+4. In the shortcut's controller layout, pick a **Gamepad** template. A keyboard and mouse
+   layout will not drive the launcher.
+5. Close **DS4Windows** while you play this way. Both at once can send every press twice.
+6. Start it with **Play** from Steam, not by opening the file.
+
+In the launcher: stick or D-pad moves, **A** chooses, **B** backs out, **LB / RB** change
+page, **LT / RT** change the settings tab. **Full screen** is the button at the top right, **F11**, or
+the pad's View (Share) button. The launcher ignores the pad while the game runs
+or its window is not in front. Typing (the search box, folder paths) still needs a keyboard.
+The **Input** list at the top picks which controller drives the launcher, or none. The mouse and
+keyboard always work.
+Without Steam, the launcher reads Xbox pads and anything DS4Windows presents as one.
+
 ## Changelog
+
+**2026-12-05, `ns-2026.12.05`** (full notes on the release page)
+- **Controller**: tap L3 sprints and keeps sprinting until forward is released, you crouch,
+  attack or tap again; hold L3 for 0.15 s to crouch (Hold times now start at 0.15 s). Prone is not built.
+- **Tiled settings page**, **faster start** (one listing per MO2 mod folder), **no bloom halos**
+  in Megaton (ratio capped at x1.5), **EquipMe and switched-off function scripts fixed**,
+  **Yes/No prompt labels**, synced with upstream v0.9.1 and 163 more commits.
+
+**Also in 2026-12-05 (written 2026-12-04)**
+- **Launcher**: NV Forever - Nuclear Sunset; settings as tiles with search and an Audio tab;
+  Find my modlists; full screen with a controller dashboard and themes; modded or New Vegas
+  test room.
+- **Test room**: wall buttons for skills and health, a health item dropper, a holotape from
+  Debug options, boards behind the guns.
+- **Distance sound** (Audio, off by default): far sounds arrive late and duller.
+- **The grey Capital Wasteland is gone.** Megaton's weather region (Desert Natural Weathers)
+  lists only the "Megaton destroyed" weather; the engine kept following it while that weather
+  was switched off, so a save's weather (Point Lookout's lighthouse fog) never changed. A region
+  with nothing available now hands over to the climate.
+- **Far hills no longer flicker in and out of the height fog as you turn the camera**; the
+  fog tells sky from land by true distance.
+- **Random keys no longer make you lean** (True Leaning's unset keys were read as "any key";
+  the same fix stops mods like BATH firing their hotkeys on every key).
+- **Hardcore and the difficulty lock can be turned off and stay off**: a skip list,
+  `script-runner-skip.txt` next to NVForever.ini, names Script Runner files NVForever does
+  not run. A script that leaves saving disabled, or the Pip-Boy locked for over a minute
+  outside a scene, no longer blocks you for good.
+- **NPCs fix themselves when stuck** (way planned again, then their package chosen again),
+  follow a target that moves, and give up on one that is gone or dead.
+- **Outdoor Fog Distance has an "Off" end.**
+- **Buying from a merchant no longer counts as theft**, and scripted mines can be disarmed
+  (from Sofia Mironenko's fork).
+- **Distant-terrain cache** now notices plugin changes under MO2 (one rebuild on first start).
+- **Upscaler shimmer**: `NVF_UPSCALER_MIP_BIAS_OFFSET` (the Play shortcut sets 1) softens the
+  upscalers' texture sharpening that made distant leaves flicker.
+- **New console command `testroom`**: lays out the load order's items in rows where you stand
+  (`testroom weapons 2`, `testroom find grenade`, `testroom clear`).
+- Synced with upstream NVForever (v0.9.1 and 316 commits).
+- Known issues: a PlayStation pad works best through Steam Input; the
+  character-preset prompt's Yes/No buttons draw black; the Capital Wasteland tint is weak with
+  Neutral Weathers.
 
 **2026-12-03, second build** (`ns-2026.12.03.2`; testers' reports from the first)
 - **No more Dead Money, Honest Hearts, Big MT or Lonesome Road weather in the Mojave** (nor

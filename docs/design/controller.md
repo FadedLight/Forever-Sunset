@@ -258,7 +258,7 @@ one by the gesture made), `bindings.rs` (`SPLITS`, `overlaps`).
 | Built in | `With Menu Mode` | a split hold still in its original control (below) |
 
 Stick directions are presses only. Start is refused as a part of any kind. The Hold time
-(0.25-0.8 s, 0.4 by default), Double-tap window (0.2-0.5 s, 0.3 by default) and Combo
+(0.15-0.6 s, 0.4 by default), Double-tap window (0.2-0.5 s, 0.3 by default) and Combo
 window (50-200 ms, 100 by default) are rows under Controls › Input with a controller, kept
 as `Hold Time`, `Double Tap Window` and `Combo Window` in `[Controller]`.
 
