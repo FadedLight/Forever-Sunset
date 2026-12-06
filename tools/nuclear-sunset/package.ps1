@@ -1,6 +1,7 @@
 # Package a Nuclear Sunset fork release in the shape the launcher's updater installs
 # (crates/nvf-launcher/src/fork.rs, update.rs): NVForever-<tag>-x86_64-pc-windows-msvc.zip
-# with one top folder of the same name, and SHA256SUMS.txt beside it.
+# with one top folder of the same name; a second archive, NVForever-<tag>-regular-..., for
+# people who put their own mod list together; and SHA256SUMS.txt listing both.
 #
 #   tools\nuclear-sunset\package.ps1 -Tag ns-2026.11.27 -EngineTarget <dir> -RootTarget <dir> -Out <dir>
 #
@@ -46,12 +47,27 @@ $ErrorActionPreference = 'Continue'
 if ($LASTEXITCODE -ne 0) { throw 'third_party_licenses.py failed' }
 $ErrorActionPreference = 'Stop'
 
-$zip = Join-Path $Out "$name.zip"
-if (Test-Path $zip) { Remove-Item -Force $zip }
-# Windows' own bsdtar: `/` between parts (Windows PowerShell's Compress-Archive writes `\`).
-& "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $Out $name
-if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
-$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-"$hash  $name.zip" | Set-Content -Encoding ascii (Join-Path $Out 'SHA256SUMS.txt')
-"packed $zip"
-"sha256 $hash"
+# The regular build, for a mod list the player puts together: the same programs without the
+# modlist's start script; regular.txt makes its launcher say so and update to this kind.
+$regular = "NVForever-$Tag-regular-x86_64-pc-windows-msvc"
+$plain = Join-Path $Out $regular
+if (Test-Path $plain) { Remove-Item -Recurse -Force $plain }
+Copy-Item -Recurse $dist $plain
+Remove-Item -Force "$plain\Play Nuclear Sunset.cmd"
+Remove-Item -Recurse -Force "$plain\docs\nuclear-sunset"
+Rename-Item "$plain\NUCLEAR-SUNSET.md" 'FORK-CHANGES.md'
+'The regular build, for a mod list you put together yourself. The launcher reads this file.' |
+    Set-Content -Encoding ascii "$plain\regular.txt"
+
+$sums = foreach ($n in $name, $regular) {
+    $zip = Join-Path $Out "$n.zip"
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    # Windows' own bsdtar: `/` between parts (Windows PowerShell's Compress-Archive writes `\`).
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $Out $n
+    if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
+    $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+    "$hash  $n.zip"
+}
+$sums | Set-Content -Encoding ascii (Join-Path $Out 'SHA256SUMS.txt')
+"packed in $Out (sha256, file):"
+$sums

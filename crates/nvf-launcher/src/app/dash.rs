@@ -513,7 +513,7 @@ impl App {
         egui::Panel::top("dash-top").frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 14))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(52.0)));
-                ui.label(head("NV Forever - Nuclear Sunset", 30.0, ink_c));
+                ui.label(head(crate::fork::app_name(), 30.0, ink_c));
                 ui.label(RichText::new(format!("v{}", version())).monospace().color(dim));
             });
             ui.add_space(8.0);

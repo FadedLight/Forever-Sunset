@@ -730,7 +730,7 @@ pub struct Ready {
 pub fn prepare(latest: &Latest, cache: &Path, game: Option<&GameInstall>, send: &dyn Fn(Msg), cancel: &AtomicBool) -> Result<Ready, String> {
     send(Msg::Phase(Phase::Checking));
     let target = target().ok_or("the releases have no archive for this system")?;
-    let (asset, kind) = choose_asset(&latest.assets, &latest.tag, target).ok_or_else(|| format!("v{} has no archive for {target}", latest.version))?;
+    let (asset, kind) = choose_asset(&latest.assets, &latest.tag, &crate::fork::edition_target(target, crate::fork::regular())).ok_or_else(|| format!("v{} has no archive for {target}", latest.version))?;
     let sums_asset = checksums_asset(&latest.assets).ok_or_else(|| format!("v{} publishes no {CHECKSUMS}, so its download cannot be checked", latest.version))?;
     for (url, name) in [(&asset.browser_download_url, &asset.name), (&sums_asset.browser_download_url, &sums_asset.name)] {
         if !fetchable(url, &latest.tag, name) {

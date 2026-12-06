@@ -25,6 +25,36 @@ pub const TAG_PREFIX: &str = "ns-";
 /// This build, as its release tag names it without [`TAG_PREFIX`].
 pub const BUILD: &str = "2026.12.03.2";
 
+/// A release also carries the regular build, for people who put their own list together: the
+/// same programs without the modlist's start script and name [design: Light, 2026-12-05].
+/// Its archive holds this file, which is how the launcher knows which one it is.
+pub const REGULAR_MARK: &str = "regular.txt";
+
+/// This launcher is the regular build's ([`REGULAR_MARK`] beside it).
+pub fn regular() -> bool {
+    static REGULAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REGULAR.get_or_init(|| std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(REGULAR_MARK).is_file())).unwrap_or(false))
+}
+
+/// The name the window and the headings show.
+pub fn app_name() -> &'static str {
+    if regular() {
+        "NV Forever"
+    } else {
+        "NV Forever - Nuclear Sunset"
+    }
+}
+
+/// The part of an archive's name after the tag: the regular build's has `regular-` before the
+/// target, so each build updates to its own kind.
+pub fn edition_target(target: &str, regular: bool) -> String {
+    if regular {
+        format!("regular-{target}")
+    } else {
+        target.to_string()
+    }
+}
+
 /// The version a release tag names: `ns-2026.11.27` -> `2026.11.27` (`v…` as upstream's).
 pub fn version_of_tag(tag: &str) -> &str {
     tag.strip_prefix(TAG_PREFIX).unwrap_or_else(|| tag.trim_start_matches('v'))
@@ -43,6 +73,16 @@ mod tests {
         assert!(crate::news::is_newer(version_of_tag("ns-2099.1.1"), BUILD));
         // The first two fork releases used a letter; they read as older than any later one.
         assert!(!crate::news::is_newer(version_of_tag("ns-2026.11.25b"), BUILD));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn each_build_updates_to_its_own_kind() {
+        let target = "x86_64-pc-windows-msvc";
+        let names = ["NVForever-ns-1-x86_64-pc-windows-msvc.zip", "NVForever-ns-1-regular-x86_64-pc-windows-msvc.zip"];
+        for (regular, want) in [(false, names[0]), (true, names[1])] {
+            assert_eq!(crate::update::archive_name("ns-1", &edition_target(target, regular)).0, want);
+        }
     }
 
     #[test]
