@@ -1097,34 +1097,7 @@ impl Ui {
     #[track_caller]
     pub fn load_menu(&mut self, src: &dyn Source, path: &str) -> Result<TileId, String> {
         self.entered("load_menu");
-        let mut doc = self.read_doc(src, path).ok_or_else(|| format!("{path}: not found"))?;
-        let name = doc
-            .nodes
-            .iter()
-            .find_map(|n| match n {
-                Node::Element(e) if e.is("menu") => Some(e.attr("name").unwrap_or("").to_string()),
-                _ => None,
-            })
-            .ok_or_else(|| format!("{path}: no <menu> element"))?;
-        // Nuclear Sunset fork: a UIO line whose tile is named only inside one of the menu's
-        // templates (Pip-Boy UI Tweaks' `cm_itemdata`, `bm_itemdata`, `rm_itemdata`, the stats
-        // list's `stats_list_template_extra`) has no tile until the template is used, so it is
-        // patched into the template's body here, before the menu is built, as prefab targets
-        // already are (`read_doc`) [observed: 2026-11-28 run, those lines "target missing"
-        // although their menus were loaded].
-        let mut in_templates = Vec::new();
-        for (i, decision) in self.uio.decisions.iter_mut().enumerate() {
-            let Some(tile) = decision.entry.tile.as_deref() else { continue };
-            if !decision.enabled || !matches!(&decision.entry.target, crate::uio::Target::Menu(n) if n.eq_ignore_ascii_case(&name)) {
-                continue;
-            }
-            if let Some(nodes) = template_named_nodes(&mut doc.nodes, tile, false) {
-                nodes.push(uio_include(&decision.entry.include));
-                decision.applied += 1;
-                decision.reason = "applied".into();
-                in_templates.push(i);
-            }
-        }
+        let doc = self.read_doc(src, path).ok_or_else(|| format!("{path}: not found"))?;
         let menu = doc
             .nodes
             .iter()
@@ -1133,6 +1106,7 @@ impl Ui {
                 _ => None,
             })
             .ok_or_else(|| format!("{path}: no <menu> element"))?;
+        let name = menu.attr("name").unwrap_or("").to_string();
         if let Some(old) = self.menu(&name) {
             self.unload_tile(old);
         }
@@ -1145,7 +1119,7 @@ impl Ui {
             .decisions
             .iter()
             .enumerate()
-            .filter(|(i, d)| d.enabled && !in_templates.contains(i) && matches!(&d.entry.target, crate::uio::Target::Menu(n) if n.eq_ignore_ascii_case(&name)))
+            .filter(|(_, d)| d.enabled && matches!(&d.entry.target, crate::uio::Target::Menu(n) if n.eq_ignore_ascii_case(&name)))
             .map(|(i, d)| (i, d.entry.clone()))
             .collect();
         for (i, entry) in entries {
@@ -2974,24 +2948,6 @@ fn named_nodes<'a>(nodes: &'a mut [Node], name: &str) -> Option<&'a mut Vec<Node
                 return Some(&mut e.children);
             }
             if let Some(found) = named_nodes(&mut e.children, name) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-/// The children of the tile named `name` inside a `<template>`'s body (`in_template`: the
-/// search is inside one already); `None` when no template holds such a tile. A tile of that
-/// name outside every template is left to the built menu's own search.
-fn template_named_nodes<'a>(nodes: &'a mut [Node], name: &str, in_template: bool) -> Option<&'a mut Vec<Node>> {
-    for node in nodes {
-        if let Node::Element(e) = node {
-            if in_template && is_tile(e) && e.attr("name").is_some_and(|n| n.eq_ignore_ascii_case(name)) {
-                return Some(&mut e.children);
-            }
-            let inside = in_template || e.is("template");
-            if let Some(found) = template_named_nodes(&mut e.children, name, inside) {
                 return Some(found);
             }
         }
