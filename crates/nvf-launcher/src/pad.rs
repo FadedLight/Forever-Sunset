@@ -14,7 +14,10 @@ pub const RB: u32 = 0x0200;
 pub const VIEW: u32 = 0x0020;
 pub const A: u32 = 0x1000;
 pub const B: u32 = 0x2000;
+// Read only by the Windows (XInput) pad code below.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const LT: u32 = 0x1_0000;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const RT: u32 = 0x2_0000;
 
 /// A held direction repeats after this long, then this often (seconds).
