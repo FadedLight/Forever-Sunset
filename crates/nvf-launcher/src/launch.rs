@@ -196,7 +196,7 @@ pub fn find_instances(roots: &[PathBuf], global: Option<&Path>) -> Vec<PathBuf> 
 /// Every instance [`find_instances`] turns up on this PC that [`check_mo2`] accepts: on each
 /// drive, and on the Desktop, in Documents and in Downloads.
 pub fn find_modlists() -> Vec<Mo2Check> {
-    let mut roots: Vec<PathBuf> = if cfg!(windows) { ('C'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).filter(|p| p.is_dir()).collect() } else { Vec::new() };
+    let mut roots: Vec<PathBuf> = if cfg!(windows) { ('B'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).filter(|p| p.is_dir()).collect() } else { Vec::new() };
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) {
         roots.extend(["Desktop", "Documents", "Downloads", "OneDrive/Desktop", "OneDrive/Documents"].map(|d| home.join(d)));
         if !cfg!(windows) {
