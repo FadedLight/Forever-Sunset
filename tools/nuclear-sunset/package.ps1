@@ -30,7 +30,8 @@ foreach ($f in @("$RootTarget\release\fnvtool.exe", "$RootTarget\release\nvforev
 Copy-Item -Recurse "$Src\schemas" "$dist\schemas"
 Copy-Item -Recurse "$Src\lang" "$dist\lang"
 foreach ($f in 'README.md', 'LICENSE', 'LEGAL.md', 'NUCLEAR-SUNSET.md', 'tools\release\README-release.md',
-               'tools\release\nvforever.cmd', 'tools\release\nvf-viewer.cmd', 'tools\nuclear-sunset\Play Nuclear Sunset.cmd') {
+               'tools\release\nvforever.cmd', 'tools\release\nvf-viewer.cmd', 'tools\nuclear-sunset\Play Nuclear Sunset.cmd',
+               'tools\nuclear-sunset\START-HERE.txt') {
     Copy-Item "$Src\$f" $dist
 }
 New-Item -ItemType Directory -Force "$dist\docs\nuclear-sunset" | Out-Null

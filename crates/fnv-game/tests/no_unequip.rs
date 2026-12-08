@@ -176,36 +176,58 @@ fn scripted_equip_item_refusals_do_not_abort_and_broken_weapon_equips() {
     assert!(g.world.peek(FormId::PLAYER_REF).unwrap().inventory.as_ref().unwrap().is_equipped(RIFLE));
 }
 
+/// EquipMe / UnequipMe take no parameters and lock nothing: after a mod holsters and
+/// re-draws the player's weapon with them, the menu can still put another weapon in its
+/// slot (#6184).
 #[test]
-fn equip_me_does_not_lock_and_a_dropped_lock_does_not_return() {
+fn equip_me_and_unequip_me_set_no_lock() {
+    let f = fixture();
+    let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+    eval(&mut g, "player.AddItem TestPistol 1\nplayer.AddItem TestRifle 1");
+    let inv_ref = "array_var refs\nref r\nlet refs := player.GetInvRefsForItem TestPistol\nlet r := refs[0]\n";
+    eval(&mut g, &format!("{inv_ref}r.EquipMe"));
+    assert!(g.world.get(FormId::PLAYER_REF).unwrap().inventory.as_ref().unwrap().is_equipped(PISTOL));
+    assert_eq!(g.world.equip_lock(FormId::PLAYER_REF, PISTOL), None, "EquipMe sets no NoUnequip lock");
+    eval(&mut g, &format!("{inv_ref}r.UnequipMe"));
+    assert_eq!(g.world.equip_lock(FormId::PLAYER_REF, PISTOL), None, "UnequipMe sets no NoEquip lock");
+    eval(&mut g, &format!("{inv_ref}r.EquipMe"));
+    // The menu's path: another weapon in the same slot.
+    assert!(g.world.equip(FormId::PLAYER_REF, RIFLE).is_ok());
+    assert!(g.world.equip(FormId::PLAYER_REF, PISTOL).is_ok());
+}
+
+/// A lock goes with the item: dropping the locked weapon frees it, so picking it up again
+/// (or another of the same base) is not locked on for good; a save carrying a lock on an
+/// item its actor no longer has loads without it (#6184).
+#[test]
+fn a_lock_goes_when_the_item_leaves_the_actor() {
     let f = fixture();
     let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
     let p = FormId::PLAYER_REF;
-    eval(&mut g, "player.AddItem TestPistol 1\nplayer.AddItem TestRifle 1");
-    let on_ref = |g: &mut Game<'_>, item: &str, call: &str| {
-        eval(g, &format!("array_var refs\nref r\nlet refs := player.GetInvRefsForItem {item}\nlet r := refs[0]\nr.{call}"));
-    };
-    let worn = |g: &Game<'_>, item: FormId| g.world.peek(p).unwrap().inventory.as_ref().unwrap().is_equipped(item);
-
-    // A bare EquipMe locks nothing: the other weapon takes its place.
-    on_ref(&mut g, "TestPistol", "EquipMe");
-    assert!(worn(&g, PISTOL));
-    assert_eq!(g.world.equip_lock(p, PISTOL), None);
-    on_ref(&mut g, "TestRifle", "EquipMe");
-    assert!(worn(&g, RIFLE) && !worn(&g, PISTOL));
-
-    // A bare UnequipMe does not lock the item off.
-    on_ref(&mut g, "TestRifle", "UnequipMe");
-    assert!(!worn(&g, RIFLE));
-    assert_eq!(g.world.equip_lock(p, RIFLE), None);
-    g.world.equip(p, RIFLE).unwrap();
-
-    // Locked on, dropped, picked up, put on again: no lock comes back.
-    eval(&mut g, "player.EquipItem TestPistol 1");
+    eval(&mut g, "player.AddItem TestPistol 1\nplayer.AddItem TestRifle 1\nplayer.EquipItem TestPistol 1");
     assert_eq!(g.world.equip_lock(p, PISTOL), Some(fnv_sim::world::EquipLock::NoUnequip));
-    g.world.drop_item(p, PISTOL, 1).unwrap();
-    g.world.add_item(p, PISTOL, 1).unwrap();
-    g.world.equip(p, PISTOL).unwrap();
-    assert_eq!(g.world.equip_lock(p, PISTOL), None);
-    g.world.equip(p, RIFLE).unwrap();
+    assert_eq!(g.world.equip(p, RIFLE).map(|_| ()), Err(SimError::EquipLocked { item: PISTOL, on: true }));
+
+    // The player's own drop is the way out of a lock no script releases.
+    let dropped = g.world.player_drop_item(PISTOL, 1).unwrap();
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(g.world.equip_lock(p, PISTOL), None, "the lock went with the dropped weapon");
+    eval(&mut g, "player.AddItem TestPistol 1\nplayer.EquipItem TestPistol 0");
+    assert!(g.world.equip(p, RIFLE).is_ok(), "a pistol picked up again is not locked on");
+
+    // A NoEquip lock goes once no unit is carried.
+    eval(&mut g, "player.UnequipItem TestRifle 1");
+    assert_eq!(g.world.equip_lock(p, RIFLE), Some(fnv_sim::world::EquipLock::NoEquip));
+    g.world.remove_item(p, RIFLE, 1).unwrap();
+    assert_eq!(g.world.equip_lock(p, RIFLE), None);
+
+    // A save written before the fix, with a lock on an item the player no longer has.
+    eval(&mut g, "player.EquipItem TestPistol 0");
+    let mut snap: GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.checked_snapshot().unwrap()).unwrap()).unwrap();
+    let r = snap.sim.refs.get_mut(&p).unwrap();
+    r.equip_locks.insert(RIFLE, fnv_sim::world::EquipLock::NoUnequip);
+    r.equip_locks.insert(PISTOL, fnv_sim::world::EquipLock::NoUnequip);
+    let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
+    assert_eq!(world.equip_lock(p, RIFLE), None, "not carried: the lock is gone on load");
+    assert_eq!(world.equip_lock(p, PISTOL), Some(fnv_sim::world::EquipLock::NoUnequip), "worn: the lock stays");
 }

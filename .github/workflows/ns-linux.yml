@@ -82,7 +82,7 @@ jobs:
           cp target/release/fnvtool target/release/nvforever-launcher engine/target/release/nvforever engine/target/release/nvf-viewer "dist/$name/"
           cp -r schemas lang "dist/$name/"
           cp README.md LICENSE LEGAL.md NUCLEAR-SUNSET.md tools/release/README-release.md "dist/$name/"
-          cp tools/release/nvforever.sh tools/release/nvf-viewer.sh "tools/nuclear-sunset/Play Nuclear Sunset.sh" "dist/$name/"
+          cp tools/release/nvforever.sh tools/release/nvf-viewer.sh "tools/nuclear-sunset/Play Nuclear Sunset.sh" tools/nuclear-sunset/START-HERE.txt "dist/$name/"
           cp docs/nuclear-sunset/*.md "dist/$name/docs/nuclear-sunset/"
           # The notices of every third-party package the programs are built from.
           python tools/release/third_party_licenses.py --target x86_64-unknown-linux-gnu --out "dist/$name/THIRD-PARTY-LICENSES.txt"

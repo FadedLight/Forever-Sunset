@@ -994,8 +994,9 @@ impl Mover for PhysMover<'_> {
 /// keeps its own hour and day; after the start, everyone reads the game's calendar.
 #[derive(Clone, Copy)]
 pub struct Clock {
-    pub hour: f32,
-    pub days_passed: f32,
+    /// Launch overrides. An omitted value comes from the game's calendar.
+    pub hour: Option<f32>,
+    pub days_passed: Option<f32>,
     /// Game hours per second.
     pub rate: f64,
 }
@@ -1092,8 +1093,6 @@ enum SeatOrder {
     GetUp,
     /// It never got on: the order to sit is taken back.
     Cancel,
-    /// Off the furniture: its walk goes on from where the furniture left it.
-    Stood,
 }
 
 /// One frame of a resident's seat: the next state and what to tell the furniture.
@@ -1138,7 +1137,8 @@ fn next_seat(seat: Seat, drawn: bool, on: bool, frame: &retry::Now, restart: boo
         }
         (Seat::Ordered(f, _), _) if on => (Seat::Ordered(f, true), None),
         (Seat::Ordered(..) | Seat::GettingUp(_), false) => (Seat::None, None),
-        (Seat::GettingUp(_), true) if !on => (Seat::None, Some(SeatOrder::Stood)),
+        // The furniture driver hands over the exit pose when the actor gets off.
+        (Seat::GettingUp(_), true) if !on => (Seat::None, None),
         (s, _) => (s, None),
     }
 }
@@ -1450,9 +1450,6 @@ struct Core {
     clock: Clock,
     /// The game's clock was set and its periodic choice switched on.
     prepared: bool,
-    /// A script set the clock before the first think (VCG00 stage 0's `Set GameHour to
-    /// 23` on a new game, #5274): the start clock leaves that hour as it is.
-    script_hour: bool,
     /// The NPCs a load found seated, with their furniture (`Game::take_saved_seats`):
     /// each is put back on at once when it becomes a resident (#3991).
     saved_seats: HashMap<u32, u32>,
@@ -1525,6 +1522,9 @@ struct Core {
     /// Actors an idle holds in place (`idles::IdleHolds`, docs/spec-notes/idles.md §15):
     /// they stand as a staggering actor does while it shows.
     posed: HashSet<u32>,
+    /// Actors a game places itself (a darts opponent, `darts_world.rs`): their AI does
+    /// not walk them; each is drawn where the game puts it ([`Residents::hold_pose`]).
+    scripted: HashMap<u32, RemotePose>,
     /// Creatures playing their unarmed stance's draw clip (`creature_stance.rs`: the
     /// ghoul's roar, the gecko's hiss) this frame: they stand until it ends, as a
     /// staggering actor does (#2686: an alerted ghoul slid across the floor roaring).
@@ -1730,6 +1730,17 @@ pub struct Residents {
 /// Standalone packages own their simulation; in play mode `SimState` owns it
 /// [design: `drive`]. Shared by drawing and prefetch so neither selects a stale world.
 impl Residents {
+    /// A game places actor `id` itself from now on, here: its AI does not walk it until
+    /// [`Residents::release_pose`] (a darts opponent, `darts_world.rs`) [design].
+    pub fn hold_pose(&mut self, id: u32, pose: RemotePose) {
+        self.core.scripted.insert(id, pose);
+    }
+
+    /// Actor `id` is its AI's to walk again, from where it was last placed.
+    pub fn release_pose(&mut self, id: u32) {
+        self.core.scripted.remove(&id);
+    }
+
     /// The fastest an actor runs here (its alert or calm run speed, units/s), for a
     /// guest to tell a host NPC's script move from its run (`coop::NpcTrack::pose`).
     pub fn top_speed(&self, id: u32) -> Option<f32> {
@@ -1967,7 +1978,6 @@ impl Residents {
             bound_pending: Vec::new(),
             clock,
             prepared: false,
-            script_hour: false,
             saved_seats: HashMap::new(),
             clock_text: String::new(),
             counts: [0; 4],
@@ -1999,6 +2009,7 @@ impl Residents {
             instant_speaker: None,
             staggering: HashSet::new(),
             posed: HashSet::new(),
+            scripted: HashMap::new(),
             drawing: HashSet::new(),
             carried_off: HashSet::new(),
             breaking: HashSet::new(),
@@ -2061,12 +2072,11 @@ impl Residents {
                 (
                     true,
                     format!(
-                        "ai: package choice ready in {:.2}s; {} named residents{}; the clock starts at {:02}:{:02} and runs {:.1} game minutes a second",
+                        "ai: package choice ready in {:.2}s; {} named residents{}; the clock starts at {} and runs {:.1} game minutes a second",
                         t0.elapsed().as_secs_f64(),
                         core.list.len(),
                         if all { " and every actor of the loaded cells" } else { "" },
-                        clock.hour.floor() as u32,
-                        (clock.hour.fract() * 60.0).floor() as u32,
+                        clock.hour.map_or_else(|| clock_text(&game), hour_text),
                         clock.rate * 60.0
                     ),
                 ),
@@ -2092,6 +2102,10 @@ impl Residents {
     /// This module's own game state (without `--play`).
     pub fn own_game(&mut self) -> Option<&mut Game<'static>> {
         self.own.as_deref_mut()
+    }
+
+    pub(crate) fn own_game_ref(&self) -> Option<&Game<'static>> {
+        self.own.as_deref()
     }
 
     /// Use the same simulation as `drive` for resident prefetch, including a resident
@@ -2888,9 +2902,6 @@ impl Core {
     /// console's `set GameHour to`).
     fn after_hour_jump(&mut self, game: &mut Game, nav: &NavState, world: &WorldData, streamer: &Streamer, mut phys: Option<&mut PhysState>) {
         let Some(jump) = game.take_hour_jump() else { return };
-        if !self.prepared {
-            self.script_hour = true;
-        }
         self.join(game);
         let doors = interiors_behind_doors(world, streamer, game.world.placed);
         let unseen = |p: fnv_nav::Place| !drawn(world, streamer, p.space, p.pos) && (streamer.buffer.holds(p.space, p.pos) || matches!(p.space, Space::Interior(c) if doors.contains(&c)));
@@ -3281,6 +3292,7 @@ impl Core {
         // [design: owner 2026-10-31].
         self.breaking = self.posed.iter().copied().filter(|id| !held.contains(id) && self.ai.agents.get(&FormId(*id)).is_some_and(|a| a.activity == Activity::Travelling)).collect();
         held.extend(self.posed.iter().copied());
+        held.extend(self.scripted.keys().copied());
         // The victim of a planted explosive stands where it is from its panic to the blast
         // (`GetPlantedExplosive`; docs/spec-notes/pickpocket.md §5) [hypothesis: the issue
         // reads "slows or stops"; stopping is the plainer of the two].
@@ -3546,9 +3558,9 @@ impl Core {
         self.note(game, blocks, &held, now);
     }
 
-    /// The first think with a game: the package interval, and the start clock (`--hour`,
-    /// `--day`, which reach a new game only here). A game `restored` from a save has the
-    /// save's clock and keeps it (#1607).
+    /// The first think sets the package interval and applies the direct-start clock.
+    /// A restored game keeps the save's clock (#1607). New Game's clock belongs to
+    /// the script startup, even when this runs behind the loading screen.
     fn prepare(&mut self, game: &mut Game, restored: bool) {
         if self.prepared {
             return;
@@ -3569,16 +3581,22 @@ impl Core {
             }
         }
         if !restored {
-            // A script's hour from before this think stays (#5274); the day is the start's.
-            let hour = (!self.script_hour).then_some((clock::GAME_HOUR, self.clock.hour.rem_euclid(24.0)));
-            for (edid, v) in hour.into_iter().chain([(clock::GAME_DAYS_PASSED, self.clock.days_passed)]) {
+            let hour = self.clock.hour.map(|hour| hour.rem_euclid(24.0));
+            let start = [(clock::GAME_HOUR, hour), (clock::GAME_DAYS_PASSED, self.clock.days_passed)];
+            for (edid, v) in start.into_iter().filter_map(|(edid, v)| v.map(|v| (edid, v))) {
                 if let Err(e) = set_global(game, edid, v) {
                     warn!("ai: {e}");
                 }
             }
         }
         if let Ok(c) = game.world.calendar() {
-            let whose = if restored { "the save's" } else if self.script_hour { "the start clock's, with a script's hour" } else { "the start clock's" };
+            let whose = if restored {
+                "the save's"
+            } else if self.clock.hour.is_some() || self.clock.days_passed.is_some() {
+                "the start clock's"
+            } else {
+                "the opening game's"
+            };
             info!("ai: the game's clock is {whose}: GameHour {:.3}, GameDaysPassed {:.3}", c.hour, c.days_passed);
         }
     }
@@ -3779,6 +3797,25 @@ impl Core {
         self.note(game, blocks, &HashSet::new(), now);
     }
 
+    /// The actors a game places ([`Core::scripted`]) put where it has them, as a co-op
+    /// guest's are put where the host has them ([`Core::follow`]): no physics body walks
+    /// them meanwhile; one is made again where it stands once it is let go (`coast`).
+    fn place_scripted(&mut self, mut phys: Option<&mut PhysState>) {
+        for (&id, pose) in &self.scripted {
+            let Some(a) = self.ai.agents.get_mut(&FormId(id)) else { continue };
+            a.walker.feet = pose.feet;
+            a.walker.heading = pose.heading;
+            a.walker.moving = pose.moving;
+            a.walker.turning = false;
+            a.walker.air = None;
+            a.walker.tri = fnv_nav::graph::NONE;
+            a.activity = if pose.moving { Activity::Travelling } else { Activity::There };
+            if let Some(p) = phys.as_deref_mut() {
+                p.remove_npc(id);
+            }
+        }
+    }
+
     /// Whether each resident is in the world and enabled, as the game has it now. Also
     /// while a menu or a conversation holds the game ([`Core::think`]): a script run there
     /// (a terminal's result script, a dialogue result) that enables an actor disabled
@@ -3814,7 +3851,7 @@ impl Core {
                 }
             }
             // The furniture it is to use, once it stands there.
-            r.wants = agent.using.filter(|_| agent.activity == Activity::There).map(|f| f.0);
+            r.wants = agent.using.filter(|_| agent.activity == Activity::There && !self.scripted.contains_key(&r.actor.0)).map(|f| f.0);
             if agent.restarts != r.restarts {
                 r.restarts = agent.restarts;
                 r.restart = true;
@@ -4404,9 +4441,10 @@ pub fn drive(
                 // A co-op guest: the host thinks for every actor (`Residents::remote`, None
                 // outside co-op).
                 match remote {
-                    Some(remote) => core.follow(&mut rt.game, remote, phys, blocks, now),
-                    None => core.think(&mut rt.game, false, restored, &nav, &world, &mut doors, phys, blocks, dt, now, waited, picture),
+                    Some(remote) => core.follow(&mut rt.game, remote, phys.as_deref_mut(), blocks, now),
+                    None => core.think(&mut rt.game, false, restored, &nav, &world, &mut doors, phys.as_deref_mut(), blocks, dt, now, waited, picture),
                 }
+                core.place_scripted(phys);
                 drop(span);
                 starting.then(|| core.start_bodies(&rt.game))
             })
@@ -4506,16 +4544,6 @@ pub fn drive(
                 }
                 SeatOrder::Cancel => {
                     commands.entity(e).remove::<SitOn>();
-                }
-                SeatOrder::Stood => {
-                    // Up: the walk goes on from where the furniture left the actor, turned
-                    // as it left it (its back to the furniture): the walker's heading was
-                    // the one it sat down with, and the body snapped half about to it.
-                    if let (Ok((t, _)), Some(a)) = (actors.get(e), core.ai.agents.get_mut(&r.actor)) {
-                        a.walker.feet = t.translation.to_array();
-                        a.walker.heading = nav::tr_heading(t);
-                        a.walker.tri = fnv_nav::graph::NONE;
-                    }
                 }
             }
         }
@@ -4947,7 +4975,17 @@ fn drawn_twice<K: Copy>(bodies: impl IntoIterator<Item = (u32, K, [f32; 3])>) ->
 }
 
 #[cfg(test)]
-mod tests {
+mod start_clock_tests;
+
+#[cfg(test)]
+pub(crate) mod tests {
+    pub(crate) fn with_test_walker(world: &crate::world::WorldData, game: &fnv_game::Game<'_>, actor: fnv_sim::FormId) -> super::Residents {
+        use super::{Clock, Residents};
+        let mut residents = Residents::build(world, &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
+        residents.core.ai.add(game, actor).unwrap();
+        residents
+    }
+
     use super::{beyond_door, carries_cell, drawn_twice, level_for, newly_loaded, package_cells, persistent_actors_in, recently_loaded, BeyondDoor, RunEnd, StopRun, RECENTLY_LOADED_HOURS};
     use crate::world::CellKey;
     use fnv_ai::ProcessLevel;
@@ -5167,7 +5205,7 @@ mod tests {
         assert_eq!(next_seat(seat, true, true, &now, false), (Seat::GettingUp(7), None));
         // Off: the walk goes on from where it stands; then it is told to sit again.
         let (seat, order) = next_seat(seat, true, false, &now, false);
-        assert_eq!((seat, order), (Seat::None, Some(SeatOrder::Stood)));
+        assert_eq!((seat, order), (Seat::None, None));
         let (seat, order) = next_seat(seat, true, false, &now, false);
         assert_eq!((seat, order), (Seat::Wanted(7, false), None));
         assert_eq!(next_seat(seat, true, false, &now, false), (Seat::Ordered(7, false), Some(SeatOrder::Sit(7, false))));
@@ -5335,7 +5373,7 @@ mod tests {
             actor, through: None, line: None, choices: vec![], topic_list: false,
             lines: 0, then: None, ending: false,
         });
-        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: 12.0, days_passed: 0.0, rate: 0.0 }, 100.0, true).unwrap();
+        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(0.0), rate: 0.0 }, 100.0, true).unwrap();
         residents.core.add_resident(actor, OTHER.0, false, 1.0, feet, actor.to_string(), false);
         residents.core.ai.add(&game, actor).unwrap();
         let before = residents.core.ai.agents[&actor].walker.heading;
@@ -5384,7 +5422,7 @@ mod tests {
         let outsider = private.place(OTHER, None, [0.0; 3], [0.0; 3], 1).unwrap();
         assert_eq!(shared.place(OTHER, None, [0.0; 3], [0.0; 3], 1).unwrap(), outsider);
         private.get(outsider).unwrap().inventory = Some(equipped());
-        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: 12.0, days_passed: 1.0, rate: 0.0 }, 100.0, true).unwrap();
+        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
         residents.own = Some(Box::new(game(private)));
         residents.core.known.insert(id.0);
         let private = &residents.own.as_ref().unwrap().world;
@@ -5422,7 +5460,7 @@ mod tests {
         let failed = world.place(OTHER, Some(room), c_at, [0.0; 3], 1).unwrap();
         world.set_enabled(b, false).unwrap();
         let g = game(world);
-        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: 22.0, days_passed: 5.0, rate: 0.0 }, 100.0, true).unwrap();
+        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(22.0), days_passed: Some(5.0), rate: 0.0 }, 100.0, true).unwrap();
         for (id, at) in [(a, a_at), (b, b_at), (c, c_at), (failed, c_at)] {
             residents.core.add_resident(id, OTHER.0, false, 1.0, at, id.to_string(), false);
         }
@@ -5510,21 +5548,12 @@ mod tests {
             let mut g = game(fnv_sim::World::new(forms, refs, Default::default()));
             set_global(&mut g, clock::GAME_HOUR, 20.0).unwrap();
             set_global(&mut g, clock::GAME_DAYS_PASSED, 25.0).unwrap();
-            let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: 9.0, days_passed: 5.0, rate: 0.0 }, 100.0, true).unwrap();
+            let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(9.0), days_passed: Some(5.0), rate: 0.0 }, 100.0, true).unwrap();
             residents.core.prepare(&mut g, restored);
             assert_eq!(g.world.global(FormId(0x200)).unwrap(), hour);
             assert_eq!(g.world.global(FormId(0x201)).unwrap(), days);
             assert_eq!(g.cfg.package_interval, Some(PACKAGE_INTERVAL));
         }
-        // A new game whose script set the hour before the first think keeps that hour
-        // and still takes the start's day (#5274: VCG00 stage 0 sets 23:00).
-        let mut g = game(fnv_sim::World::new(forms, refs, Default::default()));
-        set_global(&mut g, clock::GAME_HOUR, 23.0).unwrap();
-        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: 12.0, days_passed: 5.0, rate: 0.0 }, 100.0, true).unwrap();
-        residents.core.script_hour = true;
-        residents.core.prepare(&mut g, false);
-        assert_eq!(g.world.global(FormId(0x200)).unwrap(), 23.0);
-        assert_eq!(g.world.global(FormId(0x201)).unwrap(), 5.0);
     }
 
     /// Out of a house and straight back: the residents seen in the street before are not

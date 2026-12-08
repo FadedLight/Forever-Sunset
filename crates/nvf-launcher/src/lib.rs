@@ -4,6 +4,8 @@
 mod app;
 pub mod bench;
 pub mod catalog;
+#[cfg(feature = "desktop")]
+mod codemods;
 pub mod display;
 pub mod fork;
 #[cfg(feature = "desktop")]

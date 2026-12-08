@@ -116,7 +116,12 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
 
 ## Changelog
 
-**Next release (after `ns-2026.12.05`)**
+**2026-12-07, `ns-2026.12.07`**
+- **Up to date with NVForever's main branch** as of 2026-12-07 (about 1,200 upstream commits,
+  including everything in its v0.9.2).
+- **One download for everyone**: it plays the regular game as well as a Mod Organizer 2 list.
+  `START-HERE.txt` says which steps are yours, and the launcher says "Nuclear Sunset" only
+  while that list is the one picked.
 - **Settings**: Ambient light is marked "(optional)", and **Whole rework look** no longer
   counts or sets it: it turns Clarity, Local contrast, Bump detail and Depth cues on or off
   and shows On while those four are on, so Ambient light stays as you set it.
