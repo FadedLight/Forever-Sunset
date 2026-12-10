@@ -1145,7 +1145,7 @@ pub(crate) fn post_physics_vehicles(
             let fid = if let Some(tid) = vehicle.trunk_id {
                 let fid = FormId(tid);
                 if sim.world.inspect_inventory(fid).is_err() {
-                    tracing::warn!("codemod vehicle trunk reference is unavailable");
+                    warn!("codemod vehicle trunk reference is unavailable");
                     continue;
                 }
                 fid
@@ -1167,7 +1167,7 @@ pub(crate) fn post_physics_vehicles(
                 let fid = match sim.world.place(base_id, None, vehicle.last_state.pos, [0.0; 3], 1) {
                     Ok(fid) => fid,
                     Err(error) => {
-                        tracing::warn!("codemod vehicle trunk placement failed: {error}");
+                        warn!("codemod vehicle trunk placement failed: {error}");
                         sim.forms.remove_runtime_base(base_id);
                         continue;
                     }
@@ -1179,12 +1179,12 @@ pub(crate) fn post_physics_vehicles(
                     match sim.world.add_item(fid, FormId(it.item), count) {
                         Ok(added) if added == [(FormId(it.item), count)] => {}
                         Ok(_) => {
-                            tracing::warn!("codemod vehicle trunk restore did not add the saved stack");
+                            warn!("codemod vehicle trunk restore did not add the saved stack");
                             success = false;
                             break;
                         }
                         Err(error) => {
-                            tracing::warn!("codemod vehicle trunk restore failed: {error}");
+                            warn!("codemod vehicle trunk restore failed: {error}");
                             success = false;
                             break;
                         }
