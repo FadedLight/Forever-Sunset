@@ -25,10 +25,24 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 
 **If you don't have Nuclear Sunset installed, you are not ready to run this.**
 
-1. Install Nuclear Sunset first, using its own guide:
-   [Nuclear Sunset setup instructions](https://nuclearsunset.com/docs/main/setup/)
-   ([what Nuclear Sunset is](https://nuclearsunset.com/docs/main/intro)). Make sure it starts.
-2. Then follow [Install and play](NUCLEAR-SUNSET.md#install-and-play) to run it with Forever Sunset.
+### Step 1: install Nuclear Sunset
+
+Follow the [Nuclear Sunset setup instructions](https://nuclearsunset.com/docs/main/setup/)
+([what Nuclear Sunset is](https://nuclearsunset.com/docs/main/intro)) and make sure it starts.
+
+### Step 2: set up Forever Sunset
+
+1. Download the newest `NVForever-ns-*.zip` from the [releases page](https://github.com/FadedLight/Forever-Sunset/releases).
+2. Unzip it to a folder of its own, for example `C:\Games\ForeverSunset`. **Not** inside the game
+   or the Nuclear Sunset folder.
+3. Run `nvforever-launcher.exe` and open the **Game folder** page.
+4. Click **Find my modlists** and pick yours. Not listed? Click **Browse…** and pick the folder that
+   holds `ModOrganizer.exe`.
+5. Pick your **profile** (the same names Mod Organizer 2 shows top left).
+6. Set **New game start** to **TTW on**.
+7. Click **Use this modlist**, then **Play**. Mod Organizer 2 does not need to be open.
+
+More options and help: [the full guide](NUCLEAR-SUNSET.md#install-and-play).
 
 NVForever never writes into the game folder. Its settings, saves and logs live in
 `Documents\My Games\NVForever`.
