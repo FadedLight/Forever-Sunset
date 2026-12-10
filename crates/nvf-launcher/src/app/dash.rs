@@ -510,7 +510,7 @@ impl App {
         let look = &LOOKS[self.dash_look()];
         let (back, ink_c, dim, plate) = (look.back, look.ink, look.dim, look.plate);
         let head = |text: &str, size: f32, color| RichText::new(text).font(crate::fonts::title(size)).color(color);
-        let product = self.product_name();
+        let product = crate::fork::NAME;
         egui::Panel::top("dash-top").frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 14))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(52.0)));

@@ -1177,17 +1177,6 @@ impl App {
     }
 
     /// The saved Mod Organizer 2 instance and its check, when one is saved and checks out.
-    /// The name the launcher shows: the fork's own while its Nuclear Sunset list is the saved
-    /// modlist, else plain, for players of the unmodded game and of other lists.
-    fn product_name(&self) -> &'static str {
-        let list = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").unwrap_or_default().to_ascii_lowercase().replace([' ', '_', '-'], "");
-        if list.contains("nuclearsunset") {
-            "NV Forever - Nuclear Sunset"
-        } else {
-            "NV Forever"
-        }
-    }
-
     fn saved_mo2(&self) -> Option<(PathBuf, launch::Mo2Check)> {
         let dir = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").filter(|s| !s.trim().is_empty())?;
         let profile = ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").unwrap_or_default();
@@ -1832,7 +1821,7 @@ impl eframe::App for App {
         }
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
-            _ => self.product_name().into(),
+            _ => crate::fork::NAME.into(),
         };
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         let ctx = &ui.ctx().clone();
@@ -2002,7 +1991,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(44.0)));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
-                    ui.label(RichText::new(self.product_name()).font(crate::fonts::title(22.0)).color(GOLD));
+                    ui.label(RichText::new(crate::fork::NAME).font(crate::fonts::title(22.0)).color(GOLD));
                     ui.label(RichText::new("Launcher").small().color(WEAK));
                 });
                 self.countdown(ui);

@@ -1,4 +1,6 @@
-# NVForever
+# Forever Sunset
+
+*Built on NVForever.*
 
 An open-source, clean-room reimplementation of the **Fallout: New Vegas** engine, in the
 spirit of OpenMW. It runs on the data files of *your own copy* of the game; it ships no
@@ -10,11 +12,14 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 > **Please do not bug the Nuclear Sunset developers about this.** This is an unofficial
 > solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
 > Sunset team did not make it and does not support it.
+>
+> **For questions or problems, join the [NVForever Discord](https://discord.gg/ECAY3KHFq) instead** and say
+> you are using Forever Sunset.
 
 > **This fork (branch `nuclear-sunset`)** is NVForever with fixes for the **Nuclear Sunset**
 > modlist (Fallout: New Vegas + Tale of Two Wastelands, Mod Organizer 2). How to install and
 > play it, and every change with how it was tested: [NUCLEAR-SUNSET.md](NUCLEAR-SUNSET.md).
-> Builds: [this fork's releases](https://github.com/FadedLight/NVForever-NuclearSunset/releases).
+> Builds: [this fork's releases](https://github.com/FadedLight/Forever-Sunset/releases).
 
 ## Getting started
 

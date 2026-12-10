@@ -1,4 +1,4 @@
-//! Nuclear Sunset fork (FadedLight/NVForever-NuclearSunset): where this launcher looks for
+//! Nuclear Sunset fork (FadedLight/Forever-Sunset): where this launcher looks for
 //! updates and release news, and the build it says it is.
 //!
 //! Upstream's launcher checks upstream's releases and, on the Update button, swaps the
@@ -14,12 +14,14 @@
 //! `.2` after the day) and carry `NVForever-<tag>-<target>.zip` plus `SHA256SUMS.txt`, the
 //! shape `update.rs` installs. [`BUILD`] is raised with every release.
 
+/// The name the launcher shows.
+pub const NAME: &str = "Forever Sunset";
 /// This fork on GitHub (the launcher's GITHUB button).
-pub const REPO: &str = "https://github.com/FadedLight/NVForever-NuclearSunset";
+pub const REPO: &str = "https://github.com/FadedLight/Forever-Sunset";
 /// This fork's release list (news and the update check).
-pub const RELEASES: &str = "https://api.github.com/repos/FadedLight/NVForever-NuclearSunset/releases?per_page=10";
+pub const RELEASES: &str = "https://api.github.com/repos/FadedLight/Forever-Sunset/releases?per_page=10";
 /// Where this fork's releases keep their files.
-pub const DOWNLOADS: &str = "https://github.com/FadedLight/NVForever-NuclearSunset/releases/download/";
+pub const DOWNLOADS: &str = "https://github.com/FadedLight/Forever-Sunset/releases/download/";
 /// The fork's release tags start with this.
 pub const TAG_PREFIX: &str = "ns-";
 /// This build, as its release tag names it without [`TAG_PREFIX`].
@@ -50,7 +52,7 @@ mod tests {
         #[cfg(feature = "desktop")]
         assert_eq!(crate::update::REPO_DOWNLOADS, DOWNLOADS);
         for url in [REPO, RELEASES, DOWNLOADS, crate::news::RELEASES] {
-            assert!(url.contains("FadedLight/NVForever-NuclearSunset"), "{url}");
+            assert!(url.contains("FadedLight/Forever-Sunset"), "{url}");
         }
     }
 }

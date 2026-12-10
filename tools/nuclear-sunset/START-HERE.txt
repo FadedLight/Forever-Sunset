@@ -1,9 +1,10 @@
-NV Forever (FadedLight's build)
-===============================
+Forever Sunset (built on NVForever)
+===================================
 
 PLEASE DO NOT BUG THE NUCLEAR SUNSET DEVELOPERS ABOUT THIS. This is an unofficial solo
 project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear Sunset
 team did not make it and does not support it.
+For questions or problems, join the NVForever Discord instead: https://discord.gg/ECAY3KHFq
 
 You need your own copy of Fallout: New Vegas. No game files are in this download.
 Unpack it anywhere outside the game folder.

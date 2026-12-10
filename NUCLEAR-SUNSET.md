@@ -1,8 +1,11 @@
-# NVForever for Nuclear Sunset (FNV + TTW)
+# Forever Sunset: Nuclear Sunset (FNV + TTW) on NVForever
 
 > **Please do not bug the Nuclear Sunset developers about this.** This is an unofficial
 > solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
 > Sunset team did not make it and does not support it.
+>
+> **For questions or problems, join the [NVForever Discord](https://discord.gg/ECAY3KHFq) instead** and say
+> you are using Forever Sunset.
 
 This branch is NVForever upstream `v0.9.0` (2026-12-02, commit `a7f5fb5`; first built on
 `v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
@@ -20,7 +23,7 @@ tagged `[documented]`, `[observed]` or `[hypothesis]`, no game data in the repos
 You need Nuclear Sunset already installed with Wabbajack (it is a Mod Organizer 2 install).
 NVForever only reads it; it never changes your game or MO2 folders.
 
-1. **Unzip** the newest `NVForever-ns-*.zip` from this fork's [releases](https://github.com/FadedLight/NVForever-NuclearSunset/releases) to a folder of its own,
+1. **Unzip** the newest `NVForever-ns-*.zip` from this fork's [releases](https://github.com/FadedLight/Forever-Sunset/releases) to a folder of its own,
    **not** inside the game or the MO2 folder. Example: `C:\Games\NVForever-NS`.
 2. **Start `nvforever-launcher.exe`** from that folder and open the **GAME FOLDER** page.
 3. In the **Modded (Mod Organizer 2)** card, click **Find my modlists** and pick yours. If it is not listed, click
