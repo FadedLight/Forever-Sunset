@@ -487,7 +487,9 @@ mod tests {
         rt.game.ui_tree.set_trait(globals, "x", fnv_ui::Value::Num(0.0));
         rt.codemods = Session::start(Some(&launch), Saved::default(), &mut rt.game);
         let host = codemods::visual_host(&script).unwrap();
-        let survivor = host.lock().unwrap().scope_owner("a-survivor", TierKind::Gameplay).unwrap();
+        let survivor = host.lock().unwrap().scope_owner("a-survivor", TierKind::Gameplay);
+        assert!(survivor.is_some(), "{:?}", codemods::console_command(script.rt.as_mut().unwrap(), "codemods", &[]));
+        let survivor = survivor.unwrap();
         let mut app = script_app(launch, script);
         app.init_resource::<PauseView>();
         let world = app.world_mut();
