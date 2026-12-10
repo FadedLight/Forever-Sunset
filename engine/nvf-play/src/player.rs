@@ -1775,6 +1775,20 @@ fn sync_sneak_heights(p: &mut PhysState, intent: &mut MoveIntent, control: Optio
 
 /// Fixed steps of the character for the frame's time; the camera's feet between the last
 /// two.
+fn move_player_with_tracking(
+    world: &mut fnv_phys::PhysWorld,
+    character: &mut fnv_phys::Character,
+    input: CharacterInput,
+    hooks: Option<&crate::codemod_p2b::Phase2bEventQueue>,
+) -> fnv_phys::CharacterStep {
+    let wants = hooks.is_some_and(|q| {
+        q.wants(crate::codemod_p2b::Phase2bHook::MovementTick)
+            || q.wants(crate::codemod_p2b::Phase2bHook::Footstep)
+    });
+    character.set_track_ground_info(wants);
+    world.move_character(character, input)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn step(
     mut stroke_time: Local<f32>,
@@ -2087,10 +2101,11 @@ fn step(
             let agility = stat_pace.as_deref().map_or(1.0, |p| p.1);
             c.params.jump_height = base.jump_height * t.crippled_leg_jump.powi(legs) * speed * agility;
         }
-        if p2b_hooks.as_deref().is_some_and(|q| q.wants(crate::codemod_p2b::Phase2bHook::MovementTick) || q.wants(crate::codemod_p2b::Phase2bHook::Footstep)) {
-            c.set_track_ground_info(true);
-        }
-        let s = p.world.move_character(c, CharacterInput { velocity: go, jump: intent.jump && i == 0, vertical: vz, view });
+        let s = move_player_with_tracking(
+            &mut p.world, c,
+            CharacterInput { velocity: go, jump: intent.jump && i == 0, vertical: vz, view },
+            p2b_hooks.as_deref(),
+        );
         jump_events.record(FormId::PLAYER_REF, &s);
         if let Some(f) = c.freed.take() {
             info!(
@@ -2391,6 +2406,29 @@ fn log_status(time: Res<Time>, phys: Res<PhysState>, player: Res<Player>, mut st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_ground_tracking_follows_live_subscriptions_on_move() {
+        use crate::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
+        let mut world = fnv_phys::PhysWorld::new(fnv_phys::PhysParams::default());
+        let mut player = world.add_character(0, CharacterParams::default(), [0.0, 0.0, 1.0]);
+        let mut hooks = Phase2bEventQueue::default();
+        move_player_with_tracking(&mut world, &mut player, CharacterInput::default(), None);
+        assert!(!player.track_ground_info);
+        hooks.subscribe("observer", Phase2bHook::MovementTick);
+        move_player_with_tracking(&mut world, &mut player, CharacterInput::default(), Some(&hooks));
+        assert!(player.track_ground_info);
+        hooks.retire_owner("observer");
+        move_player_with_tracking(&mut world, &mut player, CharacterInput::default(), Some(&hooks));
+        assert!(!player.track_ground_info);
+        hooks.subscribe("observer", Phase2bHook::Footstep);
+        move_player_with_tracking(&mut world, &mut player, CharacterInput::default(), Some(&hooks));
+        assert!(player.track_ground_info);
+        hooks.unsubscribe("observer", Phase2bHook::Footstep);
+        move_player_with_tracking(&mut world, &mut player, CharacterInput::default(), Some(&hooks));
+        assert!(!player.track_ground_info);
+    }
+
     include!("player/main_input_union_tests.rs");
     use std::f32::consts::{FRAC_PI_2, PI};
 

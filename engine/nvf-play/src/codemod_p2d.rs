@@ -416,6 +416,10 @@ pub struct Phase2dBridge {
 }
 
 impl Phase2dBridge {
+    #[cfg(test)]
+    pub(crate) fn test_trunk_id(&self, token: HandleToken) -> Option<u32> {
+        self.lock().vehicles.get(&token).and_then(|v| v.trunk_id)
+    }
     pub fn new() -> Self {
         Self::default()
     }

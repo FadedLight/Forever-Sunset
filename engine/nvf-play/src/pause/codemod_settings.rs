@@ -461,6 +461,109 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     #[test]
+    fn pause_toggle_preserves_other_guest_quest_and_initialized_trunk() {
+        use crate::codemods::{self, m3b_tests::script_app, Saved, Session};
+        use crate::script::ScriptState;
+        use fnv_codemod::modifiers::TierKind;
+        use fnv_codemod::owned_handles::HandleToken;
+        use fnv_codemod::phase2c1::{Phase2c1Action, Phase2c1Command, Phase2c1Host, QuestSpec};
+        use fnv_codemod::phase2d::{DriveKind, Phase2dAction, Phase2dCommand, Phase2dHost, VehicleSpec};
+        use fnv_sim::FormId;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(tmp.path());
+        for (id, open) in [("a-survivor", false), ("b-toggle", true)] {
+            let wasm = wat::parse_str(include_str!("../codemods/live_shutdown.wat")
+                .replace("__OPEN__", if open { "1" } else { "0" })).unwrap();
+            let folder = installed(&home, id, &["ui", "events", "config", "save"], &wasm);
+            std::fs::write(folder.join("config.toml"), "[count]\ntype='int'\ndefault=4\nmin=1\nmax=10\n").unwrap();
+        }
+        let quests = crate::codemod_p2c1::Phase2c1Bridge::new();
+        let vehicles = crate::codemod_p2d::Phase2dBridge::new();
+        let mut launch = discover(&home);
+        launch.set_phase2c1_bridge(quests.clone());
+        launch.set_phase2d_bridge(vehicles.clone());
+        for id in ["a-survivor", "b-toggle"] {
+            launch.set_enabled(id, Some("config, events, save, ui")).unwrap();
+        }
+        let mut script = ScriptState::over_no_plugins();
+        let rt = script.rt.as_mut().unwrap();
+        let globals = rt.game.ui_tree.globals();
+        rt.game.ui_tree.set_trait(globals, "x", fnv_ui::Value::Num(1.0));
+        rt.game.ui_tree.set_trait_str(globals, "string", "original");
+        rt.codemods = Session::start(Some(&launch), Saved::default(), &mut rt.game);
+        assert_eq!(rt.game.boxes.len(), 1);
+        let host = codemods::visual_host(&script).unwrap();
+        let owner = host.lock().unwrap().scope_owner("a-survivor", TierKind::Gameplay).unwrap();
+        let quest = HandleToken::new(100).unwrap();
+        quests.apply_actions(&[
+            Phase2c1Action::Command(Phase2c1Command::RegisterQuest {
+                owner: owner.clone(), token: quest,
+                spec: QuestSpec { quest_key: "quest".into(), title: "Quest".into(), description: "Test".into(), priority: 50, active: true },
+            }),
+            Phase2c1Action::Command(Phase2c1Command::SetQuestStage {
+                owner: owner.clone(), quest_key: "quest".into(), stage: 10, log_entry: None,
+            }),
+        ]);
+        let vehicle = HandleToken::new(101).unwrap();
+        vehicles.apply_actions(&[
+            Phase2dAction::Command { owner: owner.clone(), command: Phase2dCommand::DefineVehicle {
+                spec: VehicleSpec { vehicle_key: "buggy".into(), name: "Buggy".into(), asset: "assets/buggy.glb".into(),
+                    drive_kind: DriveKind::Wheeled, mass: 900.0, half_extents: [42.0, 84.0, 14.0],
+                    com_offset: [0.0; 3], wheels: vec![], seats: vec![], trunk_capacity: Some(250.0), tuning: None },
+            }},
+            Phase2dAction::Command { owner: owner.clone(), command: Phase2dCommand::SpawnVehicle {
+                token: vehicle, vehicle_key: "buggy".into(), pos: [0.0; 3], rot: [0.0, 0.0, 0.0, 1.0],
+            }},
+            Phase2dAction::Command { owner: owner.clone(), command: Phase2dCommand::OpenVehicleTrunk { token: vehicle }},
+        ]);
+        let trunk = vehicles.test_trunk_id(vehicle).unwrap();
+        let mut app = script_app(launch, script);
+        app.init_resource::<PauseView>().init_resource::<crate::furniture::PlayerSeat>()
+            .insert_resource(crate::player::Player { heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .init_resource::<NextState<crate::PlayState>>().insert_resource(vehicles.clone());
+        let world = app.world_mut();
+        world.run_system_once(crate::codemod_p2d::post_physics_vehicles).unwrap();
+        world.resource_mut::<crate::sim::SimState>().world.inventory_mut(FormId(trunk)).unwrap().add(FormId(0x1234), 7);
+        let check_state = |world: &World| {
+            assert_eq!(quests.quests_snapshot()[0].stage, 10);
+            let section = vehicles.build_save_section(world.resource::<crate::sim::SimState>()).unwrap();
+            assert_eq!(section.vehicles[0].trunk_items[0].item, 0x1234);
+            assert_eq!(section.vehicles[0].trunk_items[0].count, 7);
+            let host = codemods::visual_host(world.resource::<ScriptState>()).unwrap();
+            assert_eq!(host.lock().unwrap().scope_owner("a-survivor", TierKind::Gameplay), Some(owner.clone()));
+        };
+        check_state(world);
+        let click = |world: &mut World, button| {
+            world.run_system_once(move |mut view: ResMut<PauseView>, launch: Res<Launch>, mut commands: Commands| {
+                let keys = ButtonInput::default();
+                let pressed = Pressed { keys: &keys, extra: Vec::new() };
+                assert!(view.code_mods.input(&launch, SettingsFocus::Rows, 6, &pressed, Some(button), &[], 0, &mut commands));
+            }).unwrap();
+        };
+        click(world, PauseButton::CodeModsRow(2));
+        assert!(!world.resource::<Launch>().enabled("b-toggle"));
+        check_state(world);
+        {
+            let script = world.resource::<ScriptState>();
+            let rt = script.rt.as_ref().unwrap();
+            assert!(rt.game.boxes.is_empty());
+            let saved = rt.codemods.as_ref().unwrap().snapshot();
+            assert_eq!(saved["b-toggle"].storage["shutdown-count"], [1]);
+            assert!(!saved["a-survivor"].storage.contains_key("shutdown-count"));
+        }
+        click(world, PauseButton::CodeModsRow(2));
+        click(world, PauseButton::CodeModsAnswer(true));
+        assert!(world.resource::<Launch>().enabled("b-toggle"));
+        check_state(world);
+        let script = world.resource::<ScriptState>();
+        let rt = script.rt.as_ref().unwrap();
+        assert_eq!(rt.game.boxes.len(), 1);
+        assert_eq!(rt.codemods.as_ref().unwrap().snapshot()["b-toggle"].storage["shutdown-count"], [1]);
+    }
+
+    #[test]
     fn code_mod_settings_permission_prompt_requires_acceptance_and_tracks_permission_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let home = fnv_install::EngineHome::new(tmp.path());

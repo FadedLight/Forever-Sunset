@@ -896,12 +896,13 @@ impl Host {
                     ensure!(valid, "requirement {} {} did not load", r.id, r.version);
                 }
                 let source = script_host::PackageSource::read(package, vfs)?;
+                let reactivate = self.mods.iter().any(|module| module.id == *id && module.gameplay.is_none());
                 self.load_impl(
                     &package.manifest,
                     source.borrow(),
                     game.as_deref_mut(),
                     extensions::State::from_package(package, &ini)?,
-                    false,
+                    reactivate,
                     |engine| TICKERS.acquire(engine),
                 )
             })();
@@ -1311,6 +1312,44 @@ impl Host {
             true,
             |engine| TICKERS.acquire(engine),
         )
+    }
+
+    /// Reconcile a live plan without restarting guests that remain enabled.
+    /// Returns `None` if preserving existing store indices would change the plan order;
+    /// the caller must defer that selection until a normal game load.
+    pub fn sync_plan_in_game(
+        &mut self,
+        discovery: &Discovery,
+        plan: &Plan,
+        vfs: Option<&Vfs>,
+        game: &mut Game<'_>,
+    ) -> Option<BTreeMap<String, String>> {
+        let desired: std::collections::BTreeSet<_> = plan.order.iter().cloned().collect();
+        let mut projected: Vec<_> = self.mods.iter().filter(|m| desired.contains(&m.id)).map(|m| m.id.clone()).collect();
+        for id in &plan.order {
+            if !projected.contains(id) {
+                projected.push(id.clone());
+            }
+        }
+        if projected != plan.order {
+            return None;
+        }
+        let removed: Vec<_> = self.mods.iter().rev().filter(|m| m.gameplay.is_some() && !desired.contains(&m.id)).map(|m| m.id.clone()).collect();
+        for id in removed {
+            let _ = self.unload_in_game(&id, game);
+        }
+        let added: Vec<_> = plan.order.iter().filter(|id| !self.gameplay_active(id)).cloned().collect();
+        let selected = Plan { order: added.clone(), disabled: BTreeMap::new(), warnings: Vec::new() };
+        let failed = self.load_plan_in_game(discovery, &selected, vfs, game);
+        for id in added.iter().filter(|id| !failed.contains_key(*id)) {
+            if self.mods.iter().find(|m| m.id == *id).and_then(|m| m.gameplay.as_ref())
+                .is_some_and(|tier| GuestCall::GameLoaded.is_exported(tier))
+            {
+                let _ = self.lifecycle_call(id, Some(game), GuestCall::GameLoaded);
+            }
+            self.deliver_game_loaded_to(game, id);
+        }
+        Some(failed)
     }
 
     /// Deliver the restored game's lifecycle notification in load order.

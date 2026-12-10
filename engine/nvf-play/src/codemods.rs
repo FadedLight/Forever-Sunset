@@ -480,14 +480,8 @@ pub(crate) fn change_config(
     Ok(())
 }
 
-/// Immediately sync the running game's code-mod `Session` to match the updated
-/// [`Launch`] enabled set without requiring a save reload [design, #6714].
-///
-/// Shuts down the previous session first so retired mods cleanly tear down
-/// shaders, weather/PBR layers, HUD overlays, audio, and vehicles, while
-/// preserving persistent mod storage records across the swap. Returns `true`
-/// if an active in-game runtime was updated, or `false` if called before a
-/// game is loaded (e.g. from the main menu).
+/// Apply a selection without restarting guests that remain enabled [design, #6714].
+/// If the new plan cannot preserve store order, defer it until the next load.
 pub(crate) fn sync_live_session(world: &mut World) -> bool {
     if !world.contains_resource::<crate::sim::SimState>() || !world.contains_resource::<Launch>() {
         return false;
@@ -495,25 +489,37 @@ pub(crate) fn sync_live_session(world: &mut World) -> bool {
     let mut applied = false;
     world.resource_scope(|world, launch: Mut<Launch>| {
         world.resource_scope(|world, mut sim: Mut<crate::sim::SimState>| {
-            if let Some(rt) = world
-                .get_resource_mut::<crate::script::ScriptState>()
+            if let Some(rt) = world.get_resource_mut::<crate::script::ScriptState>()
                 .and_then(|state| state.into_inner().rt.as_mut())
             {
                 crate::script::with_world(rt, &mut sim, |rt| {
-                    let saved = rt.codemods.as_ref().map_or_else(Saved::default, |old| Saved {
-                        records: old.host.as_ref().map_or_else(
-                            || old.parked.clone(),
-                            |host| host.lock().unwrap().retire_all_in_game(&mut rt.game),
-                        ),
-                        ..Saved::default()
-                    });
-                    rt.codemods = None;
-                    rt.game.set_code_mod_runtime(None);
-                    rt.codemods = Session::start(Some(&launch), saved, &mut rt.game);
-                    if let Some(session) = &rt.codemods {
-                        session.game_loaded(&mut rt.game);
+                    if let Some(session) = rt.codemods.as_mut().filter(|s| s.host.is_some()) {
+                        let host = session.host.as_ref().unwrap().clone();
+                        let result = host.lock().unwrap().sync_plan_in_game(
+                            &launch.discovery, &launch.plan, Some(&launch.vfs), &mut rt.game,
+                        );
+                        if let Some(failed) = result {
+                            for (id, status) in &mut session.status {
+                                status.state = if let Some(reason) = failed.get(id) {
+                                    PlannedState::Faulted(reason.clone())
+                                } else if let Some(reason) = launch.plan.disabled.get(id) {
+                                    PlannedState::Disabled(reason.clone())
+                                } else {
+                                    PlannedState::Enabled
+                                };
+                            }
+                            applied = true;
+                        }
+                    } else {
+                        let records = rt.codemods.as_ref().map_or_else(Records::default, |old| old.snapshot());
+                        rt.codemods = None;
+                        rt.game.set_code_mod_runtime(None);
+                        rt.codemods = Session::start(Some(&launch), Saved { records, ..Saved::default() }, &mut rt.game);
+                        if let Some(session) = &rt.codemods {
+                            session.game_loaded(&mut rt.game);
+                        }
+                        applied = true;
                     }
-                    applied = true;
                 });
             }
         });

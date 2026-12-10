@@ -398,8 +398,11 @@ strictly when `api = "0.2"`:
     `define-weapon`, `define-ammo`, `define-armor`, `define-consumable`, `define-misc`,
     `define-perk`, `define-faction`, `define-npc`, `define-world-object` (`.nif`, `.glb`,
     `.gltf`, or `procedural:*`), `spawn-world-ref`, additive `inject-leveled-item` /
-    `inject-leveled-actor`, and non-destructive layered `patch-form-layer` / `clear-form-layer`
+    `inject-leveled-actor`, and non-destructive layered `patch-form-layer` / `clear-form-layer`,
     including Base-Object-Swapper-style `.glb`/`.gltf` model swaps (`engine/nvforever/src/codemod_content.rs`).
+  - `define-perk` currently registers metadata only; playable perk effects, requirements,
+    icons, localized text, applied-perk ID migration, and co-op integration remain open
+    under #6540. It must not be described as a working playable perk.
 - **`ai-patrols` (`ai.control`):**
   - Session-owned directive layer (`fnv_ai::Ai::codemod_directives`) arbitrated ahead of
     authored `PACK` resolution while preserving `Agent::package` / `Agent::goal` progress:

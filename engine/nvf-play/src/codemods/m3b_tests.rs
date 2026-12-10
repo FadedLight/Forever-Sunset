@@ -76,14 +76,14 @@ pub(crate) fn sim() -> SimState {
     )
 }
 
-fn ui_wasm(opens_box: bool) -> Vec<u8> {
+pub(crate) fn ui_wasm(opens_box: bool) -> Vec<u8> {
     wat::parse_str(
         include_str!("settings_ui.wat").replace("__OPEN__", if opens_box { "1" } else { "0" }),
     )
     .unwrap()
 }
 
-fn script_app(launch: Launch, script: ScriptState) -> App {
+pub(crate) fn script_app(launch: Launch, script: ScriptState) -> App {
     use crate::{phys::PhysState, script_hud::ScriptHud};
     let lo = Box::leak(Box::new(fnv_esm::LoadOrder::new(&[]).unwrap()));
     let schema = Box::leak(Box::<fnv_esm::Schema>::default());
