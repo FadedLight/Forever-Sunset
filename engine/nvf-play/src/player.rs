@@ -2411,7 +2411,7 @@ mod tests {
     fn player_ground_tracking_follows_live_subscriptions_on_move() {
         use crate::codemod_p2b::{Phase2bEventQueue, Phase2bHook};
         let mut world = fnv_phys::PhysWorld::new(fnv_phys::PhysParams::default());
-        let mut player = world.add_character(0, CharacterParams::default(), [0.0, 0.0, 1.0]);
+        let mut player = world.add_character(0, fnv_phys::CharacterParams::default(), [0.0, 0.0, 1.0]);
         let mut hooks = Phase2bEventQueue::default();
         move_player_with_tracking(&mut world, &mut player, CharacterInput::default(), None);
         assert!(!player.track_ground_info);
