@@ -30,7 +30,8 @@
       (case "combat" (tuple $kind u32 (option u32))) (case "quest-stage" (tuple u32 u16))
       (case "menu" (tuple $kind string)) (case "message-box-answer" (tuple u32 u32)) (case "tick" f32)))
     (export "event" (type (eq $e)))
-    (type $filter (record (field "kind" $kind) (field "subject" (option u32)) (field "form" (option u32))))
+    (type $filter-record (record (field "kind" $kind) (field "subject" (option u32)) (field "form" (option u32))))
+    (export "filter" (type $filter (eq $filter-record)))
     (export "subscribe" (func (param "f" $filter) (result (result (error $error)))))))
   (alias export $events "event" (type $event))
   (import "nvforever:api/ui@0.1.0" (instance $ui
