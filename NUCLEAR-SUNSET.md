@@ -85,6 +85,22 @@ NVForever launcher from the same folder: its updater puts upstream's files there
 
 NVForever never writes into the game folder, the MO2 folders or `Documents\My Games\FalloutNV`.
 
+### Updating Nuclear Sunset
+
+1. Read the changelog first, in case that update needs extra steps
+   ([Nuclear Sunset's updating page](https://nuclearsunset.com/docs/main/updating)).
+2. **Protect your own mods.** An update resets any changes you made to the list. In Mod Organizer 2,
+   rename each mod you added so it starts with `[NoDelete]`, for example `[NoDelete] My Mod`. Back up
+   your own settings and profiles too, because that prefix only protects the mod folders.
+3. Close Mod Organizer 2 and the game.
+4. Open Wabbajack, go to **Browse Lists**, tick **Non-featured**, search **Nuclear Sunset** and click
+   **Download & Install**.
+5. Pick the **same install folder and downloads folder** as before, so it only fetches what changed.
+6. Check your added mods are still turned on, then play. Forever Sunset needs nothing extra.
+
+Nuclear Sunset says updates are save safe unless the changelog says otherwise. Backing up your saves
+first is still a good idea.
+
 ## Playing through Steam (controller, Steam Input)
 
 Add the launcher to Steam and Steam Input lets a PlayStation, Switch or other pad act as an
