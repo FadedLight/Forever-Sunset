@@ -461,6 +461,61 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     #[test]
+    fn pause_two_new_guests_record_callback_event_and_queued_order() {
+        use crate::codemods::{self, m3b_tests::script_app, Saved, Session};
+        use crate::script::ScriptState;
+        use fnv_codemod::modifiers::TierKind;
+        use fnv_game::code_mod::Event;
+        use fnv_sim::FormId;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(tmp.path());
+        for (id, callback, loaded, cell) in [
+            ("a-survivor", "8", "9", "1"),
+            ("b-new", "2", "5", "4"),
+            ("c-new", "3", "6", "7"),
+        ] {
+            let source = include_str!("../codemods/live_order.wat")
+                .replace("__OPEN__", "0").replace("__CB__", callback)
+                .replace("__EV__", loaded).replace("__CELL__", cell);
+            installed(&home, id, &["events", "ui", "config", "save"], &wat::parse_str(source).unwrap());
+        }
+        let mut launch = discover(&home);
+        launch.set_enabled("a-survivor", Some("config, events, save, ui")).unwrap();
+        let mut script = ScriptState::over_no_plugins();
+        let rt = script.rt.as_mut().unwrap();
+        let globals = rt.game.ui_tree.globals();
+        rt.game.ui_tree.set_trait(globals, "x", fnv_ui::Value::Num(0.0));
+        rt.codemods = Session::start(Some(&launch), Saved::default(), &mut rt.game);
+        let host = codemods::visual_host(&script).unwrap();
+        let survivor = host.lock().unwrap().scope_owner("a-survivor", TierKind::Gameplay).unwrap();
+        let mut app = script_app(launch, script);
+        app.init_resource::<PauseView>();
+        let world = app.world_mut();
+        // A previously saved selection and the second selection become one plan.
+        world.resource_mut::<Launch>().set_enabled("b-new", Some("config, events, save, ui")).unwrap();
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.queue_code_mod_event(
+            Event::Cell { cell: FormId(0x1234), attached: true }
+        );
+        let click = |world: &mut World, button| {
+            world.run_system_once(move |mut view: ResMut<PauseView>, launch: Res<Launch>, mut commands: Commands| {
+                let keys = ButtonInput::default();
+                let pressed = Pressed { keys: &keys, extra: Vec::new() };
+                assert!(view.code_mods.input(&launch, SettingsFocus::Rows, 6, &pressed, Some(button), &[], 0, &mut commands));
+            }).unwrap();
+        };
+        click(world, PauseButton::CodeModsRow(2));
+        click(world, PauseButton::CodeModsAnswer(true));
+        let script = world.resource::<ScriptState>();
+        assert_eq!(script.rt.as_ref().unwrap().game.ui_tree.get_float("globals()/x"), Some(2536.0));
+        assert_eq!(host.lock().unwrap().scope_owner("a-survivor", TierKind::Gameplay), Some(survivor));
+        world.resource_scope(|world, mut sim: Mut<crate::sim::SimState>| {
+            let mut script = world.resource_mut::<ScriptState>();
+            crate::script::with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| rt.game.run_code_mod_stage(None));
+        });
+        assert_eq!(world.resource::<ScriptState>().rt.as_ref().unwrap().game.ui_tree.get_float("globals()/x"), Some(2_536_147.0));
+    }
+
+    #[test]
     fn pause_toggle_preserves_other_guest_quest_and_initialized_trunk() {
         use crate::codemods::{self, m3b_tests::script_app, Saved, Session};
         use crate::script::ScriptState;

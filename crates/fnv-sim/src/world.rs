@@ -2907,6 +2907,11 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Whether this world owns the marked transient reference.
+    pub fn is_transient_reference(&self, id: FormId) -> bool {
+        self.transient_refs.contains(&id)
+    }
+
     /// [`World::place`] under a dynamic FormID the caller chooses, which no reference
     /// has: a co-op guest's copy of a reference the host's game created, under the host's
     /// number, so the two games name it alike [design]. The dynamic counter is left as it
