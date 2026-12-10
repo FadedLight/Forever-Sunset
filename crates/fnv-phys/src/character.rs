@@ -1281,7 +1281,7 @@ impl PhysWorld {
         } else if c.swimming || !c.params.air_control {
             key
         } else if (c.grounded || on_walkable) && !jumping && !launched_up {
-            let target = air::ground_velocity(key, input.view, c.since_landing.map(|t| (t * 60.0).round() as usize));
+            let target = air::ground_velocity(key, input.view, c.since_landing.map(air::landing_index));
             if has_mods && !c.modifiers.friction_scale.is_empty() {
                 let friction = c.modifiers.effective_friction_scale();
                 if (friction - 1.0).abs() <= 1e-6 {
@@ -1727,7 +1727,7 @@ impl PhysWorld {
         c.since_landing = if c.grounded && !was_grounded {
             landing_profile(falling_speed, top - landing_z, c.params.step_height).then_some(0.0)
         } else if c.grounded {
-            c.since_landing.map(|t| t + dt).filter(|&t| ((t * 60.0).round() as usize) < air::LANDING_SPEEDS.len())
+            c.since_landing.map(|t| t + dt).filter(|&t| air::landing_index(t) < air::LANDING_SPEEDS.len())
         } else {
             None
         };
@@ -1944,7 +1944,7 @@ impl PhysWorld {
         c.vertical_speed = 0.0;
         c.velocity = [0.0, 0.0];
         c.air_time = 0.0;
-        c.since_landing = c.since_landing.map(|t| t + dt).filter(|&t| ((t * 60.0).round() as usize) < air::LANDING_SPEEDS.len());
+        c.since_landing = c.since_landing.map(|t| t + dt).filter(|&t| air::landing_index(t) < air::LANDING_SPEEDS.len());
         if !held.idle_static {
             c.held_steps += 1;
         }

@@ -516,7 +516,13 @@ A speaker **can say** a line when:
   said it (#1113); Say Once a Day stays per actor. The clock is GameDaysPassed × 24
   [design: `Game::game_hours`], which moves one per game hour as GameDaysPassed already
   grows by the fraction of the day (simulation.md §5b); that the timer runs on game time
-  at all is [hypothesis];
+  at all is [hypothesis]. A Say Once line with choices that the world cut off before the
+  player answered one (co-op: this player down, a loading screen, the player and the
+  speaker apart, combat; `ended::BROKEN`, `ended::COMBAT`) is not spent and may be said
+  again, its begin script with it [design, #7170: Sunny Smiles' Say Once greeting at
+  Ghost Town Gunfight stage 65 is the one way to stage 70]. The player leaving, or a
+  script ending the conversation, still spends it [hypothesis; observer check
+  7170-say-once-left];
 - it is the line's fixed speaker, if the line has one [documented: Category:Dialogue] —
   unless the line, or the quest the line belongs to, has a condition on the speaker
   naming who says it, which then decides

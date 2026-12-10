@@ -404,7 +404,7 @@ fn approve_confirmed(
     let (world, pos) = if super::is_codemod_marker(marker) {
         (Some(FormId(m.world)), m.pos)
     } else {
-        let Some(dest) = destination(&sim, marker) else {
+        let Some(dest) = destination(&mut sim, script.as_deref_mut(), marker) else {
             warn!("fast travel: {} has no placed reference", FormId(marker));
             return;
         };
@@ -419,11 +419,18 @@ fn approve_confirmed(
     approved.write(FastTravelGo(marker));
 }
 
-fn destination(sim: &SimState, marker: u32) -> Option<&'static fnv_sim::refs::PlacedRef> {
-    let placed = sim.refs.get(FormId(marker))?;
+fn destination(sim: &mut SimState, script: Option<&mut ScriptState>, marker: u32) -> Option<&'static fnv_sim::refs::PlacedRef> {
+    let refs: &'static fnv_sim::RefTable = sim.refs;
+    let placed = refs.get(FormId(marker))?;
     // The marker's linked reference is where the player arrives [documented: GECK wiki
-    // SetOnFastTravelEventHandler], else the marker [hypothesis].
-    Some(placed.linked.and_then(|l| sim.refs.get(l)).unwrap_or(placed))
+    // SetOnFastTravelEventHandler], else the marker [hypothesis]. SetLinkedReference's
+    // link comes first, as `fnv_game::Game::fast_travel` and GetLinkedRef read it, so the
+    // player and the teammates brought beside them land where the scripts said (#7058).
+    let linked = match script.and_then(|s| s.rt.as_mut()) {
+        Some(rt) => crate::script::with_world(rt, sim, |rt| rt.game.linked_ref(FormId(marker))),
+        None => placed.linked,
+    };
+    Some(linked.and_then(|l| refs.get(l)).unwrap_or(placed))
 }
 
 fn distance_to(state: &DataState, phys: &PhysState, location: &Location, world: Option<u32>, pos: [f32; 3]) -> f32 {
@@ -444,6 +451,7 @@ pub fn go(
     mut sim: ResMut<SimState>,
     phys: Res<PhysState>,
     location: Res<Location>,
+    mut script: Option<ResMut<ScriptState>>,
     mut pending: ResMut<Pending>,
     mut menu: MessageWriter<MenuInput>,
     (tweaks, coop): (Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::coop_progress::CoopProgress>>),
@@ -455,7 +463,7 @@ pub fn go(
         let cell = sim.refs.world_cell_at(FormId(m.world), m.pos).map(|c| c.0);
         (Some(m.world), None, m.pos, [0.0; 3], marker, cell)
     } else {
-        let Some(dest) = destination(&sim, marker) else { return };
+        let Some(dest) = destination(&mut sim, script.as_deref_mut(), marker) else { return };
         let world = dest.cell.and_then(|c| sim.refs.world_of(c)).map(|w| w.0);
         let interior = if world.is_some() { None } else { dest.cell.map(|c| c.0) };
         (world, interior, dest.pos, dest.rot, dest.id.0, dest.cell.map(|c| c.0))
