@@ -7,6 +7,8 @@ team did not make it and does not support it.
 Found a bug? Leave a report on GitHub: https://github.com/FadedLight/Forever-Sunset/issues
 Questions and chat: NVForever Discord, https://discord.gg/ECAY3KHFq
 
+This is experimental. It is open season right now, so things will probably change between updates.
+
 Updates: because of usage limits, updates generally come on weekends. Lighter updates and
 hotfixes may come during the week when I have usage left.
 

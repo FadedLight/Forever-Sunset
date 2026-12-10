@@ -16,6 +16,8 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 > **Found a bug? [Leave a report here on GitHub](https://github.com/FadedLight/Forever-Sunset/issues).** For questions and chat, join the
 > [NVForever Discord](https://discord.gg/ECAY3KHFq) and say you are using Forever Sunset.
 >
+> **This is experimental.** It is open season right now, so things will probably change between updates.
+>
 > **Updates:** because of usage limits, updates generally come on weekends. Lighter updates and
 > hotfixes may come during the week when I have usage left.
 
