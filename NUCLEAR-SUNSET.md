@@ -1,5 +1,9 @@
 # NVForever for Nuclear Sunset (FNV + TTW)
 
+> **Please do not bug the Nuclear Sunset developers about this.** This is an unofficial
+> solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
+> Sunset team did not make it and does not support it.
+
 This branch is NVForever upstream `v0.9.0` (2026-12-02, commit `a7f5fb5`; first built on
 `v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
 Mod Organizer 2) start and play. The charter in `CLAUDE.md` still holds: clean room, every claim

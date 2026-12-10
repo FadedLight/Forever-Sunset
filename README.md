@@ -7,6 +7,10 @@ Bethesda content and contains no Bethesda or Gamebryo code.
 NVForever is not affiliated with or endorsed by Bethesda Softworks, ZeniMax Media,
 Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 
+> **Please do not bug the Nuclear Sunset developers about this.** This is an unofficial
+> solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
+> Sunset team did not make it and does not support it.
+
 > **This fork (branch `nuclear-sunset`)** is NVForever with fixes for the **Nuclear Sunset**
 > modlist (Fallout: New Vegas + Tale of Two Wastelands, Mod Organizer 2). How to install and
 > play it, and every change with how it was tested: [NUCLEAR-SUNSET.md](NUCLEAR-SUNSET.md).
