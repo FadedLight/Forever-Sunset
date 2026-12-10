@@ -54,6 +54,23 @@ mod bindings {
             "nvforever:api/world-query@0.1.0": nvforever_codemod::world_query,
             "nvforever:api/modifier-types@0.2.0": nvforever_codemod::v02::modifier_types,
             "nvforever:api/mod-scope@0.2.0": nvforever_codemod::v02::mod_scope,
+            "nvforever:api/weather-sky@0.2.0": nvforever_codemod::v02::weather_sky,
+            "nvforever:api/vfx-render@0.2.0": nvforever_codemod::v02::vfx_render,
+            "nvforever:api/audio-3d@0.2.0": nvforever_codemod::v02::audio_3d,
+            "nvforever:api/physics-movement@0.2.0": nvforever_codemod::v02::physics_movement,
+            "nvforever:api/input-camera@0.2.0": nvforever_codemod::v02::input_camera,
+            "nvforever:api/animations@0.2.0": nvforever_codemod::v02::animations,
+            "nvforever:api/spatial-query@0.2.0": nvforever_codemod::v02::spatial_query,
+            "nvforever:api/events-v02@0.2.0": nvforever_codemod::v02::events_v02,
+            "nvforever:api/hud-overlay@0.2.0": nvforever_codemod::v02::hud_overlay,
+            "nvforever:api/combat-pipeline@0.2.0": nvforever_codemod::v02::combat_pipeline,
+            "nvforever:api/content@0.2.0": nvforever_codemod::v02::content,
+            "nvforever:api/ai-patrols@0.2.0": nvforever_codemod::v02::ai_patrols,
+            "nvforever:api/dialogue-audio@0.2.0": nvforever_codemod::v02::dialogue_audio,
+            "nvforever:api/quests-world@0.2.0": nvforever_codemod::v02::quests_world,
+            "nvforever:api/rpg-economy@0.2.0": nvforever_codemod::v02::rpg_economy,
+            "nvforever:api/status-effects@0.2.0": nvforever_codemod::v02::status_effects,
+            "nvforever:api/vehicles@0.2.0": nvforever_codemod::v02::vehicles,
         },
     });
 }
@@ -63,9 +80,13 @@ use bindings::{CallCtx, Event, Guest, Hook, Value};
 const LIFECYCLE_EXPORTS: &[&str] = &[
     "onInit",
     "onEvent",
+    "onEventV02",
+    "onPreDamage",
+    "onDialogueChoice",
     "onCall",
     "onHook",
     "onConfigChanged",
+    "onShutdown",
 ];
 
 /// Bounded QuickJS heap (Wasmtime StoreLimits enforces each mod's manifest memory-mb).
@@ -228,7 +249,16 @@ impl ScriptHost {
                             .map_err(|e| format!("{name}: {}", format_caught(e)))?;
                         if let Ok(ns) = evaluated.namespace() {
                             let globals = ctx.globals();
+                            let is_v02 = nvforever_codemod::codemod::api_version() == "0.2";
                             for &cb in LIFECYCLE_EXPORTS {
+                                if (cb == "onShutdown"
+                                    || cb == "onEventV02"
+                                    || cb == "onPreDamage"
+                                    || cb == "onDialogueChoice")
+                                    && !is_v02
+                                {
+                                    continue;
+                                }
                                 if let Ok(val) = ns.get::<_, JsValue>(cb) {
                                     if val.is_function() {
                                         let _ = globals.set(cb, val);
@@ -310,6 +340,74 @@ impl Guest for GuestHost {
         }));
     }
 
+    fn on_event_v02(event: nvforever_codemod::v02::EventV02) {
+        if nvforever_codemod::codemod::api_version() == "0.2" {
+            log_error(with_host(|host| {
+                host.callback(
+                    "onEventV02",
+                    |ctx| api_v02::event_v02_args(ctx, event),
+                    |_, _| Ok(()),
+                )
+            }));
+        }
+    }
+
+    fn on_pre_damage(
+        event: nvforever_codemod::v02::PreDamageEvent,
+    ) -> nvforever_codemod::v02::DamageDecision {
+        let pass = nvforever_codemod::v02::DamageDecision {
+            scale: 1.0,
+            flat_delta: 0.0,
+            cancel: false,
+            reflect_to_attacker: 0.0,
+        };
+        if nvforever_codemod::codemod::api_version() != "0.2" {
+            return pass;
+        }
+        match with_host(|host| {
+            host.context.with(|ctx| {
+                api_v02::invoke_pre_damage(&ctx, event)
+                    .catch(&ctx)
+                    .map_err(format_caught)
+            })
+        }) {
+            Ok(decision) => decision,
+            Err(error) => {
+                log_error(Err(error));
+                pass
+            }
+        }
+    }
+
+    fn on_dialogue_choice(
+        event: nvforever_codemod::v02::DialogueChoiceEvent,
+    ) -> nvforever_codemod::v02::DialogueResponse {
+        let close = nvforever_codemod::v02::DialogueResponse {
+            next_node_id: String::new(),
+            text: String::new(),
+            choices: Vec::new(),
+            close: true,
+            audio_asset: None,
+            duration_secs: 0.0,
+        };
+        if nvforever_codemod::codemod::api_version() != "0.2" {
+            return close;
+        }
+        match with_host(|host| {
+            host.context.with(|ctx| {
+                api_v02::invoke_dialogue_choice(&ctx, event)
+                    .catch(&ctx)
+                    .map_err(format_caught)
+            })
+        }) {
+            Ok(resp) => resp,
+            Err(error) => {
+                log_error(Err(error));
+                close
+            }
+        }
+    }
+
     fn call_function(id: u32, args: Vec<Value>, ctx: CallCtx) -> Result<Value, String> {
         with_host(|host| {
             host.callback(
@@ -359,6 +457,11 @@ impl Guest for GuestHost {
     fn on_visual_tick(_: f32) {}
 
     fn on_shutdown() {
+        if nvforever_codemod::codemod::api_version() == "0.2" {
+            log_error(with_host(|host| {
+                host.callback("onShutdown", |_| Ok(Vec::new()), |_, _| Ok(()))
+            }));
+        }
         HOST.set(None);
     }
 }
