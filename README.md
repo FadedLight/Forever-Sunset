@@ -23,11 +23,12 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 
 ## Getting started
 
-1. Own and install *Fallout: New Vegas* (base game; DLC optional).
-2. Download a build from the [releases page](https://github.com/LootJunkieAzza/NVForever/releases)
-   and unpack it **outside** the game folder.
-3. Run `nvforever.exe` (or `./nvforever.sh` on Linux) and point it at your game folder
-   when asked.
+**If you don't have Nuclear Sunset installed, you are not ready to run this.**
+
+1. Install Nuclear Sunset first, using its own guide:
+   [Nuclear Sunset setup instructions](https://nuclearsunset.com/docs/main/setup/)
+   ([what Nuclear Sunset is](https://nuclearsunset.com/docs/main/intro)). Make sure it starts.
+2. Then follow [Install and play](NUCLEAR-SUNSET.md#install-and-play) to run it with Forever Sunset.
 
 NVForever never writes into the game folder. Its settings, saves and logs live in
 `Documents\My Games\NVForever`.

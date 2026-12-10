@@ -6,16 +6,15 @@ project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
 team did not make it and does not support it.
 For questions or problems, join the NVForever Discord instead: https://discord.gg/ECAY3KHFq
 
-You need your own copy of Fallout: New Vegas. No game files are in this download.
-Unpack it anywhere outside the game folder.
+IF YOU DON'T HAVE NUCLEAR SUNSET INSTALLED, YOU ARE NOT READY TO RUN THIS.
 
-PLAYING THE REGULAR GAME (no modlist)
-  Run nvforever-launcher, pick your Fallout New Vegas folder (the one holding Data), press Play.
-  You do not need Mod Organizer 2 or Nuclear Sunset.
+1. Install Nuclear Sunset first, using its own guide, and make sure it starts:
+   https://nuclearsunset.com/docs/main/setup/
+2. Unpack this download anywhere outside the game and Nuclear Sunset folders.
+3. Run nvforever-launcher, open the Game folder page and follow the Mod Organizer 2 steps:
+   pick your Nuclear Sunset folder and a profile, then Play. MO2 does not need to be running.
+   Or edit the two lines at the top of "Play Nuclear Sunset" (.cmd on Windows, .sh on Linux).
 
-PLAYING A MOD ORGANIZER 2 LIST (Nuclear Sunset, Tale of Two Wastelands, ...)
-  Run nvforever-launcher, open the Game folder page and follow the Mod Organizer 2 steps:
-  pick the list's folder and a profile, then Play. MO2 does not need to be running.
-  Or edit the two lines at the top of "Play Nuclear Sunset" (.cmd on Windows, .sh on Linux).
+No game files are in this download.
 
 Everything this build changes: NUCLEAR-SUNSET.md. NVForever itself: README-release.md.

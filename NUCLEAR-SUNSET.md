@@ -20,7 +20,10 @@ tagged `[documented]`, `[observed]` or `[hypothesis]`, no game data in the repos
 
 ## Install and play
 
-You need Nuclear Sunset already installed with Wabbajack (it is a Mod Organizer 2 install).
+**If you don't have Nuclear Sunset installed, you are not ready to run this.** Install it first
+with its own guide, [Nuclear Sunset setup instructions](https://nuclearsunset.com/docs/main/setup/)
+([what Nuclear Sunset is](https://nuclearsunset.com/docs/main/intro)), and make sure it starts. It installs with Wabbajack
+as a Mod Organizer 2 list.
 NVForever only reads it; it never changes your game or MO2 folders.
 
 1. **Unzip** the newest `NVForever-ns-*.zip` from this fork's [releases](https://github.com/FadedLight/Forever-Sunset/releases) to a folder of its own,
