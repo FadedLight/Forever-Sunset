@@ -56,6 +56,7 @@ struct LiveVehicle {
     owner: OwnerScope,
     token: HandleToken,
     phys_id: u32,
+    trunk_base: Option<u32>,
     trunk_id: Option<u32>,
     vehicle_key: String,
     spec: VehicleSpec,
@@ -101,7 +102,7 @@ struct Phase2dState {
     pending_despawn_phys: Vec<u32>,
     pending_despawn_joints: Vec<u64>,
     pending_joint_broken_events: Vec<EventV02>,
-    pending_cleanup_trunks: Vec<u32>,
+    pending_cleanup_trunks: Vec<(u32, Option<u32>)>,
     pending_dismount_actors: Vec<PendingDismount>,
     pending_npc_dismount_poses: Vec<(u32, [f32; 3])>,
     saved_vehicles: Vec<SavedCodemodVehicle>,
@@ -128,7 +129,8 @@ impl Phase2dState {
         for _ in 0..span {
             let id = CODEMOD_VEHICLE_TRUNK_FORM_BASE + (self.next_trunk_offset % span);
             self.next_trunk_offset = self.next_trunk_offset.wrapping_add(1);
-            if !self.vehicles.values().any(|v| v.trunk_id == Some(id)) {
+            if !self.vehicles.values().any(|v| v.trunk_base == Some(id))
+                && !self.pending_cleanup_trunks.iter().any(|(base, _)| *base == id) {
                 return id;
             }
         }
@@ -173,8 +175,8 @@ impl Phase2dState {
         if v.spawned_in_phys {
             self.pending_despawn_phys.push(v.phys_id);
         }
-        if let Some(tid) = v.trunk_id {
-            self.pending_cleanup_trunks.push(tid);
+        if let Some(base) = v.trunk_base {
+            self.pending_cleanup_trunks.push((base, v.trunk_id));
         }
         for (idx, occ) in v.seats.iter().enumerate() {
             if let Some(actor) = occ {
@@ -235,7 +237,7 @@ impl Phase2dState {
                     restored_trunk_items = saved.trunk_items;
                 }
                 let phys_id = self.alloc_phys_id();
-                let trunk_id = spec.trunk_capacity.map(|_| self.alloc_trunk_id());
+                let trunk_base = spec.trunk_capacity.map(|_| self.alloc_trunk_id());
                 let seat_count = spec.seats.len();
                 let wheel_count = spec.wheels.len();
                 self.phys_to_token.insert(phys_id, token);
@@ -245,7 +247,8 @@ impl Phase2dState {
                         owner,
                         token,
                         phys_id,
-                        trunk_id,
+                        trunk_base,
+                        trunk_id: None,
                         vehicle_key,
                         spec,
                         spawned_in_phys: false,
@@ -459,7 +462,7 @@ impl Phase2dBridge {
                 break;
             }
             let mut trunk_items = Vec::new();
-            if let Some(tid) = v.trunk_id {
+            if v.trunk_base.is_some() {
                 if !v.trunk_initialized {
                     trunk_items = v
                         .restored_trunk_items
@@ -467,7 +470,7 @@ impl Phase2dBridge {
                         .take(fnv_save::MAX_CODEMOD_TRUNK_ITEMS)
                         .cloned()
                         .collect();
-                } else if let Ok(inv) = sim.world.inspect_inventory(FormId(tid)) {
+                } else if let Some(Ok(inv)) = v.trunk_id.map(|tid| sim.world.inspect_inventory(FormId(tid))) {
                     for (item_id, count) in inv.iter() {
                         if item_id.0 != 0 && count > 0 {
                             trunk_items.push(SavedVehicleTrunkItem {
@@ -593,7 +596,7 @@ impl Phase2dHost for Phase2dBridge {
         let Some(v) = st.vehicles.get(&token).filter(|v| &v.owner == owner) else {
             return Ok(());
         };
-        if v.trunk_id.is_none() {
+        if v.trunk_base.is_none() {
             return Err(format!("vehicle '{}' has no trunk configured", v.vehicle_key));
         }
         Ok(())
@@ -1009,8 +1012,8 @@ pub(crate) fn post_physics_vehicles(
     let Some(bridge) = bridge else { return };
     let mut impacts_to_dispatch: Vec<EventV02> = Vec::new();
     let mut seated_player_tick: Option<([f32; 3], [f32; 3], bool)> = None;
-    let mut trunks_to_open: Vec<(u32, String, [f32; 3], Vec<SavedVehicleTrunkItem>)> = Vec::new();
-    let trunks_to_cleanup: Vec<u32>;
+    let mut trunks_to_open: Vec<(OwnerScope, HandleToken)> = Vec::new();
+    let trunks_to_cleanup: Vec<(u32, Option<u32>)>;
     let mut npc_seat_updates: Vec<(u32, [f32; 3])> = Vec::new();
     let npc_dismount_updates: Vec<(u32, [f32; 3])>;
 
@@ -1120,19 +1123,7 @@ pub(crate) fn post_physics_vehicles(
 
         // 3. Collect pending trunk opens & cleanups.
         let pending_trunks = std::mem::take(&mut st.pending_trunk_open);
-        for (owner, tok) in pending_trunks {
-            if let Some(v) = st.vehicles.get_mut(&tok).filter(|v| v.owner == owner) {
-                if let Some(tid) = v.trunk_id {
-                    let items = if !v.trunk_initialized {
-                        v.trunk_initialized = true;
-                        std::mem::take(&mut v.restored_trunk_items)
-                    } else {
-                        Vec::new()
-                    };
-                    trunks_to_open.push((tid, format!("{} Trunk", v.spec.name), v.last_state.pos, items));
-                }
-            }
-        }
+        trunks_to_open.extend(pending_trunks);
         trunks_to_cleanup = std::mem::take(&mut st.pending_cleanup_trunks);
         npc_dismount_updates = std::mem::take(&mut st.pending_npc_dismount_poses);
     }
@@ -1144,14 +1135,27 @@ pub(crate) fn post_physics_vehicles(
                 r.pos = pos;
             }
         }
-        for (tid, title, pos, items) in trunks_to_open {
-            let fid = FormId(tid);
-            if sim.world.get(fid).is_err() {
+        for (owner, token) in trunks_to_open {
+            let vehicle = {
+                let st = bridge.lock();
+                st.vehicles.get(&token).filter(|v| v.owner == owner).cloned()
+            };
+            let Some(vehicle) = vehicle else { continue };
+            let Some(base) = vehicle.trunk_base else { continue };
+            let fid = if let Some(tid) = vehicle.trunk_id {
+                let fid = FormId(tid);
+                if sim.world.inspect_inventory(fid).is_err() {
+                    tracing::warn!("codemod vehicle trunk reference is unavailable");
+                    continue;
+                }
+                fid
+            } else {
+                let base_id = FormId(base);
                 sim.forms.upsert_runtime_base(BaseForm {
-                    id: fid,
+                    id: base_id,
                     sig: *b"CONT",
-                    edid: Some(format!("CodemodVehicleTrunk_{tid:08X}")),
-                    name: Some(title),
+                    edid: Some(format!("CodemodVehicleTrunk_{base:08X}")),
+                    name: Some(format!("{} Trunk", vehicle.spec.name)),
                     script: None,
                     prompt: None,
                     voice_filter: false,
@@ -1160,17 +1164,61 @@ pub(crate) fn post_physics_vehicles(
                         entries: Vec::new(),
                     }),
                 });
-                let _ = sim.world.place_as(fid, fid, None, pos, [0.0; 3]);
-                for it in items {
+                let fid = match sim.world.place(base_id, None, vehicle.last_state.pos, [0.0; 3], 1) {
+                    Ok(fid) => fid,
+                    Err(error) => {
+                        tracing::warn!("codemod vehicle trunk placement failed: {error}");
+                        sim.forms.remove_runtime_base(base_id);
+                        continue;
+                    }
+                };
+                sim.world.mark_transient_reference(fid).expect("newly created trunk reference");
+                let mut success = true;
+                for it in &vehicle.restored_trunk_items {
                     let count = i32::try_from(it.count).unwrap_or(i32::MAX);
-                    let _ = sim.world.add_item(fid, FormId(it.item), count);
+                    match sim.world.add_item(fid, FormId(it.item), count) {
+                        Ok(added) if added == [(FormId(it.item), count)] => {}
+                        Ok(_) => {
+                            tracing::warn!("codemod vehicle trunk restore did not add the saved stack");
+                            success = false;
+                            break;
+                        }
+                        Err(error) => {
+                            tracing::warn!("codemod vehicle trunk restore failed: {error}");
+                            success = false;
+                            break;
+                        }
+                    }
                 }
-            }
+                if !success {
+                    let _ = sim.world.remove_all_items(fid);
+                    let _ = sim.world.set_deleted(fid, true);
+                    sim.forms.remove_runtime_base(base_id);
+                    continue;
+                }
+                {
+                    let mut st = bridge.lock();
+                    let Some(v) = st.vehicles.get_mut(&token).filter(|v| v.owner == owner) else {
+                        let _ = sim.world.remove_all_items(fid);
+                        let _ = sim.world.set_deleted(fid, true);
+                        sim.forms.remove_runtime_base(base_id);
+                        continue;
+                    };
+                    v.trunk_id = Some(fid.0);
+                    v.trunk_initialized = true;
+                    v.restored_trunk_items.clear();
+                }
+                fid
+            };
             if *state.get() == crate::PlayState::Playing {
-                open_container.write(crate::OpenContainer { container: tid });
+                open_container.write(crate::OpenContainer { container: fid.0 });
             }
         }
-        for tid in trunks_to_cleanup {
+        for (base, tid) in trunks_to_cleanup {
+            let Some(tid) = tid else {
+                sim.forms.remove_runtime_base(FormId(base));
+                continue;
+            };
             let fid = FormId(tid);
             if let Some(am) = active_menu.as_deref_mut() {
                 if am.0.as_ref().is_some_and(|m| {
@@ -1184,7 +1232,7 @@ pub(crate) fn post_physics_vehicles(
             }
             let _ = sim.world.remove_all_items(fid);
             let _ = sim.world.set_deleted(fid, true);
-            sim.forms.remove_runtime_base(fid);
+            sim.forms.remove_runtime_base(FormId(base));
         }
     }
 
@@ -1241,6 +1289,7 @@ impl Plugin for CodemodPhase2dPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
     use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
     use fnv_codemod::phase2d::{SeatRole, SeatSpec};
 
@@ -1266,6 +1315,123 @@ mod tests {
             trunk_capacity: with_trunk.then_some(250.0),
             tuning: None,
         }
+    }
+
+    #[test]
+    fn trunk_open_retry_snapshot_and_restore_keep_only_vehicle_section() {
+        use crate::codemods::m3b_tests::{discover, script_app};
+        use crate::script::ScriptState;
+        use fnv_sim::forms::{Item, ItemKind};
+        let tmp = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(tmp.path());
+        let bridge = Phase2dBridge::new();
+        let own = owner("vehicle-a");
+        let other = owner("vehicle-b");
+        let token = HandleToken::new(1).unwrap();
+        let other_token = HandleToken::new(2).unwrap();
+        let item_id = FormId(0x1234);
+        bridge.restore_from_save(Some(CodemodVehiclesSection {
+            version: 1,
+            vehicles: vec![SavedCodemodVehicle {
+                mod_id: "vehicle-a".into(), vehicle_key: "buggy".into(),
+                pos: [1.0, 2.0, 3.0], rot: [0.0, 0.0, 0.0, 1.0],
+                trunk_items: vec![SavedVehicleTrunkItem { item: item_id.0, count: 7 }],
+            }],
+        }));
+        for (scope, tok) in [(own.clone(), token), (other.clone(), other_token)] {
+            bridge.apply_actions(&[
+                Phase2dAction::Command { owner: scope.clone(), command: Phase2dCommand::DefineVehicle { spec: sample_spec(true) } },
+                Phase2dAction::Command { owner: scope, command: Phase2dCommand::SpawnVehicle {
+                    token: tok, vehicle_key: "buggy".into(), pos: [0.0; 3], rot: [0.0, 0.0, 0.0, 1.0],
+                }},
+            ]);
+        }
+        let mut app = script_app(discover(&home), ScriptState::over_no_plugins());
+        app.init_resource::<crate::furniture::PlayerSeat>()
+            .insert_resource(crate::player::Player { heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .init_resource::<NextState<crate::PlayState>>()
+            .insert_resource(bridge.clone());
+        let world = app.world_mut();
+        let open = |owner: OwnerScope, token| Phase2dAction::Command {
+            owner, command: Phase2dCommand::OpenVehicleTrunk { token },
+        };
+        let base = bridge.lock().vehicles[&token].trunk_base.unwrap();
+        bridge.apply_actions(&[open(own.clone(), token)]);
+        world.run_system_once(post_physics_vehicles).unwrap();
+        assert!(bridge.test_trunk_id(token).is_none());
+        assert!(!bridge.lock().vehicles[&token].trunk_initialized);
+        assert_eq!(bridge.build_save_section(world.resource::<crate::sim::SimState>()).unwrap().vehicles[0].trunk_items[0].count, 7);
+        assert!(world.resource::<crate::sim::SimState>().forms.get(FormId(base)).is_none());
+        assert_eq!(world.resource::<Messages<crate::OpenContainer>>().len(), 0);
+
+        let ordinary = {
+        let mut sim = world.resource_mut::<crate::sim::SimState>();
+        sim.forms.upsert_runtime_base(BaseForm {
+            id: item_id, sig: *b"MISC", edid: None, name: None, script: None, prompt: None, voice_filter: false,
+            data: BaseData::Item(Item { kind: ItemKind::Misc, value: Some(1), money: None, weight: Some(0.5),
+                slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
+                armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None,
+                weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false,
+                thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None,
+                cant_be_taken: false, modulates_voice: false, weapon_traits: None }),
+        });
+        // An ordinary dynamic container must remain in generic snapshots.
+        let ordinary_base = FormId(0x1235);
+        sim.forms.upsert_runtime_base(BaseForm {
+            id: ordinary_base, sig: *b"CONT", edid: None, name: None, script: None, prompt: None,
+            voice_filter: false, data: BaseData::Container(fnv_sim::forms::Container { respawns: false, entries: vec![] }),
+        });
+        sim.world.place(ordinary_base, None, [0.0; 3], [0.0; 3], 1).unwrap()
+        };
+        bridge.apply_actions(&[open(own.clone(), token), open(other.clone(), other_token)]);
+        world.run_system_once(post_physics_vehicles).unwrap();
+        let first = FormId(bridge.test_trunk_id(token).unwrap());
+        let second = FormId(bridge.test_trunk_id(other_token).unwrap());
+        assert_ne!(first, second);
+        {
+            let mut sim = world.resource_mut::<crate::sim::SimState>();
+            sim.world.set_carry_bonus(first, 4.0);
+            sim.world.set_carry_bonus(ordinary, 5.0);
+        }
+        let sim = world.resource::<crate::sim::SimState>();
+        assert_eq!(sim.world.inspect_inventory(first).unwrap().iter().collect::<Vec<_>>(), vec![(item_id, 7)]);
+        let snapshot = sim.world.snapshot();
+        assert!(snapshot.refs.contains_key(&ordinary));
+        assert!(!snapshot.refs.contains_key(&first) && !snapshot.refs.contains_key(&second));
+        assert_eq!(snapshot.carry_bonus.get(&ordinary), Some(&5.0));
+        assert!(!snapshot.carry_bonus.contains_key(&first));
+        let saved = bridge.build_save_section(sim).unwrap();
+        assert_eq!(saved.version, 1);
+        assert_eq!(saved.vehicles.iter().find(|v| v.mod_id == "vehicle-a").unwrap().trunk_items[0].count, 7);
+        assert_eq!(saved.vehicles.iter().find(|v| v.mod_id == "vehicle-a").unwrap().pos, [1.0, 2.0, 3.0]);
+        bridge.apply_actions(&[Phase2dAction::Scope(fnv_codemod::ScopeEvent::OwnerRetired {
+            owner: own.clone(), reason: fnv_codemod::RetireReason::Unload, targets: vec![], released: vec![],
+        })]);
+        world.run_system_once(post_physics_vehicles).unwrap();
+        let sim = world.resource::<crate::sim::SimState>();
+        assert!(sim.world.snapshot().refs.contains_key(&ordinary));
+        assert!(!sim.world.snapshot().deleted_created.contains_key(&first));
+        assert!(sim.world.inspect_inventory(second).is_ok());
+        let encoded = serde_json::to_vec(&saved).unwrap();
+        let decoded: CodemodVehiclesSection = serde_json::from_slice(&encoded).unwrap();
+        bridge.restore_from_save(Some(decoded));
+        assert_eq!(bridge.lock().saved_vehicles.iter().find(|v| v.mod_id == "vehicle-a").unwrap().trunk_items[0].count, 7);
+        world.run_system_once(post_physics_vehicles).unwrap();
+        bridge.apply_actions(&[
+            Phase2dAction::Command { owner: own.clone(), command: Phase2dCommand::DefineVehicle { spec: sample_spec(true) } },
+            Phase2dAction::Command { owner: own.clone(), command: Phase2dCommand::SpawnVehicle {
+                token, vehicle_key: "buggy".into(), pos: [0.0; 3], rot: [0.0, 0.0, 0.0, 1.0],
+            }},
+            open(own, token),
+        ]);
+        world.run_system_once(post_physics_vehicles).unwrap();
+        let restored = FormId(bridge.test_trunk_id(token).unwrap());
+        assert_ne!(restored, first);
+        let sim = world.resource::<crate::sim::SimState>();
+        assert_eq!(sim.world.inspect_inventory(restored).unwrap().iter().collect::<Vec<_>>(), vec![(item_id, 7)]);
+        let section = bridge.build_save_section(sim).unwrap();
+        assert_eq!(section.vehicles.iter().find(|v| v.mod_id == "vehicle-a").unwrap().trunk_items[0].count, 7);
     }
 
     #[test]

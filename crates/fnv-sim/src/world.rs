@@ -745,6 +745,9 @@ pub struct World<'a> {
     /// answers [`SimError::Deleted`]; their FormIDs are never given again
     /// (`next_dynamic` only goes up).
     deleted_created: BTreeMap<FormId, FormId>,
+    /// Created references whose state is persisted by an owning subsystem instead.
+    /// Retired IDs stay here until this world is dropped, so tombstones are excluded too.
+    transient_refs: BTreeSet<FormId>,
     /// Counts lock changes ([`World::lock`], [`World::unlock`]) so the AI can bring its
     /// nav graph's door locks in line when one changed ([`World::lock_serial`]). Not
     /// saved: every world made (a new or a restored one) starts from a number no other
@@ -850,6 +853,7 @@ impl<'a> World<'a> {
             ref_levels: BTreeMap::new(),
             death_items: BTreeMap::new(),
             deleted_created: BTreeMap::new(),
+            transient_refs: BTreeSet::new(),
             lock_serial: serial,
             presence_serial: serial,
             presence_epoch: serial,
@@ -2894,6 +2898,15 @@ impl<'a> World<'a> {
         self.put_new(id, base, cell, pos, rot, count)
     }
 
+    /// Exclude a created reference from generic snapshots when its owner saves it separately.
+    pub fn mark_transient_reference(&mut self, id: FormId) -> Result<(), SimError> {
+        if !id.is_dynamic() || !self.refs.contains_key(&id) {
+            return Err(SimError::UnknownRef(id));
+        }
+        self.transient_refs.insert(id);
+        Ok(())
+    }
+
     /// [`World::place`] under a dynamic FormID the caller chooses, which no reference
     /// has: a co-op guest's copy of a reference the host's game created, under the host's
     /// number, so the two games name it alike [design]. The dynamic counter is left as it
@@ -3297,15 +3310,16 @@ impl<'a> World<'a> {
     pub fn snapshot(&self) -> Snapshot {
         let gone = |id: &FormId, s: &RefState| id.is_dynamic() && s.deleted();
         let mut deleted_created = self.deleted_created.clone();
-        deleted_created.extend(self.created().filter(|(id, s)| gone(id, s)).map(|(id, s)| (id, s.base)));
-        let kept = |id: &FormId| !deleted_created.contains_key(id);
+        deleted_created.retain(|id, _| !self.transient_refs.contains(id));
+        deleted_created.extend(self.created().filter(|(id, s)| !self.transient_refs.contains(id) && gone(id, s)).map(|(id, s)| (id, s.base)));
+        let kept = |id: &FormId| !self.transient_refs.contains(id) && !deleted_created.contains_key(id);
         let (clock_hour, clock_days_passed) = self.fine_clock.saved();
         Snapshot {
             format: SNAPSHOT_FORMAT.into(),
             config: self.cfg,
             rng_word_pos: self.rng.get_word_pos().to_string(),
             next_dynamic: self.next_dynamic,
-            refs: self.refs.iter().filter(|(id, s)| !gone(id, s)).map(|(&k, v)| (k, v.clone())).collect(),
+            refs: self.refs.iter().filter(|(id, s)| !self.transient_refs.contains(id) && !gone(id, s)).map(|(&k, v)| (k, v.clone())).collect(),
             globals: self.globals.clone(),
             clock_hour,
             clock_days_passed,
@@ -3319,8 +3333,8 @@ impl<'a> World<'a> {
             // The same `kept` set as the references: a pruned one keeps no source.
             created_inventory_sources: self.created_inventory_sources.iter().filter(|(id, _)| kept(id) && self.refs.contains_key(id)).map(|(&k, &v)| (k, v)).collect(),
             power_armor_training: self.power_armor_training,
-            carry_bonus: self.carry_bonus.clone(),
-            weight_rules: self.weight_rules.clone(),
+            carry_bonus: self.carry_bonus.iter().filter(|(id, _)| !self.transient_refs.contains(id)).map(|(&k, &v)| (k, v)).collect(),
+            weight_rules: self.weight_rules.iter().filter(|(id, _)| !self.transient_refs.contains(id)).map(|(&k, &v)| (k, v)).collect(),
             default_open: self.default_open.iter().filter(|(id, _)| kept(id)).map(|(&k, &v)| (k, v)).collect(),
             deleted_created,
         }

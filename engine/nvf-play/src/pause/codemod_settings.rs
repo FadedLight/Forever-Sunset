@@ -517,7 +517,6 @@ mod tests {
             }},
             Phase2dAction::Command { owner: owner.clone(), command: Phase2dCommand::OpenVehicleTrunk { token: vehicle }},
         ]);
-        let trunk = vehicles.test_trunk_id(vehicle).unwrap();
         let mut app = script_app(launch, script);
         app.init_resource::<PauseView>().init_resource::<crate::furniture::PlayerSeat>()
             .insert_resource(crate::player::Player { heading: 0.0, pitch: 0.0, eye_height: 0.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
@@ -525,6 +524,7 @@ mod tests {
             .init_resource::<NextState<crate::PlayState>>().insert_resource(vehicles.clone());
         let world = app.world_mut();
         world.run_system_once(crate::codemod_p2d::post_physics_vehicles).unwrap();
+        let trunk = vehicles.test_trunk_id(vehicle).unwrap();
         world.resource_mut::<crate::sim::SimState>().world.inventory_mut(FormId(trunk)).unwrap().add(FormId(0x1234), 7);
         let check_state = |world: &World| {
             assert_eq!(quests.quests_snapshot()[0].stage, 10);
