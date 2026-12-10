@@ -1319,11 +1319,12 @@ mod tests {
 
     #[test]
     fn trunk_open_retry_snapshot_and_restore_keep_only_vehicle_section() {
-        use crate::codemods::m3b_tests::{discover, script_app};
+        use crate::codemods::m3b_tests::{discover, installed, script_app};
         use crate::script::ScriptState;
         use fnv_sim::forms::{Item, ItemKind};
         let tmp = tempfile::tempdir().unwrap();
         let home = fnv_install::EngineHome::new(tmp.path());
+        installed(&home, "trunk-fixture", &["ui"], &[]);
         let bridge = Phase2dBridge::new();
         let own = owner("vehicle-a");
         let other = owner("vehicle-b");
