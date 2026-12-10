@@ -1377,6 +1377,35 @@ fn compute_smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 
 mod tests {
     use super::*;
 
+    #[test]
+    fn generated_example_meshes_parse_and_keep_vehicle_part_names() {
+        let assets: &[(&str, &[u8])] = &[
+            ("kiosk", include_bytes!("../../../examples/codemods/bounty-camp/assets/bounty_kiosk.glb")),
+            ("beacon", include_bytes!("../../../examples/codemods/wasteland-companion/assets/camp_beacon.glb")),
+            ("buggy", include_bytes!("../../../examples/codemods/wasteland-buggy/assets/mojave_buggy.glb")),
+        ];
+        for (name, bytes) in assets {
+            let parsed = parse_gltf_bytes(bytes, true, "assets", None, &|_, _| Err("external file forbidden".into()))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(parsed.images.len(), 1);
+            assert!(parsed.total_primitives > 0);
+            let nodes = &parsed.roots[0].children;
+            let node = |wanted: &str| nodes.iter().find(|n| n.name.as_deref() == Some(wanted)).unwrap();
+            match *name {
+                "kiosk" => assert!(node("screen").transform.translation.y > node("pedestal").transform.translation.y),
+                "beacon" => assert!(node("beacon").transform.translation.y > node("base").transform.translation.y),
+                "buggy" => {
+                    for part in ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr", "steering_wheel"] {
+                        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(part)), "missing {part}");
+                    }
+                    assert!(node("wheel_fl").transform.translation.x < node("wheel_fr").transform.translation.x);
+                    assert!(node("wheel_fl").transform.translation.z < node("wheel_rl").transform.translation.z);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
     fn build_minimal_glb(emissive: [f32; 3]) -> Vec<u8> {
         let positions: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
         let indices: [u16; 3] = [0, 1, 2];

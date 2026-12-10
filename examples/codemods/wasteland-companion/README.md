@@ -14,3 +14,13 @@ Binary `.wav` files are not tracked in git. Synthesize `assets/vera_hello.wav` l
 python examples/codemods/wasteland-companion/make_audio.py
 cargo run -p fnvtool -- codemod check examples/codemods/wasteland-companion
 ```
+## Procedural example mesh
+
+The included mesh and its solid-color PNG texture are generated from original
+box primitives by `tools/codemods/generate_example_meshes.py`; no game geometry
+or textures were used. Generated for NVForever by its contributors with Codex
+assistance, under GPL-3.0-or-later. Rebuild all three examples with:
+
+```sh
+python tools/codemods/generate_example_meshes.py --output-root examples/codemods
+```
