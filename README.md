@@ -13,8 +13,11 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 > solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
 > Sunset team did not make it and does not support it.
 >
-> **For questions or problems, join the [NVForever Discord](https://discord.gg/ECAY3KHFq) instead** and say
-> you are using Forever Sunset.
+> **Found a bug? [Leave a report here on GitHub](https://github.com/FadedLight/Forever-Sunset/issues).** For questions and chat, join the
+> [NVForever Discord](https://discord.gg/ECAY3KHFq) and say you are using Forever Sunset.
+>
+> **Updates:** because of usage limits, updates generally come on weekends. Lighter updates and
+> hotfixes may come during the week when I have usage left.
 
 > **This fork (branch `nuclear-sunset`)** is NVForever with fixes for the **Nuclear Sunset**
 > modlist (Fallout: New Vegas + Tale of Two Wastelands, Mod Organizer 2). How to install and
@@ -150,9 +153,9 @@ Chat, questions and playtesting: [Discord](https://discord.gg/ECAY3KHFq).
 
 ## Bugs
 
-Report bugs and differences from the original with the
-[issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Crash
-reports are written to `Documents\My Games\NVForever\logs`. Never attach game files.
+[Leave a report on this GitHub](https://github.com/FadedLight/Forever-Sunset/issues), not on the original NVForever or with the Nuclear
+Sunset developers. Say what happened and where. Crash logs are in
+`Documents\My Games\NVForever\logs`. Never attach game files.
 
 ## Contributing
 

@@ -4,8 +4,11 @@
 > solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
 > Sunset team did not make it and does not support it.
 >
-> **For questions or problems, join the [NVForever Discord](https://discord.gg/ECAY3KHFq) instead** and say
-> you are using Forever Sunset.
+> **Found a bug? [Leave a report here on GitHub](https://github.com/FadedLight/Forever-Sunset/issues).** For questions and chat, join the
+> [NVForever Discord](https://discord.gg/ECAY3KHFq) and say you are using Forever Sunset.
+>
+> **Updates:** because of usage limits, updates generally come on weekends. Lighter updates and
+> hotfixes may come during the week when I have usage left.
 
 This branch is NVForever upstream `v0.9.0` (2026-12-02, commit `a7f5fb5`; first built on
 `v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
@@ -71,8 +74,8 @@ has its own strength slider. **Colour grading** (Settings > Display > Colour Gra
 own Saturation, Contrast, Brightness and Warmth, all neutral until you move them.
 
 **Reporting bugs**: press **F8** in game, then **N** to write a note (Enter saves); it is kept
-with where you stood in `Documents\My Games\NVForever\bug-log.jsonl`. Send that file and the
-newest log from `Documents\My Games\NVForever\logs\`.
+with where you stood in `Documents\My Games\NVForever\bug-log.jsonl`. [Leave a report on GitHub](https://github.com/FadedLight/Forever-Sunset/issues)
+and attach that file and the newest log from `Documents\My Games\NVForever\logs`.
 
 The launcher's **Update** button installs only this fork's releases
 (`NVForever-ns-<date>-x86_64-pc-windows-msvc.zip`), never upstream's. Don't run an upstream

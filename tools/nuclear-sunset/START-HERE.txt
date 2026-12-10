@@ -4,7 +4,11 @@ Forever Sunset (built on NVForever)
 PLEASE DO NOT BUG THE NUCLEAR SUNSET DEVELOPERS ABOUT THIS. This is an unofficial solo
 project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear Sunset
 team did not make it and does not support it.
-For questions or problems, join the NVForever Discord instead: https://discord.gg/ECAY3KHFq
+Found a bug? Leave a report on GitHub: https://github.com/FadedLight/Forever-Sunset/issues
+Questions and chat: NVForever Discord, https://discord.gg/ECAY3KHFq
+
+Updates: because of usage limits, updates generally come on weekends. Lighter updates and
+hotfixes may come during the week when I have usage left.
 
 IF YOU DON'T HAVE NUCLEAR SUNSET INSTALLED, YOU ARE NOT READY TO RUN THIS.
 
