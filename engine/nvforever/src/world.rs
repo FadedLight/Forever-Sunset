@@ -2021,6 +2021,7 @@ type CellLightingKey = (Option<u32>, Option<(u64, u64)>);
 /// `SetLightingTemplateTraitNumeric`, and `SetInteriorLightingTraitNumeric`). Unchanged
 /// frames neither resolve fields nor allocate; edits to unrelated cells/templates leave
 /// `SkyState` untouched.
+#[allow(clippy::too_many_arguments)]
 pub fn cell_lighting(
     mut travels: MessageReader<nvf_play::Travel>,
     swaps: Option<MessageReader<PlaceSwap>>,
@@ -2121,6 +2122,7 @@ pub struct CellImageSpaceState {
 /// - Does zero work on unchanged frames and resets cleanly on game-instance switches.
 ///
 /// Runs after [`travel`]; a seamless crossing (#5771) rebinds as a travel does.
+#[allow(clippy::too_many_arguments)]
 pub fn cell_image_space(
     mut travels: MessageReader<nvf_play::Travel>,
     swaps: Option<MessageReader<PlaceSwap>>,
