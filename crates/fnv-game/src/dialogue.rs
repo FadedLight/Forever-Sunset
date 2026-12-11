@@ -204,6 +204,10 @@ pub mod ended {
     pub const COMBAT: &str = "combat";
     /// The actor died, was disabled or deleted.
     pub const ACTOR_GONE: &str = "actor_gone";
+    /// Co-op: the world the conversation runs in ended it, not the player
+    /// ([`super::Game::break_off_dialogue`]: this player down, a loading screen, the
+    /// player and the speaker apart).
+    pub const BROKEN: &str = "broken";
     /// Conversations between actors: the line just said links to nothing either side can
     /// say.
     pub const NO_LINKS: &str = "no_links";
@@ -1520,9 +1524,19 @@ impl<'a> Game<'a> {
     }
 
     /// The needed and current level of a KNAM line and the actor value its condition
-    /// tests ([`Challenge::needed`], [`Challenge::skill`]).
+    /// tests ([`Challenge::needed`], [`Challenge::skill`]). The condition tests the player:
+    /// run on the target (the player in the player's conversation), or on Reference
+    /// PlayerREF, a condition on the target first. FalloutNV.esm has 113 KNAM lines whose
+    /// skill check runs on Reference PlayerREF only, Bill Ronte's Speech 50 (INFO
+    /// 0x0011C0D9) among them [observed: `fnvtool dialogue lines --all`, #7218]; they showed
+    /// a bare `[Speech]` and counted no Speech success or failure. A check run on the
+    /// subject (18 lines) tests the speaker, not the player, and gives no level
+    /// [hypothesis: data mistakes; what the original shows for them is not known].
     fn challenge_levels(&mut self, def: &InfoDef) -> (Option<f64>, Option<f64>, Option<u16>) {
-        let Some(c) = def.conditions.iter().find(|c| c.run_on == RunOn::Target && ACTOR_VALUE_OPCODES.contains(&c.opcode())) else {
+        let tests_av = |c: &&crate::cond::Condition| ACTOR_VALUE_OPCODES.contains(&c.opcode());
+        let on_player = RunOn::Reference(Some(FormId::PLAYER_REF.0));
+        let found = def.conditions.iter().filter(tests_av).find(|c| c.run_on == RunOn::Target).or_else(|| def.conditions.iter().filter(tests_av).find(|c| c.run_on == on_player));
+        let Some(c) = found else {
             return (None, None, None);
         };
         let skill = match c.params.first() {
@@ -1756,7 +1770,8 @@ impl<'a> Game<'a> {
         let disp_plus_cha = if let Some(&override_disp) = self.extra.get(&actor).and_then(|e| e.dispositions.get(&FormId::PLAYER_REF)) {
             override_disp
         } else {
-            let base_disp = self.base_data_def(actor).map_or(0, |d| d.disposition_base) as f64;
+            // Disposition Base is on the Traits tab, so the Traits source supplies it (#7059).
+            let base_disp = self.traits_def(actor).map_or(0, |d| d.disposition_base) as f64;
             let cha = crate::actor_values::capped(
                 crate::actor_values::CHARISMA,
                 crate::functions::actor::actor_value(self, FormId::PLAYER_REF, crate::actor_values::CHARISMA).unwrap_or(5.0),
@@ -1945,8 +1960,41 @@ impl<'a> Game<'a> {
         self.end_dialogue_as(ended::LEFT)
     }
 
+    /// The world ends the player's conversation, not the player (co-op: this player
+    /// down, a loading screen, the player and the speaker apart; `nvf-play`'s
+    /// `coop_talk`). As [`Game::end_dialogue`], except that a Say Once line cut off
+    /// before the player could answer its choices is not spent
+    /// ([`Game::keep_unanswered_line`]).
+    pub fn break_off_dialogue(&mut self) -> bool {
+        self.end_dialogue_as(ended::BROKEN)
+    }
+
+    /// A Say Once line with choices that the world cut off before the player answered
+    /// one (the conversation's last line, [`ended::BROKEN`] or [`ended::COMBAT`]) may be
+    /// said again: it is no longer remembered as said [design, issue #7170: in co-op the
+    /// world goes on behind a conversation and can end it; Sunny Smiles' Say Once
+    /// greeting at Ghost Town Gunfight stage 65 (INFO 0x00105CC5) is the one line that
+    /// offers the topic setting stage 70 (VFreeformGoodspringsGSSunnySmilesTopic008), so
+    /// a conversation ended under it left the quest at 65 for good. In single player
+    /// the world stops behind a conversation and only the player or a script ends it,
+    /// which this leaves as it was; whether the original spends such a line when the
+    /// player leaves before answering is observer check 7170-say-once-left]. Its begin
+    /// script runs again when it is said again.
+    fn keep_unanswered_line(&mut self, speaker: FormId) {
+        let Some(info) = self.last_line_said else { return };
+        let dv = self.dialogue_view();
+        let unanswered = dv.info(&info).is_some_and(|d| d.say_once && !d.choices.is_empty() && !d.has(info_flag::GOODBYE));
+        if unanswered && self.said.contains(&(speaker, info)) {
+            self.said.remove_info(info);
+            tracing::info!("dialogue: {} {info} was cut off before its choices were answered: it may be said again", self.data.name(speaker));
+        }
+    }
+
     pub(crate) fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
         let Some(c) = self.dialogue.take() else { return false };
+        if reason == ended::BROKEN || reason == ended::COMBAT {
+            self.keep_unanswered_line(c.actor);
+        }
         self.line_after_menu = None;
         self.dead_through = None;
         // A talk the host runs: it is told this one is over unless it ended it itself.

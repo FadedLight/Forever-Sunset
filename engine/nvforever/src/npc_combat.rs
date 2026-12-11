@@ -62,6 +62,8 @@
 //!   creature with no weapon drawn in its hands fights with such an embedded gun when its
 //!   skeleton has the gun's node (before 2026-10-24 embedded guns were never fired: the
 //!   sentry bot only struck) [design: which of several; the first equipped or carried].
+//!   A round gravity bends (a Securitron's grenade launcher) goes up on the low arc
+//!   that lands it on that point ([`gun_shot`]; combat-rules.md "An NPC's lobbed shot").
 //!   Inside its spread: the documented actor
 //!   spread for its weapon skill and its gait ([`shot_gait`]: walking or running as it
 //!   fires widens it, #2125), plus an aim that settles over
@@ -354,6 +356,24 @@ pub const HIDE_MOVES: u8 = 2;
 pub use nvf_play::combat::{aims_down_sights, HIP_FIRE_WITHIN};
 /// Without a muzzle node, shots leave this far in front of the eyes, game units [design].
 pub(crate) const MUZZLE_AHEAD: f32 = 24.0;
+
+/// Where a gunman's shot starts and the way it leaves, before its spread: from the eyes,
+/// [`MUZZLE_AHEAD`] along the line to `aim_at`. A shot gravity does not bend goes along
+/// that line. One it does, `ballistics` = `(speed, gravity)` in units/s and units/s²
+/// (`Combat::projectile_ballistics`: a launcher's grenade, a thrown spear), goes up on the
+/// low arc that lands it on `aim_at` under the flight's own constant gravity, or at 45°
+/// beyond the arc's reach (`use_weapon::aim_dir`, the scripted weapon use's rule)
+/// [design; observed: player report, a Securitron's launcher grenade drops well short
+/// in NVForever and lands on its target in the original; hypothesis: the low arc;
+/// docs/spec-notes/combat-rules.md "An NPC's lobbed shot"].
+/// The muzzle a shot is drawn from does not change it (`fnv_combat::shot::leaving`).
+pub(crate) fn gun_shot(eyes: V3, aim_at: V3, ballistics: Option<(f32, f32)>) -> (V3, V3) {
+    let to = vec::sub(aim_at, eyes);
+    let straight = vec::scale(to, 1.0 / vec::len(to).max(1.0));
+    let origin = vec::add(eyes, vec::scale(straight, MUZZLE_AHEAD));
+    (origin, crate::use_weapon::aim_dir(origin, aim_at, ballistics, straight))
+}
+
 /// The chest as a fraction of the eye height (as `detection.rs` aims its sight).
 pub(crate) const CHEST: f32 = 0.75;
 /// A gunman fires only while its target is within this angle of straight ahead,
@@ -1689,7 +1709,7 @@ pub(crate) fn fight(
     let grenades = c.live_grenades();
     let clock = time.elapsed_secs();
     let space = location.as_deref().map(|l| l.interior.map_or(Space::World(l.world), Space::Interior));
-    let nav = nav.as_deref().map(|n| &n.graph);
+    let nav = nav.as_deref().map(|n| n.graph.as_ref());
     let mut still: Vec<u32> = Vec::new();
     // The player's swings (its blows, for those fighting it in close combat).
     let swings = cstats.as_deref().map_or(0, |s| s.swings);
@@ -2344,12 +2364,13 @@ pub(crate) fn fight(
                         want_post = Some(Post { at, kind: PostKind::BackOff, run: false });
                     }
                 }
-                // The line of fire: a comrade (or the player, when not its target) in the way.
+                // The line of fire: a comrade (or the player, when not its target) in the way;
+                // for the player's teammate, anyone who would not attack the player (#6310).
                 let blocker = places
                     .iter()
                     .filter(|(k, _)| **k != id && **k != target.0)
                     .map(|(k, p)| (*k, [p.0[0], p.0[1], p.0[2] + (p.1[2] - p.0[2]) * CHEST]))
-                    .find(|(k, p)| tactics::in_line_of_fire(eyes, tchest, *p, tactics::LINE_OF_FIRE_WIDTH) && (*k == FormId::PLAYER_REF.0 || g.comrades(me, FormId(*k))) && !g.would_attack(me, FormId(*k)));
+                    .find(|(k, p)| tactics::in_line_of_fire(eyes, tchest, *p, tactics::LINE_OF_FIRE_WIDTH) && g.holds_fire_for(me, FormId(*k)));
                 match blocker {
                     Some((k, p)) => {
                         hold_fire = true;
@@ -3025,10 +3046,11 @@ pub(crate) fn fight(
                                 // has one (module notes).
                                 let embedded = if muzzle_at.contains_key(&id) { None } else { embedded_at(id, ws) };
                                 let muzzle = muzzle_at.get(&id).copied().or(embedded);
-                                let to = vec::sub(aim_at, eyes);
-                                let len = vec::len(to).max(1.0);
-                                let aim = vec::scale(to, 1.0 / len);
-                                let origin = vec::add(eyes, vec::scale(aim, MUZZLE_AHEAD));
+                                // A round gravity bends (a Securitron's grenade launcher) goes
+                                // up on the low arc that lands it on the aim point; any other
+                                // along the line ([`gun_shot`]).
+                                let ballistics = c.projectile_ballistics(&g.world, Some(g), me, *w, gravity);
+                                let (origin, aim) = gun_shot(eyes, aim_at, ballistics);
                                 if !fighter.opened_fire {
                                     fighter.opened_fire = true;
                                     let node = embedded.and(ws.embedded_node.as_deref()).map_or(String::new(), |n| format!(", shooting from its embedded weapon's node {n}"));
@@ -3040,6 +3062,15 @@ pub(crate) fn fight(
                                     None => f.stats.from_eyes += 1,
                                 }
                                 if first {
+                                    if let Some((speed, fall)) = ballistics {
+                                        let line = vec::normalize(vec::sub(aim_at, eyes));
+                                        info!(
+                                            "npc combat: {me} lobs its {} at {target_name}: {:.1} degrees above the line to it ({:.0} units, speed {speed:.0}, gravity {fall:.0})",
+                                            ws.edid.as_deref().unwrap_or("?"),
+                                            (aim[2].clamp(-1.0, 1.0).asin() - line[2].clamp(-1.0, 1.0).asin()).to_degrees(),
+                                            vec::len(vec::sub(aim_at, origin)),
+                                        );
+                                    }
                                     match muzzle {
                                         Some(m) => {
                                             let d = vec::sub(m, eyes);
@@ -4528,5 +4559,74 @@ mod tests {
         assert!(!keep_fighter_while_target_absent(&mut x, State::Combat, true, false, 20.0));
         assert!(!keep_fighter_while_target_absent(&mut x, State::Combat, false, true, 20.0));
         assert!(!keep_fighter_while_target_absent(&mut x, State::Normal, true, true, 20.0));
+    }
+
+    /// A Securitron's launcher grenade (FalloutNV.esm `SecuritronGrenadeProjectile`:
+    /// Missile, speed 2,000, gravity 1.5, range 10,000 [observed: PROJ DATA]) fired by a
+    /// gunman goes up on the low arc and, flown by the engine's own step, comes down on
+    /// the aim point; aimed along the line it dropped hundreds of units short. A shot
+    /// gravity does not bend keeps the line exactly.
+    #[test]
+    fn gunman_lobs_a_gravity_round_onto_its_aim_point_and_fires_others_straight() {
+        use fnv_combat::data::ProjectileStats;
+        use fnv_combat::projectile::{ActorId, CombatWorld, Projectile, WorldHit};
+        use fnv_combat::tuning::CombatTuning;
+
+        /// Open air: nothing to hit, so the flight is the integrator's alone.
+        struct Open;
+        impl CombatWorld for Open {
+            fn ray(&self, _from: V3, _to: V3, _ignore: &[ActorId]) -> Option<WorldHit> {
+                None
+            }
+            fn actors_near(&self, _point: V3, _radius: f32) -> Vec<(ActorId, V3)> {
+                Vec::new()
+            }
+        }
+        const WORLD_GRAVITY: f32 = 686.7;
+        let round = ProjectileStats { kind: Some("Missile".into()), speed: 2000.0, gravity: 1.5, range: 10_000.0, ..Default::default() };
+        let ballistics = Some((round.speed, round.fall() * WORLD_GRAVITY));
+        // The height of the flight where it has come `flat` units out from `from`.
+        let height_at = |from: V3, dir: V3, flat: f32| -> f32 {
+            let mut p = Projectile::spawn(&round, None, from, dir, Some(1), WORLD_GRAVITY, &CombatTuning::default());
+            let out = |q: V3| ((q[0] - from[0]).powi(2) + (q[1] - from[1]).powi(2)).sqrt();
+            for _ in 0..2000 {
+                let before = p.pos;
+                p.step(&Open, 1.0 / 60.0);
+                let (a, b) = (out(before), out(p.pos));
+                if b >= flat {
+                    let t = ((flat - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
+                    return before[2] + (p.pos[2] - before[2]) * t;
+                }
+            }
+            panic!("the round never came {flat} units out");
+        };
+        let eyes = [0.0, 0.0, 150.0];
+        // Level, down to a target's chest, up a slope, and near the launcher's 2,000 reach.
+        for aim_at in [[0.0, 600.0, 150.0], [800.0, 900.0, 60.0], [0.0, 1500.0, 400.0], [-1400.0, 1400.0, 90.0]] {
+            let (origin, aim) = gun_shot(eyes, aim_at, ballistics);
+            let (straight_origin, straight) = gun_shot(eyes, aim_at, None);
+            assert_eq!(origin, straight_origin, "the shot starts where it did");
+            assert!(aim[2] > straight[2], "the arc goes above the line to {aim_at:?}");
+            assert!((vec::len(aim) - 1.0).abs() < 1e-4);
+            let flat = ((aim_at[0] - origin[0]).powi(2) + (aim_at[1] - origin[1]).powi(2)).sqrt();
+            let lobbed = height_at(origin, aim, flat);
+            assert!((lobbed - aim_at[2]).abs() < 2.0, "lobbed onto {aim_at:?}: comes down at height {lobbed:.1}");
+            // Same heading, only pitched up.
+            let (h_aim, h_line) = ([aim[0], aim[1]], [straight[0], straight[1]]);
+            let cross = h_aim[0] * h_line[1] - h_aim[1] * h_line[0];
+            assert!(cross.abs() < 1e-4 && h_aim[0] * h_line[0] + h_aim[1] * h_line[1] > 0.0);
+            // The bug: along the line it falls well short of the aim point.
+            let dropped = height_at(origin, straight, flat);
+            assert!(aim_at[2] - dropped > 30.0, "straight at {aim_at:?} drops {:.0} units", aim_at[2] - dropped);
+        }
+        // Beyond the arc's reach (2,000² / 1,030 ≈ 3,883 units): thrown at 45°.
+        let far = [0.0, 6000.0, 150.0];
+        let (_, aim) = gun_shot(eyes, far, ballistics);
+        assert!((aim[2] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
+        // A shot gravity does not bend: exactly the old line from the eyes.
+        let aim_at = [300.0, 900.0, 80.0];
+        let to = vec::sub(aim_at, eyes);
+        let line = vec::scale(to, 1.0 / vec::len(to).max(1.0));
+        assert_eq!(gun_shot(eyes, aim_at, None), (vec::add(eyes, vec::scale(line, MUZZLE_AHEAD)), line));
     }
 }

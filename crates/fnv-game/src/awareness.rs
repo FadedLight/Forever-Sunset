@@ -1023,11 +1023,7 @@ impl Game<'_> {
     /// ghost while sealed (its script's SetGhost 1) and House's body killable once the
     /// terminal unseals it (owner ruling 2026-11-13).
     pub fn is_fixture(&self, r: FormId) -> bool {
-        if r == FormId::PLAYER_REF
-            || !self
-                .base_data_source(r)
-                .is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, crate::actor_values::acbs::IMMOBILE, |d| d.immobile))
-        {
+        if !self.is_immobile(r) {
             return false;
         }
         let calm = self.def_following(r, |d| d.template_ai).is_some_and(|d| d.aggression == Some(0) && d.assistance == Some(0));
@@ -1109,7 +1105,7 @@ impl Game<'_> {
             return Some(Hostile::DefendsThePlayer);
         }
         if other == FormId::PLAYER_REF {
-            if self.extra.get(&actor).is_some_and(|e| e.teammate) {
+            if self.has_teammate_flag(actor) {
                 return Some(Hostile::No);
             }
             // The player's crimes (`crate::crime`): its own crime enmity, else a flag on
@@ -1610,9 +1606,10 @@ impl Game<'_> {
             .copied()
             .unwrap_or_else(|| self.def_following(actor, |d| d.template_ai).and_then(|d| d.aggression).unwrap_or(0) as f64);
         let perm = self.extra.get(&actor).and_then(|e| e.av_permanent.get(&code)).copied().unwrap_or(0.0);
-        let temp = self.extra.get(&actor).and_then(|e| e.av_temporary.get(&code)).copied().unwrap_or(0.0);
+        let temp = self.extra.get(&actor).and_then(|e| e.av_temporary.get(&code)).copied().unwrap_or(0.0)
+            + self.codemod_av_temporary.get(&(actor, code)).copied().unwrap_or(0.0);
         let dmg = self.extra.get(&actor).and_then(|e| e.av_damage.get(&code)).copied().unwrap_or(0.0);
-        base + perm + temp - dmg
+        self.fold_codemod_av_layers(actor, code, base + perm + temp - dmg)
     }
 
     /// Whether `actor` is Frenzied (`Aggression >= 3`): attacks anyone else, cannot be

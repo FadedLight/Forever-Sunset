@@ -323,7 +323,8 @@ fn world_values(world: &fnv_sim::World, r: FormId) -> Option<Vec<Value>> {
         Some(st) => (st.base, Some(st)),
         None => (placed?.base, None),
     };
-    let data = world.forms.get(base).map(|b| &b.data);
+    let form = world.forms.get(base);
+    let data = form.as_deref().map(|b| &b.data);
     let actor = matches!(data, Some(fnv_sim::forms::BaseData::Actor(_)));
     let item = matches!(data, Some(fnv_sim::forms::BaseData::Item(_)));
     let mut out = Vec::with_capacity(5);
@@ -550,7 +551,7 @@ pub(super) fn replicate(
     // the host's to every guest.
     send_carry(coop, grab.as_deref(), phys.as_deref(), now);
     let moved = if host {
-        host_side(coop, sim, script.as_deref_mut(), (actor_world.as_deref(), nav.as_deref().map(|n| &n.graph)), phys.as_deref(), now)
+        host_side(coop, sim, script.as_deref_mut(), (actor_world.as_deref(), nav.as_deref().map(|n| n.graph.as_ref())), phys.as_deref(), now)
     } else if solo.is_none() {
         // Not before this game is kept as the guest's own (`nvf_play::save::SoloBase`,
         // coop.rs module notes): what the host's stream changes here (an NPC dressed as the
@@ -805,7 +806,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             None => Place::Interior(c.0),
         }, s.pos))
     });
-    drain_start_backlog(r, host_checks, now, |rf| world_values(&sim.world, rf), |rf| sim.ref_name(None, rf).unwrap_or("?").to_string());
+    drain_start_backlog(r, host_checks, now, |rf| world_values(&sim.world, rf), |rf| sim.ref_name(None, rf).as_deref().unwrap_or("?").to_string());
     for e in std::mem::take(&mut r.inbox) {
         match e {
             Event::RelReset { id } => {
@@ -849,7 +850,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     }
                     r.carries_heard += 1;
                     if c.done {
-                        info!("replication: player {} put {} {rf} down at {:?}", id + 1, sim.ref_name(None, rf.0).unwrap_or("?"), c.pos);
+                        info!("replication: player {} put {} {rf} down at {:?}", id + 1, sim.ref_name(None, rf.0).as_deref().unwrap_or("?"), c.pos);
                     }
                     if let Some(values) = world_values(&sim.world, rf) {
                         let shadow = r.shadows.entry(id).or_default();
@@ -882,7 +883,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                         }
                     }
                 } else if let Some(d) = repl::unpack_digest(&item) {
-                    host_digest(r, host_checks, id, &d, now, |rf| world_values(&sim.world, rf), |rf| sim.ref_name(None, rf).unwrap_or("?").to_string());
+                    host_digest(r, host_checks, id, &d, now, |rf| world_values(&sim.world, rf), |rf| sim.ref_name(None, rf).as_deref().unwrap_or("?").to_string());
                 }
             }
             _ => {}
@@ -1099,7 +1100,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         moved.push(c.reference);
                     }
                     if c.done {
-                        info!("replication: the host put {} {rf} down at {:?}", sim.ref_name(None, rf.0).unwrap_or("?"), c.pos);
+                        info!("replication: the host put {} {rf} down at {:?}", sim.ref_name(None, rf.0).as_deref().unwrap_or("?"), c.pos);
                     }
                 } else if let Some(l) = repl::unpack_loose(&item) {
                     guest_loose(link, r, sim, l, &mut moved);
@@ -1376,7 +1377,7 @@ fn host_loose(link: &Link, r: &mut Repl, (host_checks, guest, phys): (&mut check
                         s.player_drop = true;
                     }
                     r.loose += 1;
-                    info!("replication: player {} dropped {} x{count}: made here as {made}, every player sees it", id + 1, sim.name(FormId(base)).unwrap_or("?"));
+                    info!("replication: player {} dropped {} x{count}: made here as {made}, every player sees it", id + 1, sim.name(FormId(base)).as_deref().unwrap_or("?"));
                     // A full stream refuses it; the stream starts again and resends the whole state.
                     let _ = link.send_reliable(Some(id), repl::pack_loose(&Loose::Made { local, host: made.0 }));
                     // A guest's drops lying here are bounded: its oldest goes.
@@ -1406,10 +1407,10 @@ fn host_loose(link: &Link, r: &mut Repl, (host_checks, guest, phys): (&mut check
                 Some((_, count, true)) => {
                     let _ = sim.world.set_deleted(rf, true);
                     host_checks.taken(reference);
-                    info!("replication: player {} took {} x{count} {rf}: gone for every player", id + 1, sim.ref_name(None, reference).unwrap_or("?"));
+                    info!("replication: player {} took {} x{count} {rf}: gone for every player", id + 1, sim.ref_name(None, reference).as_deref().unwrap_or("?"));
                 }
                 Some((base, count, false)) => {
-                    info!("replication: player {} took {} {rf}, but it was already taken: it gives it back", id + 1, sim.ref_name(None, reference).unwrap_or("?"));
+                    info!("replication: player {} took {} {rf}, but it was already taken: it gives it back", id + 1, sim.ref_name(None, reference).as_deref().unwrap_or("?"));
                     // A full stream refuses it; the stream starts again and resends the whole state.
                     let _ = link.send_reliable(Some(id), repl::pack_loose(&Loose::Refused { reference, base, count }));
                 }
@@ -1441,7 +1442,7 @@ fn guest_loose(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, l: 
                     if !moved.contains(&host) {
                         moved.push(host);
                     }
-                    info!("replication: this player's dropped {} {lf} is {hf} in the host's world", sim.name(s.base).unwrap_or("?"));
+                    info!("replication: this player's dropped {} {lf} is {hf} in the host's world", sim.name(s.base).as_deref().unwrap_or("?"));
                 }
                 None => {
                     // Taken back here before the host had it: taken there too.
@@ -1454,7 +1455,7 @@ fn guest_loose(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, l: 
         Loose::Refused { reference, base, count } => {
             r.loose += 1;
             let back = sim.world.remove_item(FormId::PLAYER_REF, FormId(base), count).unwrap_or(0);
-            info!("replication: another player took {} {reference:#010X} first: {back} of {count} given back", sim.name(FormId(base)).unwrap_or("?"));
+            info!("replication: another player took {} {reference:#010X} first: {back} of {count} given back", sim.name(FormId(base)).as_deref().unwrap_or("?"));
         }
         Loose::Dropped { .. } | Loose::Took { .. } => {}
     }
@@ -1486,7 +1487,7 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &nvf_play::sim::SimState, phys: O
         r.drops_sent.insert(k.0);
         r.drops_waiting.remove(&k.0);
         r.loose += 1;
-        info!("replication: this player dropped {} x{count} {k}, at rest at {pos:?}: it goes to the host", sim.name(FormId(base)).unwrap_or("?"));
+        info!("replication: this player dropped {} x{count} {k}, at rest at {pos:?}: it goes to the host", sim.name(FormId(base)).as_deref().unwrap_or("?"));
     }
     let gone: Vec<u32> = r.shared.keys().copied().filter(|&k| sim.world.peek(FormId(k)).is_none_or(|s| s.deleted() || !s.enabled())).collect();
     for k in gone {
@@ -1495,7 +1496,7 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &nvf_play::sim::SimState, phys: O
             continue;
         }
         r.loose += 1;
-        info!("replication: this player took the dropped {} {k:#010X}: asked of the host", sim.ref_name(None, k).unwrap_or("?"));
+        info!("replication: this player took the dropped {} {k:#010X}: asked of the host", sim.ref_name(None, k).as_deref().unwrap_or("?"));
         // A full stream refuses it; the stream starts again and resends the whole state.
         let _ = link.send_reliable(None, repl::pack_loose(&Loose::Took { reference: k }));
     }

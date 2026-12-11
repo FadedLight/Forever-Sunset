@@ -50,9 +50,9 @@ pub const BESIDE: f32 = 160.0;
 pub const FOLLOW_REACH: f32 = 4096.0;
 
 impl Game<'_> {
-    /// Whether `r` is the player's teammate now (SetPlayerTeammate 1, alive).
+    /// Whether `r` is the player's teammate now (SetPlayerTeammate 1 or mod companion, alive).
     pub fn is_teammate(&self, r: FormId) -> bool {
-        r != FormId::PLAYER_REF && self.extra.get(&r).is_some_and(|e| e.teammate && !e.dead)
+        self.has_teammate_flag(r) && !self.extra.get(&r).is_some_and(|e| e.dead)
     }
 
     /// Whether `actor` resolves to an `NPC_` record (including placed `LVLN` leveled NPCs,
@@ -82,7 +82,21 @@ impl Game<'_> {
 
     /// The player's teammates, sorted by FormID.
     pub fn teammates(&self) -> Vec<FormId> {
-        let mut out: Vec<FormId> = self.extra.iter().filter(|(r, e)| e.teammate && !e.dead && **r != FormId::PLAYER_REF).map(|(r, _)| *r).collect();
+        let mut out: Vec<FormId> = self
+            .extra
+            .iter()
+            .filter(|(r, e)| {
+                !e.dead
+                    && **r != FormId::PLAYER_REF
+                    && (e.teammate || self.companions.mod_companions.contains_key(*r))
+            })
+            .map(|(r, _)| *r)
+            .collect();
+        for &r in self.companions.mod_companions.keys() {
+            if r != FormId::PLAYER_REF && !self.extra.contains_key(&r) {
+                out.push(r);
+            }
+        }
         out.sort_unstable();
         out
     }
@@ -156,7 +170,7 @@ impl Game<'_> {
             let candidates: Vec<FormId> = self
                 .extra
                 .iter()
-                .filter(|(r, e)| **r != FormId::PLAYER_REF && e.current_package.is_some() && !e.dead && !e.teammate && !self.coop_led(**r))
+                .filter(|(r, e)| **r != FormId::PLAYER_REF && e.current_package.is_some() && !e.dead && !self.has_teammate_flag(**r) && !self.coop_led(**r))
                 .map(|(r, _)| *r)
                 .collect();
             for r in candidates {
@@ -273,8 +287,8 @@ impl Game<'_> {
     }
 
     /// The player's teammates take up the player's fights: a teammate that perceives the
-    /// player (band Detected) gets an alarm at each actor that has the player on its
-    /// target list and that it has neither on its own list nor as an alarm already, so it
+    /// player (band Detected) gets an alarm at each actor that has the player or another
+    /// teammate on its target list (#7068) and that it has neither on its own list nor as an alarm already, so it
     /// goes Alert and fights once it detects that actor (`Game::would_attack`: whoever
     /// fights the player is a teammate's enemy) [documented: a teammate acts "as if he is
     /// in the player faction for the purposes of combat"; design: the alarm, as for an
@@ -309,9 +323,12 @@ impl Game<'_> {
             .actors
             .iter()
             .filter(|(id, a)| {
+                // A foe of another teammate's counts as one of the player's, as in
+                // `Game::fights_the_players_side` (#7068).
                 a.state.in_combat()
                     && (a.targets.contains_key(&FormId::PLAYER_REF)
-                        || self.coop_actors.keys().any(|p| a.targets.contains_key(p)))
+                        || self.coop_actors.keys().any(|p| a.targets.contains_key(p))
+                        || a.targets.keys().any(|t| self.is_teammate(*t)))
                     && self.present(**id)
                     && !self.is_teammate(**id)
             })

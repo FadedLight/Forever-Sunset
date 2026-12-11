@@ -28,11 +28,11 @@ The Luau C++ sources were compiled for the target by the target compiler
 and archive commands in the verified build logs, against the SDK sysroot.
 
 Byte-match evidence: clean hosted CI jobs (`codemod-wasm`, pinned Rust 1.100.1
-and WASI SDK 34.0) reproduced byte-identical outputs — `luau_host.wasm`
-(1,513,117 bytes, SHA-256
-`5867b86a83dc09fc179f37acd74b4bd4ccdbcb89c26d2d8e6854c2da65ec893a`) and the
-scope fixture (70,475 bytes, SHA-256
-`a64b38fd15d2f825ebc62d4b6168bee2b212535ec841f032ca9eaae635f3940a`) — matching
+and WASI SDK 34.0) reproduced byte-identical outputs for Cut 2 —
+`luau_host.wasm` (1,987,919 bytes, SHA-256
+`1020542abd2b36fe2ab6808c6e7f7a78b833cacd4a8d3d50f80069e86018569e`) and the
+scope fixture (75,539 bytes, SHA-256
+`cd2cf483c30249ab95b7ddd9bd31479d70670bd9dd478f4040504897542e8d12`) — matching
 the checked-in bytes for both blobs. The optional `codemod-wasm` job runs
 independently of the required `ci` aggregate whenever guest inputs change.
 A byte match proves which build is shipped; retained object-section coverage

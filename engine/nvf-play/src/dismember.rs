@@ -121,7 +121,7 @@ pub fn resolve(
         let locations = locations_gone(data, &gone);
         let new = with_world(rt, &mut sim, |rt| rt.game.finish_vetoed_scripted_kill(kill, &locations));
         let name = sim.ref_name(Some(&rt.game), k.target.0);
-        announce(&mut d, &mut out, &k, (id, data), gone, &new, (name, "KillActor"));
+        announce(&mut d, &mut out, &k, (id, data), gone, &new, (name.as_deref(), "KillActor"));
     }
     if d.checks.is_empty() {
         return;
@@ -158,7 +158,7 @@ pub fn resolve(
         let locations = locations_gone(data, &gone);
         let new = with_world(rt, &mut sim, |rt| rt.game.dismember(k.target, &locations, k.by));
         let name = sim.ref_name(Some(&rt.game), k.target.0);
-        announce(d, &mut out, &k, (data_id, data), gone, &new, (name, &why));
+        announce(d, &mut out, &k, (data_id, data), gone, &new, (name.as_deref(), &why));
     }
 }
 
