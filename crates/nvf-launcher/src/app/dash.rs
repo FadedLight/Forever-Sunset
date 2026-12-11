@@ -534,7 +534,7 @@ impl App {
         });
         egui::Panel::bottom("dash-foot").frame(Frame::new().fill(back).inner_margin(Margin::symmetric(32, 10))).show(ui, |ui| {
             if let Some((m, bad)) = &self.message {
-                ui.label(RichText::new(m).color(if *bad { BAD } else { GOOD }));
+                ui.label(RichText::new(m).color(if *bad { theme::p().bad } else { theme::p().good }));
             }
             let change = if self.dash.tab.is_some() && BLADES[self.dash.blade] == "SETTINGS" { "   ◀ ▶ change" } else { "" };
             ui.label(RichText::new(format!("A select   B back   LB / RB blade{change}   View leave full screen")).monospace().color(dim));

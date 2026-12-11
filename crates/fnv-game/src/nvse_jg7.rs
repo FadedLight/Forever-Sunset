@@ -20,6 +20,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// so for the process, not cleared by loading a save.
 static COMBAT_MUSIC_OFF: AtomicBool = AtomicBool::new(false);
 
+/// The one shared owner of a console, a query or a Script Runner file's ToggleDisableSaves:
+/// those "share one mod index" [documented: GECK wiki ToggleDisableSaves], so none of them
+/// releases a mod's block. `CONSOLE_OR_RUNTIME` ranks above any plugin name, so this is a
+/// distinct key whatever the load order holds.
+const CONSOLE_OR_RUNTIME: &str = "\u{1}console-or-runtime";
+
 /// Whether a script turned combat music off (ToggleCombatMusic); the engine's music
 /// (`nvf-play` music.rs) starts no battle music then.
 pub fn combat_music_off() -> bool {
@@ -85,9 +91,11 @@ pub struct Jg7State {
     /// SetNiLODLevel's global override; `None` reads -1, the default [observed:
     /// jg7 diagnostics, GetNiLODLevel -1 before any SetNiLODLevel].
     pub lod_level: Option<i64>,
-    /// ToggleDisableSaves: the plugins (load-order index of the calling script's form)
-    /// that disabled saving, with the game time ([`Game::time`]) they last did.
-    pub saves_disabled_by: BTreeMap<u8, f64>,
+    /// ToggleDisableSaves: the calling script's plugin (its lower-case name) that disabled
+    /// saving, with the game time ([`Game::time`]) it last did. Every console, query and
+    /// Script Runner call counts as one shared plugin, `CONSOLE_OR_RUNTIME` (#7229: those
+    /// share one mod index [documented: "the console ... share one mod index"]).
+    pub saves_disabled_by: BTreeMap<String, f64>,
     /// SetUIUpdateSound: 1 quest failed, 2 quest added, 3 quest completed, 4 location
     /// discovered.
     pub ui_sounds: HashMap<i64, FormId>,
@@ -114,6 +122,13 @@ impl Game<'_> {
     /// The engine's one-time requests of this batch since the last call.
     pub fn take_jg7_requests(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.other.jg7.requests)
+    }
+
+    /// GetYieldTimer's value: what is left of a positive SetYieldTimer (down to 0), a
+    /// negative one raw, 0 when never set (the `getyieldtimer` arm's notes).
+    /// `Game::player_yields` refuses the yield while it is above 0 (#7066).
+    pub fn yield_timer(&self) -> f64 {
+        self.other.jg7.yield_timer.map_or(0.0, |(v, at)| if v < 0.0 { v } else { (v - (self.time - at)).max(0.0) })
     }
 
     /// HideItemBarterEx's flag for `item` at `vendor`: 0 shown, 1 shown on the player's
@@ -153,10 +168,10 @@ impl Game<'_> {
         self.other.jg7.saves_disabled_by.values().any(|since| self.time - since < SAVE_DISABLE_LIMIT)
     }
 
-    /// The plugins (load-order index) whose disable of saving has outlived
+    /// The plugins (lower-case names) whose disable of saving has outlived
     /// [`SAVE_DISABLE_LIMIT`], for the log.
-    pub fn stale_save_disables(&self) -> Vec<u8> {
-        self.other.jg7.saves_disabled_by.iter().filter(|(_, since)| self.time - **since >= SAVE_DISABLE_LIMIT).map(|(p, _)| *p).collect()
+    pub fn stale_save_disables(&self) -> Vec<String> {
+        self.other.jg7.saves_disabled_by.iter().filter(|(_, since)| self.time - **since >= SAVE_DISABLE_LIMIT).map(|(p, _)| p.clone()).collect()
     }
 
     /// Whether the level-up menu is enabled (`ToggleLevelUpMenu`, on by default) [documented].
@@ -289,6 +304,21 @@ fn ini_text_value(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
+/// The owner of a ToggleDisableSaves call: the lower-case name of the calling script's
+/// plugin, or [`CONSOLE_OR_RUNTIME`] when a console, a query or a Script Runner file calls.
+///
+/// [`Game::other.plugin`] keys the same locks [`crate::nvse_other::OtherState::alt_locks`] holds, so
+/// this is the owner of record for a plugin. Console/query are empty there (game.rs
+/// `unit_plugin`) and a Script Runner file carries a non-load-order path; both share
+/// [`CONSOLE_OR_RUNTIME`], which ranks above any plugin name, so the console still cannot
+/// release a mod's block even scattered under 0xFF (#7229).
+pub(crate) fn mod_owner<'a>(g: &'a Game<'a>) -> &'a str {
+    let plugin = g.other.plugin.as_str();
+    g.data.load_order.iter()
+        .find(|l| l.eq_ignore_ascii_case(plugin))
+        .map_or(CONSOLE_OR_RUNTIME, |l| l.as_str())
+}
+
 /// The JohnnyGuitar batch-7 functions; `None` for any other name.
 pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
@@ -319,9 +349,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             g.other.jg7.yield_timer = Some((num(args, 0, 0.0), now));
             zero
         }
-        "getyieldtimer" => XVal::Num(g.other.jg7.yield_timer.map_or(0.0, |(v, at)| {
-            if v < 0.0 { v } else { (v - (g.time - at)).max(0.0) }
-        })),
+        "getyieldtimer" => XVal::Num(g.yield_timer()),
         // 0 is the default [documented: Get/SetViewmodelClipDistance]; stores raw finite
         // values including negatives without clamping to 0 [observed: Fallout: New Vegas
         // 1.4.0.525 + xNVSE 6.4.9 + JohnnyGuitarNVSE 528, 2026-11-24, `GSDocMitchellHouse`
@@ -345,15 +373,21 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             zero
         }
         "getnilodlevel" => XVal::Num(g.other.jg7.lod_level.unwrap_or(-1) as f64),
-        // `on`: per plugin, the plugin of the calling script's form (its reference or
-        // quest) [documented: ToggleDisableSaves, "stored on a per-mod basis"; hypothesis:
-        // the form's load-order index names the mod]. Loading a save clears it.
+        // `on`: per mod, the plugin whose script calls it [documented: ToggleDisableSaves,
+        // "stored on a per-mod basis"]. The owner is the calling script's plugin
+        // (`other.plugin`, lower-case; see [`mod_owner`]) — not the reference the script
+        // runs on, which a key-handler or main-loop callback has none of (#7229: JAM's
+        // bullet time runs ToggleDisableSaves from a key handler and a main-loop callback,
+        // neither with a quest or self_ref, so the old reference-based owner keyed them
+        // differently and the block never cleared). A console, a query or a Script Runner
+        // file shares one owner and never releases a mod's block ("Does not work when set
+        // from the console"). Loading a save clears it.
         "toggledisablesaves" => {
-            let owner = ctx.quest.or(ctx.self_ref).map_or(0xFF, |f| (f.0 >> 24) as u8);
+            let owner = mod_owner(g).to_string();
             if num(args, 0, 0.0) != 0.0 {
                 let now = g.time;
                 if !g.other.jg7.saves_disabled_by.contains_key(&owner) {
-                    tracing::info!("saves: disabled by a script of plugin index {owner:02X} (quest {:?}, reference {:?})", ctx.quest, ctx.self_ref);
+                    tracing::info!("saves: disabled by a script of plugin {owner:?} (quest {:?}, reference {:?})", ctx.quest, ctx.self_ref);
                 }
                 // Each call renews it: a script that keeps saving off every frame (NS's
                 // Save Restrictions) holds it; one that turned it off once and stopped
@@ -612,3 +646,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
 #[cfg(test)]
 #[path = "w6d8_yield_timer_tests.rs"]
 mod w6d8_yield_timer_tests;
+
+#[cfg(test)]
+#[path = "w6d8_toggle_disable_saves_tests.rs"]
+mod w6d8_toggle_disable_saves_tests;
