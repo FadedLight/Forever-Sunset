@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! API 0.2 Phase 2B Rust guest for 3-way parity tests (`Rust == Luau == QuickJS`).
+//! API 0.2 Phase 2B Rust guest for 2-way parity tests (`Rust == Luau`).
 use nvforever_codemod::v02::{
     self, animations, events_v02, input_camera, physics_movement, spatial_query, AxisKind,
     BlendMode, CameraLayerPatch, CodeModV02, EventKindV02, EventV02, FalloffMode, LayerSpec,
