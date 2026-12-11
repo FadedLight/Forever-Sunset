@@ -1,6 +1,9 @@
 //! Generated distant terrain: LOD chunks built from the user's own LAND records at a
 //! higher resolution than the game's level-4 LOD (docs/design/generated-lod.md).
 //!
+//! A chunk whose distant ground a mod ships ([`mods_own_ground`]) is not generated: the
+//! mod's own chunk is drawn.
+//!
 //! Pure parts (no ECS): gathering a chunk's landscape, the mesh, the diffuse and normal
 //! bakes, mip chains, BC1 + DDS encoding and the cache. `lod.rs` schedules and draws.
 //! Generated data is game-derived: it is only ever written to NVForever's cache.
@@ -26,6 +29,28 @@ const CHUNK_SIZE: f32 = CHUNK_CELLS as f32 * CELL_SIZE;
 const SKIRT: f32 = 256.0;
 /// Colour where a base texture cannot be loaded (as terrain.rs draws it, sRGB).
 pub(crate) const NO_BASE_SRGB: [f32; 3] = [0.45, 0.42, 0.38];
+
+/// The archives the game itself ships, by the name before ` - `, besides the New Vegas
+/// masters' ([`fnv_install::plugins::is_base_game_plugin`]): the base game's, the patch's,
+/// and Fallout 3's, which Tale of Two Wastelands mounts.
+const GAME_ARCHIVES: [&str; 8] = ["fallout", "update", "fallout3", "anchorage", "thepitt", "brokensteel", "pointlookout", "zeta"];
+
+/// [design] Whether the level-4 distant ground texture of `chunk` in the LOD world `world`
+/// comes from a mod: a loose file, or an archive the game does not ship (a modlist's
+/// LODGen output). Generated terrain then leaves that chunk to the mod [owner 2026-12-11:
+/// use a modlist's own distant ground when it ships one].
+pub fn mods_own_ground(vfs: &fnv_vfs::Vfs, world: &str, chunk: (i32, i32)) -> bool {
+    let path = format!("textures\\landscape\\lod\\{world}\\diffuse\\{world}.n.level{CHUNK_CELLS}.x{}.y{}.dds", chunk.0, chunk.1);
+    vfs.source_of(&path).is_some_and(|source| !is_game_source(source))
+}
+
+/// Whether the VFS source `source` (an archive's file name, or `loose`) is one the game ships.
+fn is_game_source(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".bsa") else { return false };
+    let owner = stem.split(" - ").next().unwrap_or(stem);
+    GAME_ARCHIVES.contains(&owner) || fnv_install::plugins::is_base_game_plugin(&format!("{owner}.esm"))
+}
 
 /// Generation parameters (also part of the cache key).
 #[derive(Clone, Debug)]
@@ -476,6 +501,8 @@ pub struct GenJob {
     pub params: GenParams,
     pub cache: Option<GenCache>,
     pub mips: Arc<MipStore>,
+    /// Generate even where a mod ships its own distant ground (`--lodgen-over-mods`).
+    pub over_mods: bool,
 }
 
 /// A generated chunk ready for upload: per-cell heights and the two DDS files.
@@ -488,6 +515,16 @@ pub struct Baked {
 }
 
 impl GenJob {
+    /// Whether `chunk` is left to a mod's own distant ground ([`mods_own_ground`]).
+    pub fn left_to_mod(&self, chunk: (i32, i32)) -> bool {
+        if self.over_mods {
+            return false;
+        }
+        // The files drawn are the LOD world's (a child with Use LOD Data shows its parent's).
+        let world = self.index.worldspaces.get(&self.index.lod_world(self.world)).and_then(|w| w.edid.as_deref());
+        world.is_some_and(|w| mods_own_ground(&self.data.vfs, &w.to_ascii_lowercase(), chunk))
+    }
+
     /// Gather, bake (or read from the cache) one chunk. `Ok(None)`: no LAND in it.
     pub fn run(&self, chunk: (i32, i32)) -> Result<Option<Baked>, String> {
         let cached = self.cache.as_ref().and_then(|c| c.read(chunk));
@@ -800,6 +837,28 @@ mod tests {
         dx10.extend_from_slice(&own[128..]);
         assert_eq!(Dds::parse(&dx10).map(|t| t.format), Ok(Format::Dxt1));
         assert!(!cached_dds_usable(&dx10));
+    }
+
+    #[test]
+    fn the_games_own_archives_are_told_from_a_mods() {
+        for game in ["Fallout - Textures2.bsa", "Update.bsa", "DeadMoney - Main.bsa", "OldWorldBlues - Main.bsa", "Fallout3 - Textures.bsa", "Zeta - Main.bsa"] {
+            assert!(is_game_source(game), "{game}");
+        }
+        for modded in ["loose", "NS Z LOD Terrain T 00.bsa", "FalloutNV LOD - Textures.bsa", "DNWeathers.bsa"] {
+            assert!(!is_game_source(modded), "{modded}");
+        }
+    }
+
+    #[test]
+    fn a_chunk_with_a_mods_distant_ground_is_left_to_the_mod() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("textures/landscape/lod/wastelandnv/diffuse");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("wastelandnv.n.level4.x-8.y0.dds"), b"x").unwrap();
+        let vfs = fnv_vfs::Vfs::open(data.path(), &[]).unwrap();
+        assert!(mods_own_ground(&vfs, "wastelandnv", (-8, 0)));
+        assert!(!mods_own_ground(&vfs, "wastelandnv", (-4, 0)), "no file: generated");
+        assert!(!mods_own_ground(&vfs, "freesideworld", (-8, 0)), "another world: generated");
     }
 
     #[test]
