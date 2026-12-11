@@ -61,6 +61,17 @@ pub(crate) fn timed<R>(id: usize, name: impl FnOnce() -> String, f: impl FnOnce(
     out
 }
 
+/// What a script is called in the totals. One compiled while playing has no record to name
+/// it, so the start of its source does.
+pub(crate) fn label(unit: &fnv_script::ScriptUnit) -> String {
+    if unit.plugin != "CompileScript" {
+        return unit.key();
+    }
+    let source = unit.source.as_deref().unwrap_or_default();
+    let lines: Vec<&str> = source.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';')).collect();
+    format!("{}: {}", unit.key(), lines.join(" / ").chars().take(400).collect::<String>())
+}
+
 /// [`timed`] for a part of the tick.
 #[inline]
 pub(crate) fn part<R>(name: &'static str, f: impl FnOnce() -> R) -> R {

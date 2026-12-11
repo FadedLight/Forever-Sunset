@@ -4511,7 +4511,7 @@ impl<'a> Game<'a> {
         let table = &data.table;
         let mut ex = Exec::new(self, unit, locals, ctx, None);
         let mut vm = Vm::new(table, &mut ex, opts);
-        let r = crate::script_times::timed(std::ptr::from_ref(unit) as usize, || unit.key(), || match resume {
+        let r = crate::script_times::timed(std::ptr::from_ref(unit) as usize, || crate::script_times::label(&unit.unit), || match resume {
             Some(at) => vm.resume(stmts, at),
             None => vm.run(stmts),
         });
@@ -5540,7 +5540,7 @@ impl<'a> Game<'a> {
                     }
                 }
                 if result.is_ok() {
-                    if let Err(e) = crate::script_times::timed(std::ptr::from_ref(unit) as usize, || unit.key(), || vm.run(&block.body)) {
+                    if let Err(e) = crate::script_times::timed(std::ptr::from_ref(unit) as usize, || crate::script_times::label(&unit.unit), || vm.run(&block.body)) {
                         result = Err(e.to_string());
                     }
                 }
