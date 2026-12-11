@@ -687,7 +687,7 @@ fn forget(r: &mut TestRoom, id: FormId) -> Option<Entry> {
 fn msg(corner:&mut Option<ResMut<crate::corner_messages::CornerMessages>>, text: String) {
     info!("test room: {text}");
     if let Some(m) = corner.as_deref_mut() {
-        m.push(crate::script_events::Note { text, icon: None, seconds: Some(2.0), already_queued: false });
+        m.push(crate::script_events::Note { text, icon: None, seconds: Some(2.0), already_queued: false, source: None });
     }
 }
 
@@ -1028,7 +1028,7 @@ fn room(
             let seconds = if r.queue.is_empty() { 4.0 } else { 1.0 };
             // Progress only while nothing waits to be shown (they would trail the build).
             if let Some(m) = corner.as_deref_mut().filter(|m| r.queue.is_empty() || m.waiting() == 0) {
-                m.push(crate::script_events::Note { text: text.clone(), icon: None, seconds: Some(seconds), already_queued: false });
+                m.push(crate::script_events::Note { text: text.clone(), icon: None, seconds: Some(seconds), already_queued: false, source: None });
             }
             if r.queue.is_empty() {
                 info!("test room: the hall is up: {} piece(s), {} station(s), {} locker(s), {} shown", r.hall.len(), r.stations.len(), r.lockers.len(), r.placed.len());

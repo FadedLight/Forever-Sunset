@@ -120,8 +120,9 @@ pub fn steps(key: &str) -> Option<Vec<String>> {
         "field-of-view" => Some((0..13).map(|i| format!("{}°", 50 + 5 * i)).collect()),
         "viewmodel-field-of-view" => Some((0..13).map(|i| format!("{}°", 30 + 5 * i)).collect()),
         // The light in the air's strength, 0 % to 200 % in steps of 10 (engine
-        // settings.rs `air_strength_slider`: the stored part is strength / 2).
-        "volumetric-light-strength" => Some((0..21).map(|i| format!("{}%", 10 * i)).collect()),
+        // settings.rs `air_strength_slider`: the stored part is strength / 2), and the terrain
+        // parallax's depth, likewise (`parallax_depth_slider`, #7342).
+        "volumetric-light-strength" | "terrain-parallax-depth" => Some((0..21).map(|i| format!("{}%", 10 * i)).collect()),
         // The post passes' strengths, 0 % to 200 % in steps of 5 (engine settings.rs
         // `post_strength_slider`: the stored part is strength / 2).
         "bloom-strength" | "sharpen-strength" | "clarity-strength" | "local-contrast-strength" | "bump-detail-strength" | "ambient-light-strength" | "clarity-wide-strength" | "depth-cues-strength" => {
@@ -453,6 +454,8 @@ mod tests {
         let warmth = steps("colour-warmth").unwrap();
         assert_eq!((warmth.len(), warmth[0].as_str(), warmth[24].as_str(), warmth[40].as_str()), (41, "-100", "+20", "+100"));
         assert_eq!((steps("colour-contrast").unwrap()[0].as_str(), steps("colour-brightness").unwrap()[20].as_str()), ("50%", "150%"));
+        assert_eq!(steps("terrain-parallax-depth"), Some(strength), "the terrain parallax's depth: the same steps (#7342)");
+        assert!(engine("settings.rs").contains("shown: Some(TerrainParallaxDepth::shown)") && engine("terrain.rs").contains("pub const PARALLAX_DEPTH_MOST: f32 = 2.0;"));
         assert_eq!(steps("pipboy-blue").unwrap().len(), 256);
         assert_eq!(colour_of_part("hud-green"), Some("hud-colour"));
         assert_eq!(preset_rgb("blue"), Some([46, 207, 255]));
