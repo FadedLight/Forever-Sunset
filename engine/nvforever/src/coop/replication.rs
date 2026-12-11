@@ -1413,7 +1413,7 @@ fn host_loose(link: &Link, r: &mut Repl, (host_checks, guest, phys): (&mut check
                 return;
             }
             if host_disarms(&mut sim.world, FormId(reference)) {
-                info!("replication: player {} disarmed {} {reference:#010X}: gone for every player", id + 1, sim.ref_name(None, reference).unwrap_or("?"));
+                info!("replication: player {} disarmed {} {reference:#010X}: gone for every player", id + 1, sim.ref_name(None, reference).as_deref().unwrap_or("?"));
             }
         }
         Loose::Took { reference } => {
@@ -1541,7 +1541,7 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &nvf_play::sim::SimState, phys: O
     });
     for k in disarmed {
         r.loose += 1;
-        info!("replication: this player disarmed the host's {} {k:#010X}: asked of the host", sim.ref_name(None, k).unwrap_or("?"));
+        info!("replication: this player disarmed the host's {} {k:#010X}: asked of the host", sim.ref_name(None, k).as_deref().unwrap_or("?"));
         // A full stream refuses it; the stream starts again and resends the whole state.
         let _ = link.send_reliable(None, repl::pack_loose(&Loose::Took { reference: k }));
     }
