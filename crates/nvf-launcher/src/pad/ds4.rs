@@ -92,6 +92,7 @@ pub fn read() -> Option<u32> {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)] // the launcher reads a DualShock 4 on Windows only
 pub fn read() -> Option<u32> {
     None
 }
