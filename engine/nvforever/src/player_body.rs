@@ -3908,7 +3908,13 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         // pistols, `Bip01 Spine2` for rifles, `Bip01 Translate` in first person]; the
         // unequip clip's says the same.
         let from_keys = holster.as_ref().and_then(|c| c.keys.prn.as_ref()).or_else(|| put_away.as_ref().and_then(|c| c.keys.prn.as_ref()));
-        if let Some(b) = from_keys.and_then(|(_, b)| bone(b)) {
+        // With neither clip naming one, the `Weapon` node goes back under the skeleton's own
+        // parent for it, the bone its holster pose and bind transform are given against.
+        // Keeping the bone the hand had (`Bip01 R ForeTwist`, `Bip01 R Hand`) hung the
+        // holstered weapon at its hip place measured from the swinging hand, and a melee
+        // weapon went through the body as the arm moved [hypothesis: owner's play test
+        // 2026-12-12, "melee weapons sometimes glitch through your body when holstered"].
+        if let Some(b) = from_keys.and_then(|(_, b)| bone(b)).or_else(|| rig.weapon_node.and_then(|n| skel.parents[n])) {
             rig.weapon_parent = Some(b);
         }
         rig.holstered_weapon = rig.weapon_node.and_then(|n| holster.as_ref()?.weapon_end(skel.locals[n]));
