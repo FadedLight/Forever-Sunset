@@ -620,20 +620,28 @@ impl NodeTree {
         Some(acc)
     }
 
+    /// Whether node `block` is a root of the tree (no parent): the mesh root, which the
+    /// reference's own transform stands for. `false` for a node not in the tree.
+    pub fn is_root(&self, block: usize) -> bool {
+        self.nodes.get(&block).is_some_and(|(parent, _)| parent.is_none())
+    }
+
     /// Put `objects` (a model's solid collision objects, in [`extract`]'s order) in a pose:
     /// object k's node takes `locals[k]` under its parent node, every other node keeps the
     /// file's, and each object's node transform is worked out again along the chain (its
     /// body offset and shapes unchanged; node scales are not touched, so the shapes' baked
-    /// scale still holds). Nothing changes and `false` is returned when the counts differ,
-    /// there are none, or an object's node is unnamed, not in the tree, or the mesh root
-    /// itself (the drawing's rule: `clutter_pose.rs`, whose `pose` only finds a body's node
-    /// among the nodes below the root).
+    /// scale still holds). An object on the mesh root keeps the root where it is, the
+    /// reference's transform, and its entry is not used (issue #6068: the entries of such a
+    /// body hold the reference's own world place, dead-on-spawn.md §5.4; the drawing's
+    /// rule, `clutter_pose.rs`). Nothing changes and `false` is returned when the counts
+    /// differ, there are none, or an object below the root has an unnamed node or one not
+    /// in the tree.
     pub fn pose_objects(&self, objects: &mut [crate::shape::CollisionObject], locals: &[Iso]) -> bool {
-        let on_a_root = |o: &crate::shape::CollisionObject| self.nodes.get(&o.node_block).is_none_or(|(parent, _)| parent.is_none());
-        if objects.is_empty() || objects.len() != locals.len() || objects.iter().any(|o| o.node.is_none() || on_a_root(o)) {
+        let known = |o: &crate::shape::CollisionObject| self.nodes.contains_key(&o.node_block);
+        if objects.is_empty() || objects.len() != locals.len() || objects.iter().any(|o| !known(o) || (o.node.is_none() && !self.is_root(o.node_block))) {
             return false;
         }
-        let by_node: HashMap<usize, Iso> = objects.iter().zip(locals).map(|(o, l)| (o.node_block, *l)).collect();
+        let by_node: HashMap<usize, Iso> = objects.iter().zip(locals).filter(|(o, _)| !self.is_root(o.node_block)).map(|(o, l)| (o.node_block, *l)).collect();
         let Some(posed) = objects.iter().map(|o| self.to_root(o.node_block, &by_node)).collect::<Option<Vec<_>>>() else {
             return false;
         };
@@ -671,10 +679,20 @@ impl RawCollision {
     /// Convert to the engine-neutral API in game units. The body transform is applied
     /// only for bhkRigidBodyT; plain bhkRigidBody stores a transform the shapes do not
     /// use [observed: collision.md §4]. A node scale other than 1 is baked into the shape.
+    /// The body translation takes [`HAVOK_SCALE`] only, never the node's scale (as the
+    /// ragdoll's bodies already do) [observed: NS "NS C NSALVO M 00.bsa"
+    /// `meshes\scol\scolparkinglotchunk03bsandy.nif`, 8 bhkRigidBodyT on nodes scaled
+    /// 0.91–1.99 (each shape's own `scale` equals its node's): translation × 7 cancels
+    /// the packed vertices' centre × 7 × node scale to within 1 unit for every one
+    /// (Havok5: 572.68 × 7 = 4009 against 309.6 × 7 × 1.85 = 4009); scaled by the node
+    /// too, Havok5's collision sat 3,400 units from its road piece (bug hunt
+    /// CollisionTooBig 3,922 against the model's 825, Goodsprings 00106B76). Nuclear Sunset
+    /// note 36; lost in the 2026-11-25 upstream merge and put back (bug hunt that day:
+    /// Misaligned and CollisionTooBig on 00106B76 again)].
     pub fn to_object(&self) -> crate::shape::CollisionObject {
         let f = HAVOK_SCALE * self.node_to_root.scale;
         let mut body = if self.body_type == "bhkRigidBodyT" { self.body_iso() } else { Iso::IDENTITY };
-        body.translation = body.translation.map(|v| v * f);
+        body.translation = body.translation.map(|v| v * HAVOK_SCALE);
         crate::shape::CollisionObject {
             node: self.node_name.clone(),
             node_block: self.node_block,
@@ -892,12 +910,26 @@ mod tests {
     }
 
     #[test]
-    fn a_body_on_the_mesh_root_is_not_posed() {
-        // A single body hung on the mesh root itself: the drawing's nodes (below the root)
-        // have no entry for it, so the collision must refuse it too (issue #1400).
-        let tree = NodeTree::from_nodes([(0, None, Similarity::IDENTITY)]);
-        let mut objs = vec![object(0, [0.0; 3])];
-        assert!(!tree.pose_objects(&mut objs, &[Iso::IDENTITY]));
+    fn a_body_on_the_mesh_root_stays_with_the_reference() {
+        // The globe (issue #6068): a body on the mesh root 0 and the ball's body on node 1
+        // below it. The root's entry holds the reference's own world place, not an offset
+        // under it: the root body stays where the reference puts it, and the ball takes its
+        // entry under the root.
+        let tree = NodeTree::from_nodes([(0, None, Similarity::IDENTITY), (1, Some(0), sim([0.0, 0.0, 17.0]))]);
+        assert!(tree.is_root(0) && !tree.is_root(1) && !tree.is_root(9));
+        let mut objs = vec![object(0, [0.0; 3]), object(1, [0.0, 0.0, 17.0])];
+        let world = Iso { translation: [1000.0, -2000.0, 500.0], rotation: Iso::IDENTITY.rotation };
+        let quarter = Iso { translation: [0.0, 0.0, 17.0], rotation: [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] };
+        assert!(tree.pose_objects(&mut objs, &[world, quarter]));
+        assert_eq!(objs[0].node_transform, Iso::IDENTITY, "the root body keeps the reference's place");
+        assert_eq!(objs[1].node_transform, quarter);
+        // A lone body on the root poses (to the file's place), even unnamed.
+        let mut lone = vec![crate::shape::CollisionObject { node: None, ..object(0, [0.0; 3]) }];
+        assert!(tree.pose_objects(&mut lone, &[world]));
+        assert_eq!(lone[0].node_transform, Iso::IDENTITY);
+        // An unnamed node below the root is still refused.
+        let mut unnamed = vec![crate::shape::CollisionObject { node: None, ..object(1, [0.0; 3]) }];
+        assert!(!tree.pose_objects(&mut unnamed, &[quarter]));
     }
 
     #[test]
@@ -980,8 +1012,9 @@ mod tests {
         assert_eq!(plain.material, Some(24));
         assert_eq!(plain.root_bounds().min, [-14.0, -28.0, -42.0]);
         let t = raw("bhkRigidBodyT").to_object();
-        assert_eq!(t.body_transform.translation, [14.0, 0.0, 0.0]);
-        assert_eq!(t.root_bounds().min, [0.0, -28.0, -42.0]);
+        // The translation takes the Havok scale, not the node's (2 here).
+        assert_eq!(t.body_transform.translation, [7.0, 0.0, 0.0]);
+        assert_eq!(t.root_bounds().min, [-7.0, -28.0, -42.0]);
         assert!(raw("bhkSimpleShapePhantom").is_phantom());
     }
 

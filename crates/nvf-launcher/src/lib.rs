@@ -7,6 +7,7 @@ pub mod catalog;
 #[cfg(feature = "desktop")]
 mod codemods;
 pub mod display;
+pub mod fork;
 #[cfg(feature = "desktop")]
 mod custom_theme;
 #[cfg(feature = "desktop")]
@@ -18,6 +19,8 @@ mod fonts;
 pub mod launch;
 #[cfg(feature = "desktop")]
 mod modlist;
+#[cfg(feature = "desktop")]
+mod pad;
 #[cfg(any(feature = "mobile", test))]
 pub mod mobile;
 pub mod news;
@@ -26,11 +29,15 @@ mod path_box;
 #[cfg(feature = "desktop")]
 mod readable;
 #[cfg(feature = "desktop")]
+mod picture_loader;
+#[cfg(feature = "desktop")]
 mod reports;
 pub mod start;
 #[cfg(feature = "desktop")]
 mod system_dialog;
 mod theme;
+#[cfg(feature = "desktop")]
+mod theme_picture;
 #[cfg(feature = "desktop")]
 mod tools;
 #[cfg(feature = "desktop")]

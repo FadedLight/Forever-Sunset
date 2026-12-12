@@ -178,32 +178,50 @@ impl Gilrs {
     ) -> Option<Event> {
         use crate::ev::filter::{axis_dpad_to_button, deadzone, Filter, Jitter};
 
-        let ev = if self.default_filters {
-            let jitter_filter = Jitter::new();
-            loop {
-                let ev = self
-                    .next_event_priv(is_blocking, blocking_timeout)
-                    .filter_ev(&axis_dpad_to_button, self)
-                    .filter_ev(&jitter_filter, self)
-                    .filter_ev(&deadzone, self);
+        // NVForever patch (sony pads): events from a pad the engine reads itself are
+        // dropped, with no state kept for them (`crate::nvf_hidden`).
+        loop {
+            let ev = if self.default_filters {
+                let jitter_filter = Jitter::new();
+                loop {
+                    let ev = self
+                        .next_event_priv(is_blocking, blocking_timeout)
+                        .filter_ev(&axis_dpad_to_button, self)
+                        .filter_ev(&jitter_filter, self)
+                        .filter_ev(&deadzone, self);
 
-                // Skip all dropped events, there is no reason to return them
-                match ev {
-                    Some(ev) if ev.is_dropped() => (),
-                    _ => break ev,
+                    // Skip all dropped events, there is no reason to return them
+                    match ev {
+                        Some(ev) if ev.is_dropped() => (),
+                        _ => break ev,
+                    }
+                }
+            } else {
+                self.next_event_priv(is_blocking, blocking_timeout)
+            };
+
+            if ev.as_ref().is_some_and(|ev| self.nvf_hidden(ev.id)) {
+                continue;
+            }
+
+            if self.update_state {
+                if let Some(ref ev) = ev {
+                    self.update(ev);
                 }
             }
-        } else {
-            self.next_event_priv(is_blocking, blocking_timeout)
-        };
 
-        if self.update_state {
-            if let Some(ref ev) = ev {
-                self.update(ev);
-            }
+            break ev;
         }
+    }
 
-        ev
+    /// NVForever patch (sony pads): whether pad `id` is one the engine reads itself
+    /// (`crate::nvf_hidden`), by its vendor and product id.
+    fn nvf_hidden(&self, id: GamepadId) -> bool {
+        crate::nvf_hidden::any()
+            && self
+                .inner
+                .gamepad(id.0)
+                .is_some_and(|g| crate::nvf_hidden::is_hidden(g.vendor_id(), g.product_id()))
     }
 
     /// Returns next pending event.
@@ -257,6 +275,31 @@ impl Gilrs {
                         return self.next_event_priv(is_blocking, blocking_timeout);
                     }
 
+                    // NVForever diagnostic (2026-12-04): Light's PlayStation pad, without
+                    // DS4Windows, sends only its d-pad; the first raw events of a run are
+                    // logged with the native code, what the mapping makes of it and the
+                    // pad's UUID, to write a mapping that fits.
+                    {
+                        static RAW_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        let code = match &event_type {
+                            RawEventType::ButtonPressed(nec) => Some((*nec, 1.0f32, "press")),
+                            RawEventType::AxisValueChanged(v, nec) => Some((*nec, *v as f32, "axis")),
+                            _ => None,
+                        };
+                        if let Some((nec, v, kind)) = code {
+                            if (kind == "press" || v.abs() > 0.0) && RAW_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 120 {
+                                let pad = self.gamepad(id);
+                                info!(
+                                    "gilrs raw: pad {} uuid {} source {:?}: {kind} code {:?} value {v} -> {:?}",
+                                    id.0,
+                                    uuid::Uuid::from_bytes(pad.uuid()),
+                                    pad.mapping_source(),
+                                    Code(nec),
+                                    pad.axis_or_btn_name(Code(nec))
+                                );
+                            }
+                        }
+                    }
                     let event = match event_type {
                         RawEventType::ButtonPressed(nec) => {
                             let nec = Code(nec);
@@ -307,6 +350,35 @@ impl Gilrs {
                             }
                         }
                         RawEventType::AxisValueChanged(val, nec) => {
+                            // NVForever fix (2026-12-11): phantom/virtual pads (the endless
+                            // Pip-Boy menu scroll with Light's PS4 pad, with or without
+                            // DS4Windows) emit raw axis integers far outside any physical
+                            // range - e.g. -8454143. `axis_value` below normalizes and
+                            // clamps them to -1.0, so Bevy sees the stick held fully over
+                            // forever, and a d-pad reported as an axis latches a button at
+                            // 1.0 the same way. Drop the event before normalization; the
+                            // pad's axes keep their last sane value (0.0 if never sane).
+                            // Real hardware axes are 8-bit or 16-bit, so |raw| <= 65536
+                            // always; 100000 leaves margin for scaled backends.
+                            if val > 100_000 || val < -100_000 {
+                                // Warned once per pad id (a held stick sends many events).
+                                static AXIS_WARNED: std::sync::atomic::AtomicU64 =
+                                    std::sync::atomic::AtomicU64::new(0);
+                                let bit = 1u64 << id.0.min(63);
+                                if AXIS_WARNED.fetch_or(bit, std::sync::atomic::Ordering::Relaxed)
+                                    & bit
+                                    == 0
+                                {
+                                    warn!(
+                                        "Dropped garbage axis event on gamepad {}: raw {} for \
+                                         code {:?} (outside any physical range); its later \
+                                         axis events are dropped quietly",
+                                        id.0, val, nec
+                                    );
+                                }
+                                return self.next_event_priv(is_blocking, blocking_timeout);
+                            }
+
                             // Let's trust at least our backend code
                             let axis_info = *self.gamepad(id).inner.axis_info(nec).unwrap();
                             let nec = Code(nec);
@@ -802,7 +874,12 @@ impl<'a> Iterator for ConnectedGamepadsIterator<'a> {
                 return None;
             }
 
-            if let Some(gp) = self.0.connected_gamepad(GamepadId(self.1)) {
+            // NVForever patch (sony pads): a pad the engine reads itself is not listed.
+            if let Some(gp) = self
+                .0
+                .connected_gamepad(GamepadId(self.1))
+                .filter(|_| !self.0.nvf_hidden(GamepadId(self.1)))
+            {
                 let idx = self.1;
                 self.1 += 1;
                 return Some((GamepadId(idx), gp));
@@ -929,8 +1006,12 @@ impl Gamepad<'_> {
     /// ```
     pub fn mapping_source(&self) -> MappingSource {
         if self.data.mapping.is_default() {
-            // TODO: check if it's Driver or None
-            MappingSource::Driver
+            // NVForever patch (#6303): upstream's "TODO: check if it's Driver or None".
+            if driver_mapped(Uuid::from_bytes(self.uuid())) {
+                MappingSource::Driver
+            } else {
+                MappingSource::None
+            }
         } else {
             MappingSource::SdlMappings
         }
@@ -1060,6 +1141,10 @@ impl GamepadData {
                 warn!("No mapping found for UUID {uuid}\n\tDefault mapping will be used.");
                 Mapping::default(gamepad)
             });
+        // NVForever patch (#6303): a device left on a guessed default mapping is noted.
+        if mapping.is_default() && !driver_mapped(uuid) {
+            note_without_mapping(gamepad.name(), gamepad.vendor_id(), gamepad.product_id());
+        }
 
         if gamepad.is_ff_supported() && gamepad.is_connected() {
             if let Some(device) = gamepad.ff_device() {
@@ -1151,6 +1236,41 @@ impl GamepadData {
     pub fn axis_code(&self, axis: Axis) -> Option<Code> {
         self.mapping.map_rev(&AxisOrBtn::Axis(axis)).map(Code)
     }
+}
+
+/// NVForever patch (#6303): whether a device with no SDL mapping still has a layout its driver
+/// gives. Windows Gaming Input's own `Gamepad` class (and XInput) reports the nil UUID and
+/// its buttons and axes by name; Linux evdev's default mapping reads the kernel's gamepad
+/// codes, which drivers follow [documented: Linux `Documentation/input/gamepad.rst`]. Any
+/// other device (a Windows `RawGameController`, a macOS HID device) with no mapping has its
+/// buttons and axes guessed by index, the layout a keyboard's or mouse's extra HID interface
+/// that calls itself a game controller ends up with.
+fn driver_mapped(uuid: Uuid) -> bool {
+    cfg!(target_os = "linux") || uuid.is_nil()
+}
+
+/// NVForever patch (#6303): the devices this process saw with no mapping (`MappingSource::None`),
+/// by name, vendor and product, the fields bevy_gilrs passes on with a connection.
+static WITHOUT_MAPPING: std::sync::Mutex<Vec<(String, Option<u16>, Option<u16>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn note_without_mapping(name: &str, vendor: Option<u16>, product: Option<u16>) {
+    if let Ok(mut seen) = WITHOUT_MAPPING.lock() {
+        let kind = (name.to_string(), vendor, product);
+        if !seen.contains(&kind) {
+            seen.push(kind);
+        }
+    }
+}
+
+/// NVForever patch (#6303): whether a device of this name, vendor and product connected with
+/// no mapping (its `mapping_source()` is `MappingSource::None`): a controller only by its
+/// own say, which split screen does not give out unasked.
+pub fn connected_without_mapping(name: &str, vendor: Option<u16>, product: Option<u16>) -> bool {
+    WITHOUT_MAPPING.lock().is_ok_and(|seen| {
+        seen.iter()
+            .any(|(n, v, p)| n == name && *v == vendor && *p == product)
+    })
 }
 
 /// Source of gamepad mappings.
@@ -1307,5 +1427,22 @@ mod tests {
 
         assert_eq!(0.0, btn_value(&info, i32::MIN));
         assert_eq!(1.0, btn_value(&info, i32::MAX));
+    }
+
+    /// NVForever patch (#6303): a device with no mapping is noted by name, vendor and
+    /// product; a driver-mapped one (the nil UUID) never counts as one.
+    #[test]
+    fn devices_without_mapping_are_noted() {
+        use super::{connected_without_mapping, driver_mapped, note_without_mapping};
+        use uuid::Uuid;
+        assert!(driver_mapped(Uuid::nil()));
+        let hid = Uuid::parse_str("03000000-3434-0000-30d0-000000000000").unwrap();
+        assert_eq!(driver_mapped(hid), cfg!(target_os = "linux"));
+        assert!(!connected_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030)));
+        note_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030));
+        note_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030));
+        assert!(connected_without_mapping("HID-compliant game controller", Some(0x3434), Some(0xd030)));
+        assert!(!connected_without_mapping("HID-compliant game controller", Some(0x3434), Some(1)));
+        assert!(!connected_without_mapping("Xbox One Game Controller", Some(0x045e), Some(0x02ea)));
     }
 }

@@ -848,6 +848,24 @@ fn templates_and_injection_work_in_a_reopened_menu() {
 }
 
 #[test]
+fn a_uio_tile_named_only_in_a_menu_template_is_patched_into_the_template() {
+    // Nuclear Sunset fork: Pip-Boy UI Tweaks names template tiles (`cm_itemdata`); the line
+    // applies to every row the template makes, not "target missing".
+    let src = MemSource::default()
+        .with("menus/inv.xml", r#"<menu name="Inv"><rect name="Panel"><template name="row"><rect name="Row"/></template></rect></menu>"#)
+        .with_loose("menus/prefabs/added.xml", r#"<rect name="Added"/>"#)
+        .with("uio/public/test.txt", "added.xml::Inv::Row
+true");
+    let mut ui = Ui::new();
+    ui.configure_uio(&src, |_| false);
+    ui.load_menu(&src, "menus/inv.xml").unwrap();
+    assert_eq!(ui.uio.decisions[0].applied, 1);
+    assert_eq!(ui.uio.decisions[0].reason, "applied");
+    let row = ui.add_from_template(&src, "Inv/Panel", "row", None).unwrap();
+    assert!(ui.tile(row).children.iter().any(|c| ui.tile(*c).name.eq_ignore_ascii_case("Added")), "the row carries the included tile");
+}
+
+#[test]
 fn uio_includes_apply_again_in_a_reopened_menu() {
     let src = MemSource::default()
         .with("menus/hud.xml", r#"<menu name="HUDMainMenu"><rect name="Existing"/></menu>"#)

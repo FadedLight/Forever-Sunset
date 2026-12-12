@@ -835,6 +835,8 @@ pub fn mods_open(paused: &Paused, page: &Page) -> bool {
 const MODS_LABEL: &str = "Mods";
 /// The Console entry's word [design: our own].
 const CONSOLE_LABEL: &str = "Console";
+/// The Mod List entry's words [design: our own].
+const MOD_LIST_LABEL: &str = "Mod List";
 
 type PendingThumbTask = (usize, PathBuf, bevy::tasks::Task<Option<(u32, u32, Vec<u8>)>>);
 
@@ -1118,6 +1120,11 @@ enum Entry {
     Console,
     /// Only with [`ModsEntry`], before Quit [design].
     Mods,
+    /// The load order's plugins and what NVForever made of each (`crate::mod_list`); the
+    /// game goes on and the panel opens [design: owner 2026-11-20].
+    ModList,
+    /// The owner's local bug notes (`crate::bug_log`); never sent anywhere.
+    BugLog,
     Quit,
 }
 
@@ -1140,6 +1147,8 @@ fn entries(mods: bool, help: bool, console: bool, coop: bool) -> Vec<Entry> {
     if mods {
         v.push(Entry::Mods);
     }
+    v.push(Entry::ModList);
+    v.push(Entry::BugLog);
     v.push(Entry::Quit);
     v
 }
@@ -1157,6 +1166,8 @@ impl Entry {
             Entry::Help => "Help",
             Entry::Console => CONSOLE_LABEL,
             Entry::Mods => MODS_LABEL,
+            Entry::ModList => MOD_LIST_LABEL,
+            Entry::BugLog => "Bug Log",
             Entry::Quit => "Quit",
         }
     }
@@ -1743,6 +1754,51 @@ pub struct PauseView {
     /// Which categories are open and the Tweaks tab's group (kept in `[UI]`,
     /// [`SettingsTabStore`]).
     folding: Folding,
+    /// How many tiles side by side the settings page shows (under 2: the list), as worked
+    /// out when last drawn. On the tiled page [`PauseView::scroll`] counts its lines.
+    columns: usize,
+    /// The slider tile Left and Right change now (Enter or A on it; the tiled page).
+    adjusting: Option<RowId>,
+    /// The column Up and Down keep on the tiled page, and the row they left it on (a
+    /// choice made any other way starts again from its own column).
+    column: (Option<RowId>, usize),
+}
+
+/// How the settings page lays its rows out: the list, or tiles side by side
+/// (`[UI] SettingsLayout` in NVForever.ini) [design: Light, 2026-12-05].
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsStyle {
+    #[default]
+    List,
+    Tiles,
+}
+
+/// The entries the settings page's window of `room` list rows draws from `scroll`: the
+/// list's lines, or with `columns` of 2 and more the tiled page's lines.
+fn drawn_entries(entries: &[ViewEntry], scroll: usize, room: usize, columns: usize) -> std::ops::Range<usize> {
+    use crate::settings_view as sv;
+    if columns > 1 {
+        let lines = sv::grid_lines(entries, columns);
+        let first = scroll.min(sv::grid_last_first(&lines, room));
+        sv::grid_entries(&lines, sv::grid_window(entries, &lines, first, room))
+    } else {
+        sv::drawn_slots(entries, scroll.min(entries.len().saturating_sub(room)), room)
+    }
+}
+
+/// Whether control `c`'s Left and Right change a number (a sensitivity, a timing).
+fn steps_a_number(c: ControlRow) -> bool {
+    matches!(c, ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow)
+}
+
+/// Whether Left and Right on row `id` change a number (a slider, a sensitivity, a timing):
+/// a tile takes them only after Enter or A.
+fn is_meter(settings: &Settings, id: RowId) -> bool {
+    match id {
+        RowId::Setting(i) => settings.list().get(i).is_some_and(|s| s.slider.is_some()),
+        RowId::Control(c) => steps_a_number(c),
+        RowId::Heading(_) | RowId::Group => false,
+    }
 }
 
 impl PauseView {
@@ -1950,6 +2006,9 @@ struct Drawn {
     headings: Vec<(crate::settings_layout::Placement, usize, bool)>,
     /// The Tweaks tab's group shown (its Category row).
     group: Option<&'static str>,
+    /// The tiled page's columns ([`PauseView::columns`]) and the slider being changed.
+    columns: usize,
+    adjusting: Option<RowId>,
 }
 
 impl Drawn {
@@ -2050,6 +2109,13 @@ fn window_lines() -> usize {
 fn settings_window(lines: usize) -> Window {
     Window { shown: lines.max(1), row: OPTION_ROW }
 }
+/// The tiled page's scroll bar over its `lines` of tiles and headings in a window `room`
+/// rows high: as long as the list's, the marker by lines.
+fn grid_scroll_window(lines: &[crate::settings_view::GridLine], room: usize) -> Window {
+    let shown = (lines.len() - crate::settings_view::grid_last_first(lines, room.max(1))).max(1);
+    Window { shown, row: room.max(1) as f32 * OPTION_ROW / shown as f32 }
+}
+
 /// The load page's window of saves.
 const LOAD_WINDOW: Window = Window { shown: LOAD_ROWS, row: ITEM };
 
@@ -2163,6 +2229,7 @@ impl Plugin for PausePlugin {
             .init_resource::<SettingsLayout>()
             .init_resource::<SearchKeys>()
             .init_resource::<SettingsTabStore>()
+            .init_resource::<SettingsStyle>()
             .init_resource::<crate::settings_view::HiddenRows>()
             .add_systems(Startup, read_settings_tab)
             .init_resource::<PauseInputAid>()
@@ -2561,18 +2628,73 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
     if let Some((query, typing)) = &d.search {
         search_line(root, f, query, *typing, left, lb.width - 10.0, SEARCH_TOP);
     }
-    let first = d.scroll.min(entries.len().saturating_sub(lines));
-    let drawn = crate::settings_view::drawn_slots(entries, first, lines);
-    scroll_bar(root, look, entries.len(), first, top, lb, lines);
-    for (n, k) in drawn.clone().enumerate() {
-        let y = top + n as f32 * OPTION_ROW;
-        match entries[k] {
-            ViewEntry::Heading(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, false),
-            ViewEntry::Crumb(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, true),
-            ViewEntry::Row(id) => row_line(root, d, look, list, id, selected == Some(id), lb, y, glyphs),
-            ViewEntry::Gap => {}
+    // Where the open dropdown's row was drawn (its list's left edge, its top and height),
+    // and the window's height used, in list rows.
+    let open_row = d.dropdown.map(|o| list_row_id(o.row));
+    let mut drop_at = None;
+    let list_anchor = |y: f32| (left + lb.row().list_left(), y, OPTION_ROW);
+    let used = if d.columns > 1 {
+        // The tiled page, with the search's box always over it for the mouse and keyboard.
+        if d.search.is_none() && !d.device.1 {
+            search_line(root, f, "", false, left, lb.width - 10.0, SEARCH_TOP);
         }
-    }
+        let grid = crate::settings_view::grid_lines(entries, d.columns);
+        let first = d.scroll.min(crate::settings_view::grid_last_first(&grid, lines));
+        let window = crate::settings_view::grid_window(entries, &grid, first, lines);
+        let bar = from_middle(lb.left + lb.width + BAR_GAP, top, BAR_W, lines as f32 * OPTION_ROW);
+        window_bar(root, look, grid.len(), first, grid_scroll_window(&grid, lines), bar);
+        let gap = crate::settings_view::TILE_GAP;
+        let width = (lb.width - gap * (d.columns - 1) as f32) / d.columns as f32;
+        let mut y = top;
+        let mut units = 0;
+        for line in &grid[window] {
+            for (column, k) in line.slots.clone().enumerate() {
+                let on = |id| selected == Some(id);
+                match entries[k] {
+                    ViewEntry::Heading(p) => heading_line(root, look, d, p, on(RowId::Heading(p)), lb, y, false),
+                    ViewEntry::Crumb(p) => heading_line(root, look, d, p, on(RowId::Heading(p)), lb, y, true),
+                    ViewEntry::Row(id) if crate::settings_view::is_tile(&entries[k]) => {
+                        let x = left + column as f32 * (width + gap);
+                        tile_line(root, d, look, list, id, on(id), x, y, width, glyphs);
+                        if open_row == Some(id) {
+                            let drop_left = (x + TILE_PAD).min(left + lb.width - LIST_WIDTH).max(left);
+                            drop_at = Some((drop_left, y, TILE_H));
+                        }
+                    }
+                    ViewEntry::Row(id) => {
+                        row_line(root, d, look, list, id, on(id), lb, y, glyphs);
+                        if open_row == Some(id) {
+                            drop_at = Some(list_anchor(y));
+                        }
+                    }
+                    ViewEntry::Gap => {}
+                }
+            }
+            y += line.units as f32 * OPTION_ROW;
+            units += line.units;
+        }
+        // While it scrolls, the note and the heading links under it stay put.
+        if crate::settings_view::grid_last_first(&grid, lines) > 0 { lines } else { units.min(lines) }
+    } else {
+        let first = d.scroll.min(entries.len().saturating_sub(lines));
+        let drawn = crate::settings_view::drawn_slots(entries, first, lines);
+        scroll_bar(root, look, entries.len(), first, top, lb, lines);
+        for (n, k) in drawn.enumerate() {
+            let y = top + n as f32 * OPTION_ROW;
+            match entries[k] {
+                ViewEntry::Heading(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, false),
+                ViewEntry::Crumb(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, true),
+                ViewEntry::Row(id) => {
+                    row_line(root, d, look, list, id, selected == Some(id), lb, y, glyphs);
+                    if open_row == Some(id) {
+                        drop_at = Some(list_anchor(y));
+                    }
+                }
+                ViewEntry::Gap => {}
+            }
+        }
+        (entries.len() - first.min(entries.len())).min(lines)
+    };
     // The chosen row's note under the rows; with its list open on a choice out of reach,
     // that choice's reason.
     let reason = d.dropdown.filter(|o| selected == Some(list_row_id(o.row))).and_then(|o| d.choice_reason(o.row, o.at));
@@ -2580,9 +2702,19 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
         Some(r) => tr_str(r).to_string(),
         None => selected.map_or_else(String::new, |id| note_of(list, id, d)),
     };
+    // A tile too narrow for its whole name gives it before the note.
+    let tile_room = (lb.width - crate::settings_view::TILE_GAP * d.columns.saturating_sub(1) as f32) / d.columns.max(1) as f32 - 20.0;
+    let cut_name = selected.filter(|_| d.columns > 1).and_then(|id| match id {
+        RowId::Setting(i) => list.get(i).map(|s| on_page(s.label)),
+        RowId::Control(c) => Some(on_page(control_line(d, c).0)),
+        RowId::Heading(_) | RowId::Group => None,
+    });
+    let note = match cut_name.filter(|name| f.entry.font.width(name) > tile_room) {
+        Some(name) => format!("{name}: {note}"),
+        None => note,
+    };
     root.spawn((SwitchNote, Text::new(note.clone()), Node { display: Display::None, ..default() }));
-    let shown = (entries.len() - first.min(entries.len())).min(lines) as f32;
-    let note_top = top + shown * OPTION_ROW + NOTE_GAP;
+    let note_top = top + used as f32 * OPTION_ROW + NOTE_GAP;
     let selected_key = selected.and_then(|id| match id { RowId::Setting(i) => list.get(i), _ => None }).map(|s| s.key);
     let appearance_row = selected_key.is_some_and(crate::dialogue_touch::appearance::is_row);
     // The crosshair's rows show their preview the same way (`crate::reticle::look`, #6663).
@@ -2618,13 +2750,12 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
     }
     // The open dropdown over the rows under its own (over those above near the bottom).
     let Some((o, names)) = d.dropdown.and_then(|o| Some((o, d.list(o.row)?.0))) else { return };
-    let Some(n) = drawn.clone().position(|k| entries[k] == ViewEntry::Row(list_row_id(o.row))) else { return };
+    let Some((drop_left, row_top, row_h)) = drop_at else { return };
     let shown = names.len().min(DROP_ROWS);
     let h = shown as f32 * DROP_ITEM + 2.0 * LINE;
-    let row_top = top + n as f32 * OPTION_ROW;
-    let y = if row_top + OPTION_ROW + h > page_h() - 10.0 { (row_top - h).max(10.0) } else { row_top + OPTION_ROW };
+    let y = if row_top + row_h + h > page_h() - 10.0 { (row_top - h).max(10.0) } else { row_top + row_h };
     let (line, _) = highlight_colors();
-    root.spawn((touch::Surface::Choices, Node { border: UiRect::all(u(LINE)), ..from_middle(left + lb.row().list_left(), y, LIST_WIDTH, h) }, BorderColor::all(line), BackgroundColor(Color::BLACK), GlobalZIndex(111))).with_children(|b| {
+    root.spawn((touch::Surface::Choices, Node { border: UiRect::all(u(LINE)), ..from_middle(drop_left, y, LIST_WIDTH, h) }, BorderColor::all(line), BackgroundColor(Color::BLACK), GlobalZIndex(111))).with_children(|b| {
         for (k, name) in names.iter().enumerate().skip(o.first).take(shown) {
             let name = fit_text(|t| f.entry.font.width(t), &on_page(d.choice_words(o.row, k, name)), LIST_WIDTH - 2.0 * LINE - 2.0 * VALUE_PAD);
             let name = name.as_str();
@@ -2768,99 +2899,175 @@ fn heading_links(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, glyphs
 /// round it when chosen. The one drawing of a row wherever it is listed.
 #[allow(clippy::too_many_arguments)]
 fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], id: RowId, on: bool, lb: ListBox, y: f32, glyphs: &crate::pad::PadGlyphs) {
-    let f = &look.faces;
+    // A heading is drawn by `heading_line`.
+    if matches!(id, RowId::Heading(_)) || matches!(id, RowId::Setting(i) if i >= list.len()) {
+        return;
+    }
     let x = lb.row();
-    let width = |t: &str| f.entry.font.width(t);
-    let parts = |kind| row_parts(x, kind);
     let node = boxed(from_middle(lb.left, y, lb.width, OPTION_ROW), on);
+    root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| row_body(r, d, look, list, id, &|kind| row_parts(x, kind), true, glyphs));
+}
+
+/// What a row holds, laid out by `parts`: its value or control, and with `label` its name
+/// beside it. The list's lines and the tiles are both drawn by it.
+#[allow(clippy::too_many_arguments)]
+fn row_body(r: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], id: RowId, parts: &dyn Fn(ValueKind) -> RowParts, label: bool, glyphs: &crate::pad::PadGlyphs) {
+    let f = &look.faces;
+    let width = |t: &str| f.entry.font.width(t);
+    let name_line = |r: &mut ChildSpawnerCommands, name: &str, parts: &RowParts, shade: Color| {
+        if label {
+            sm_text(r, &f.entry, &fit_text(width, name, parts.label_room()), parts.label.0, BASE + 2.0, shade);
+        }
+    };
     match id {
         RowId::Setting(i) => {
             let Some(s) = list.get(i) else { return };
             let v = d.states.get(i).copied().unwrap_or(0.0);
             let disabled = d.disabled.get(i).copied().flatten();
-            let label = on_page(s.label);
-            let label = label.as_str();
-            let label_shade = color(if disabled.is_some() { Shade::Dim } else { Shade::Bright });
-            root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
-                // A greyed row (it cannot apply now) shows its value dim; why is the note's
-                // [design: the menu overhaul]. The aids read the reason as its state.
-                let value_shade = if disabled.is_some() { Shade::Dim } else { Shade::Bright };
-                if let Some(reason) = disabled {
-                    r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
-                }
-                if let Some(slider) = &s.slider {
-                    let value = slider.text(v);
-                    let parts = parts(ValueKind::Slider(width(tr_str(&value))));
-                    sm_text(r, &f.entry, &fit_text(width, label, parts.label_room()), parts.label.0, BASE + 2.0, label_shade);
-                    slider_row(r, look, &parts, id, v, &value, value_shade, disabled.is_none(), d.touch);
-                    return;
-                }
-                if let Some((_, chosen)) = d.list(i) {
-                    let shown = d.chosen_words(i, chosen);
-                    let parts = parts(ValueKind::List(width(tr_str(shown.0))));
-                    sm_text(r, &f.entry, &fit_text(width, label, parts.label_room()), parts.label.0, BASE + 2.0, label_shade);
-                    list_row(r, look, &parts, id, chosen, (shown.0, shown.1 || disabled.is_some()), d.dropdown.is_some_and(|o| o.row == i), disabled.is_none());
-                    return;
-                }
-                let value = tr(if v > 0.5 { ON } else { OFF });
-                if disabled.is_none() {
-                    r.spawn((SwitchState(id), Text::new(value), Node { display: Display::None, ..default() }));
-                }
-                let parts = parts(ValueKind::Centred(width(value)));
-                let (label, value) = fit_row(width, &parts, label, value);
-                sm_text(r, &f.entry, &label, parts.label.0, BASE + 2.0, label_shade);
-                sm_text(r, &f.entry, &value, parts.text_x(width(&value)), BASE + 2.0, color(value_shade));
-            });
+            let name = on_page(s.label);
+            let name_shade = color(if disabled.is_some() { Shade::Dim } else { Shade::Bright });
+            // A greyed row (it cannot apply now) shows its value dim; why is the note's
+            // [design: the menu overhaul]. The aids read the reason as its state.
+            let value_shade = if disabled.is_some() { Shade::Dim } else { Shade::Bright };
+            if let Some(reason) = disabled {
+                r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
+            }
+            if let Some(slider) = &s.slider {
+                let value = slider.text(v);
+                let parts = parts(ValueKind::Slider(width(tr_str(&value))));
+                name_line(r, &name, &parts, name_shade);
+                slider_row(r, look, &parts, id, v, &value, value_shade, disabled.is_none(), d.touch);
+                return;
+            }
+            if let Some((_, chosen)) = d.list(i) {
+                let shown = d.chosen_words(i, chosen);
+                let parts = parts(ValueKind::List(width(tr_str(shown.0))));
+                name_line(r, &name, &parts, name_shade);
+                list_row(r, look, &parts, id, chosen, (shown.0, shown.1 || disabled.is_some()), d.dropdown.is_some_and(|o| o.row == i), disabled.is_none());
+                return;
+            }
+            let value = tr(if v > 0.5 { ON } else { OFF });
+            if disabled.is_none() {
+                r.spawn((SwitchState(id), Text::new(value), Node { display: Display::None, ..default() }));
+            }
+            let parts = parts(ValueKind::Centred(width(value)));
+            name_line(r, &name, &parts, name_shade);
+            let value = fit_text(width, value, parts.text_room());
+            sm_text(r, &f.entry, &value, parts.text_x(width(&value)), BASE + 2.0, color(value_shade));
         }
         RowId::Control(c) => {
             let (name, value) = control_line(d, c);
             let name = on_page(name);
-            let name = name.as_str();
-            root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
-                if let ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) = c {
-                    let m = match c {
-                        ControlRow::Vertical(_) => d.vertical,
-                        ControlRow::AimSensitivity(_) => d.aim,
-                        _ => d.sensitivity,
-                    };
-                    let parts = parts(ValueKind::Slider(width(tr_str(&value))));
-                    sm_text(r, &f.entry, &fit_text(width, name, parts.label_room()), parts.label.0, BASE + 2.0, color(Shade::Bright));
-                    slider_row(r, look, &parts, id, crate::bindings::sensitivity_part(m), &value, Shade::Bright, true, d.touch);
-                    return;
-                }
-                let vw = crate::pad::button_width(&f.entry, &value, glyphs);
-                let parts = parts(ValueKind::Binding(vw));
-                // Draw unavailable bindings dim; the state below retains the reason.
-                let greyed = d.control_greyed(c);
-                let shade = color(if greyed.is_some() { Shade::Dim } else { Shade::Bright });
-                sm_text(r, &f.entry, &fit_text(width, name, parts.label_room()), parts.label.0, BASE + 2.0, shade);
-                // The full words stay in the state the aids read; what is drawn is cut to the
-                // row (a button's picture is narrow and always fits).
-                let state = greyed.map_or_else(|| value.clone(), |why| tr(why).to_string());
-                r.spawn((SwitchState(id), Text::new(state), Node { display: Display::None, ..default() }));
-                let (shown, sw) = if vw > parts.text_room() + 0.01 {
-                    let cut = fit_text(width, &value, parts.text_room());
-                    let w = width(&cut);
-                    (cut, w)
-                } else {
-                    (value.clone(), vw)
+            if let ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) = c {
+                let m = match c {
+                    ControlRow::Vertical(_) => d.vertical,
+                    ControlRow::AimSensitivity(_) => d.aim,
+                    _ => d.sensitivity,
                 };
-                crate::pad::set_button(r, &f.entry, &shown, parts.text_x(sw), BASE + 2.0, shade, glyphs);
-            });
+                let parts = parts(ValueKind::Slider(width(tr_str(&value))));
+                name_line(r, &name, &parts, color(Shade::Bright));
+                slider_row(r, look, &parts, id, crate::bindings::sensitivity_part(m), &value, Shade::Bright, true, d.touch);
+                return;
+            }
+            let vw = crate::pad::button_width(&f.entry, &value, glyphs);
+            let parts = parts(ValueKind::Binding(vw));
+            // Draw unavailable bindings dim; the state below retains the reason.
+            let greyed = d.control_greyed(c);
+            let shade = color(if greyed.is_some() { Shade::Dim } else { Shade::Bright });
+            name_line(r, &name, &parts, shade);
+            // The full words stay in the state the aids read; what is drawn is cut to the
+            // row (a button's picture is narrow and always fits).
+            let state = greyed.map_or_else(|| value.clone(), |why| tr(why).to_string());
+            r.spawn((SwitchState(id), Text::new(state), Node { display: Display::None, ..default() }));
+            let (shown, sw) = if vw > parts.text_room() + 0.01 {
+                let cut = fit_text(width, &value, parts.text_room());
+                let w = width(&cut);
+                (cut, w)
+            } else {
+                (value.clone(), vw)
+            };
+            crate::pad::set_button(r, &f.entry, &shown, parts.text_x(sw), BASE + 2.0, shade, glyphs);
         }
         // The Tweaks tab's Category row: the group shown, in a list's box; Enter, Left and
         // Right step to the next or the one before [design: owner 2026-11-15].
         RowId::Group => {
             let group = d.group.unwrap_or("");
-            root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
-                let parts = parts(ValueKind::List(width(tr(group))));
-                sm_text(r, &f.entry, &fit_text(width, &on_page(GROUP_ROW), parts.label_room()), parts.label.0, BASE + 2.0, color(Shade::Bright));
-                list_row(r, look, &parts, id, group, (group, false), d.dropdown.is_some_and(|o| o.row == GROUP_LIST), true);
-            });
+            let parts = parts(ValueKind::List(width(tr(group))));
+            name_line(r, &on_page(GROUP_ROW), &parts, color(Shade::Bright));
+            list_row(r, look, &parts, id, group, (group, false), d.dropdown.is_some_and(|o| o.row == GROUP_LIST), true);
         }
-        // Drawn by `heading_line`.
         RowId::Heading(_) => {}
     }
+}
+
+/// A tile's height (two of the list's rows less the gap under it), the room at its sides,
+/// and the top of its control under its name and note.
+const TILE_H: f32 = crate::settings_view::TILE_UNITS as f32 * OPTION_ROW - crate::settings_view::TILE_GAP;
+const TILE_PAD: f32 = 8.0;
+const TILE_CONTROL_TOP: f32 = 48.0;
+/// What a chosen slider's tile says in place of its note, and while it is being changed
+/// (the keys' words, then a controller's).
+const ADJUST_HINT: [&str; 2] = ["Enter to change", "A to change"];
+const ADJUSTING_NOTE: [&str; 2] = ["Left/Right, then Enter", "Left/Right, then A or B"];
+
+/// The parts of a tile's control line, `w` wide ([`RowParts`]): its value across the tile, a
+/// slider's meter between its arrows with the number at the right.
+fn tile_parts(w: f32, kind: ValueKind) -> RowParts {
+    let (left, right) = (TILE_PAD, (w - TILE_PAD).max(TILE_PAD));
+    let label = (10.0, (w - 10.0).max(10.0));
+    let mut parts = RowParts { label, value: (left, right), text: (left, right), centre: w / 2.0, meter: (left, 0.0), right_arrow: right };
+    match kind {
+        ValueKind::Slider(vw) => {
+            let readout = vw.max(READOUT_W).min((right - left) / 2.0);
+            parts.text = (right - readout, right);
+            parts.centre = right - vw / 2.0;
+            parts.right_arrow = parts.text.0 - READOUT_GAP - METER_ARROW.x;
+            let meter_left = left + METER_ARROW.x + METER_GAP;
+            parts.meter = (meter_left, (parts.right_arrow - METER_GAP - meter_left).max(0.0));
+        }
+        ValueKind::List(_) => {
+            parts.text = (left + VALUE_PAD, right - LIST_ARROW_STRIP - VALUE_PAD);
+            parts.centre = (left + right - LIST_ARROW_STRIP) / 2.0;
+        }
+        ValueKind::Centred(_) | ValueKind::Binding(_) => {}
+    }
+    parts
+}
+
+/// A setting's or a control's tile on the tiled page: its name, a line of its note, its
+/// value or control under them, a faint frame round it and the box when chosen.
+#[allow(clippy::too_many_arguments)]
+fn tile_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], id: RowId, on: bool, x: f32, y: f32, w: f32, glyphs: &crate::pad::PadGlyphs) {
+    let f = &look.faces;
+    let (name, greyed, meter) = match id {
+        RowId::Setting(i) => {
+            let Some(s) = list.get(i) else { return };
+            (on_page(s.label), d.disabled.get(i).copied().flatten().is_some(), s.slider.is_some())
+        }
+        RowId::Control(c) => (on_page(control_line(d, c).0), d.control_greyed(c).is_some(), steps_a_number(c)),
+        RowId::Heading(_) | RowId::Group => return,
+    };
+    let adjusting = d.adjusting == Some(id);
+    let pad = usize::from(d.device.1);
+    let note = if adjusting {
+        tr(ADJUSTING_NOTE[pad]).to_string()
+    } else if on && meter && !greyed {
+        tr(ADJUST_HINT[pad]).to_string()
+    } else {
+        row_note(list, id, d)
+    };
+    let shade = color(if greyed { Shade::Dim } else { Shade::Bright });
+    let frame = if adjusting { color(Shade::Bright) } else { color(Shade::Dim).with_alpha(0.35) };
+    let node = boxed(from_middle(x, y, w, TILE_H), on);
+    root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
+        r.spawn((at(0.0, 0.0, w, TILE_H), Pickable::IGNORE)).with_children(|c| crate::menu_shapes::framed(c, frame, Color::NONE, LINE));
+        let name = fit_text(|t| f.entry.font.width(t), &name, w - 20.0);
+        sm_text(r, &f.entry, &name, 10.0, 28.0, shade);
+        let note = fit_text(|t| f.small.font.width(t), &note, w - 20.0);
+        let note_shade = color(if adjusting { Shade::Bright } else { Shade::Dim });
+        sm_text(r, &f.small, &note, 10.0, 48.0, note_shade);
+        r.spawn((at(0.0, TILE_CONTROL_TOP, w, OPTION_ROW), Pickable::IGNORE)).with_children(|c| row_body(c, d, look, list, id, &|kind| tile_parts(w, kind), false, glyphs));
+    });
 }
 
 /// A Controls row's label and value, on the device in use.
@@ -2902,43 +3109,47 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
         RowId::Heading(_) => return tr(HEADING_NOTE).to_string(),
         RowId::Group => return tr(GROUP_NOTE).to_string(),
     };
+    // On a tile Left and Right move on until Enter or A [design: the tiled page].
+    let tiled = d.columns > 1;
+    let meter_keys = if tiled { "Enter or A, then Left/Right (or click the meter)" } else { "Left/Right or a click on the meter" };
+    let step_keys = if tiled { "Enter or A, then Left/Right" } else { "Left/Right or A" };
     match c {
         ControlRow::AutomaticInput => tr(AUTOMATIC_INPUT_NOTE).to_string(),
         ControlRow::Invert => format!("Enter or a click: look up and down the other way round (the mouse and the right stick). Kept as \"{INVERT_ROW}\" in [Controls]."),
         ControlRow::Sensitivity(_) if controller => format!(
-            "Left/Right or a click on the meter: how fast the right stick turns the view, {} to {} of the game's. Kept as \"Stick Sensitivity\" in [Controller].",
+            "{meter_keys}: how fast the right stick turns the view, {} to {} of the game's. Kept as \"Stick Sensitivity\" in [Controller].",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Sensitivity(_) => format!(
-            "Left/Right or a click on the meter: how far the view turns as the mouse moves, {} to {} of the game's. Kept as \"Mouse Sensitivity\" in [Controls].",
+            "{meter_keys}: how far the view turns as the mouse moves, {} to {} of the game's. Kept as \"Mouse Sensitivity\" in [Controls].",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Vertical(_) if controller => format!(
-            "Left/Right or a click on the meter: how fast the right stick turns the view up and down, as a part of left and right ({} to {}).",
+            "{meter_keys}: how fast the right stick turns the view up and down, as a part of left and right ({} to {}).",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Vertical(_) => format!(
-            "Left/Right or a click on the meter: how far the view turns up and down as the mouse moves, as a part of left and right ({} to {}).",
+            "{meter_keys}: how far the view turns up and down as the mouse moves, as a part of left and right ({} to {}).",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::AimSensitivity(_) if controller => format!(
-            "Left/Right or a click on the meter: how fast the right stick turns the view while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
+            "{meter_keys}: how fast the right stick turns the view while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::AimSensitivity(_) => format!(
-            "Left/Right or a click on the meter: how far the view turns as the mouse moves while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
+            "{meter_keys}: how far the view turns as the mouse moves while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Rumble => format!("A or a click: the controller shakes when you fire, take damage, land a hard fall or an explosion goes off near you. Kept as \"{RUMBLE_ROW}\" in [Controller]."),
-        ControlRow::HoldTime => "Left/Right or A: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller].".into(),
-        ControlRow::DoubleTap => "Left/Right or A: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller].".into(),
-        ControlRow::ComboWindow => "Left/Right or A: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller].".into(),
+        ControlRow::HoldTime => format!("{step_keys}: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller]."),
+        ControlRow::DoubleTap => format!("{step_keys}: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller]."),
+        ControlRow::ComboWindow => format!("{step_keys}: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller]."),
         ControlRow::Device => format!("Enter or a click: work the controls with the keyboard and mouse or with a controller. Kept as \"{DEVICE_ROW}\" in [Controls] of NVForever.ini."),
         ControlRow::Binding(c, _) if d.listening == Some(c) && controller => format!("Press, hold or double-tap a button for {}, or hold one and press another for a combo. Start cancels.", label(c)),
         ControlRow::Binding(c, _) if d.listening == Some(c) => format!("Press the new key or mouse button for {}. Esc cancels.", label(c)),
@@ -3833,6 +4044,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, view: &mut Paus
 /// Show what `scope` lists on its first row (the scope's window from its top when it is
 /// another than the one shown).
 fn show_scope(page: &mut Page, view: &mut PauseView, scope: SettingsScope) {
+    view.adjusting = None;
     if view.scope != scope || !matches!(*page, Page::Settings { .. }) {
         view.scroll = 0;
     }
@@ -3972,6 +4184,9 @@ pub const TAB_KEY: &str = "SettingsTab";
 /// "collapsing stays however the user left it"].
 pub const FOLDING_KEY: &str = "SettingsCategories";
 pub const GROUP_KEY: &str = "SettingsTweaksCategory";
+/// `List` for the settings page as a list; anything else, or nothing, the tiled page
+/// ([`SettingsStyle`]).
+pub const STYLE_KEY: &str = "SettingsLayout";
 
 /// The settings page's tab kept across runs (Continue and a save's load start NVForever
 /// again): read once at start from `[UI] SettingsTab=` of the INI the settings page uses
@@ -4033,10 +4248,15 @@ fn write_ui(path: &Path, key: &str, value: &str) -> Result<(), String> {
 }
 
 /// Read the kept tab, the categories' state and the Tweaks group at start (module notes).
-fn read_settings_tab(file: Option<Res<crate::settings::SettingsFile>>, mut store: ResMut<SettingsTabStore>, view: Option<ResMut<PauseView>>) {
+fn read_settings_tab(file: Option<Res<crate::settings::SettingsFile>>, mut store: ResMut<SettingsTabStore>, view: Option<ResMut<PauseView>>, style: Option<ResMut<SettingsStyle>>) {
+    // Without a settings file (tests, unattended runs) the page stays a list.
     let Some(path) = file.and_then(|f| f.0.clone()) else { return };
     let text = std::fs::read_to_string(&path).ok();
     let get = |key: &str| text.as_deref().and_then(|t| fnv_install::ini_get(t, TAB_SECTION, key)).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(mut style) = style {
+        *style = if get(STYLE_KEY).is_some_and(|v| v.eq_ignore_ascii_case("List")) { SettingsStyle::List } else { SettingsStyle::Tiles };
+        info!("settings page: laid out as {:?}", *style);
+    }
     let tab = get(TAB_KEY);
     if let Some(t) = &tab {
         info!("settings page: [{TAB_SECTION}] {TAB_KEY}={t} read from {}", path.display());
@@ -4288,8 +4508,7 @@ fn log_layout(list: &[Setting], layout: &ResolvedLayout) {
 /// `inspect`: what the settings page lists and shows (module notes).
 fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entries: &[ViewEntry], rail: &[RailItem], controller: bool) {
     let lines = view.lines();
-    let first = view.scroll.min(entries.len().saturating_sub(lines));
-    let drawn = crate::settings_view::drawn_slots(entries, first, lines);
+    let drawn = drawn_entries(entries, view.scroll, lines, view.columns);
     let focus = match view.focus {
         SettingsFocus::Rows => "rows".to_string(),
         SettingsFocus::Rail(r) => format!("rail ({})", r.name()),
@@ -4386,7 +4605,7 @@ fn choose(
     use crate::settings_view as sv;
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
     // Held for the intro film, which takes the keys (`crate::intro`).
-    if !paused.0 || intro.is_some_and(|i| i.is_playing()) {
+    if !paused.0 || intro.is_some_and(|i| i.holds_game()) {
         return;
     }
     // The lobby screen over it takes the keys (`crate::lobby`).
@@ -4898,7 +5117,7 @@ fn choose(
     // takes a press.
     let load_first = view.scroll.min(menu.list.saves.len().saturating_sub(LOAD_WINDOW.shown));
     let save_first = view.scroll.min((1 + menu.list.saves.len()).saturating_sub(LOAD_WINDOW.shown));
-    let drawn = sv::drawn_slots(&rows, view.scroll.min(rows.len().saturating_sub(lines)), lines);
+    let drawn = drawn_entries(&rows, view.scroll, lines, view.columns);
     let on_settings = matches!(*page, Page::Settings { .. });
     let on_save = matches!(*page, Page::Save { .. });
     let load_selection_before = if let Page::Load { selected } = *page { Some(selected) } else { None };
@@ -4929,7 +5148,7 @@ fn choose(
             }
             (PointerState::Pressed, PauseButton::ScrollTrack, _) => view.bar_dragging = true,
             (PointerState::Pressed, ..) => clicked = Some(*b),
-            (PointerState::Hovered, PauseButton::Row(id), Page::Settings { selected }) if moved => {
+            (PointerState::Hovered, PauseButton::Row(id), Page::Settings { selected }) if moved && view.dragging.is_none() => {
                 *selected = Some(*id);
                 view.focus = SettingsFocus::Rows;
             }
@@ -5241,6 +5460,8 @@ fn choose(
                 take = Some(Entry::Photo);
             } else if act("mods") && mods {
                 take = Some(Entry::Mods);
+            } else if act("mod-list") {
+                take = Some(Entry::ModList);
             } else if act("help") && entries.contains(&Entry::Help) {
                 take = Some(Entry::Help);
             } else if act("coop") && entries.contains(&Entry::Coop) {
@@ -5334,6 +5555,28 @@ fn choose(
                         commands.queue(request_resume);
                     }
                 }
+                Some(Entry::ModList) => {
+                    info!("pause menu: mod list");
+                    commands.queue(|w: &mut World| {
+                        if let Some(mut m) = w.get_resource_mut::<crate::mod_list::ModList>() {
+                            m.open_asked = true;
+                        }
+                    });
+                    if !resume.pending() {
+                        commands.queue(request_resume);
+                    }
+                }
+                Some(Entry::BugLog) => {
+                    info!("pause menu: bug log");
+                    commands.queue(|w: &mut World| {
+                        if let Some(mut m) = w.get_resource_mut::<crate::bug_log::BugLog>() {
+                            m.open_asked = true;
+                        }
+                    });
+                    if !resume.pending() {
+                        commands.queue(request_resume);
+                    }
+                }
                 Some(Entry::Continue) if !resume.pending() => {
                     commands.queue(request_resume);
                 }
@@ -5403,7 +5646,14 @@ fn choose(
             // the text to the results, Esc closes (what came after it is dropped). An Enter
             // alone on the results is the results' own (it acts on the row).
             let typing = view.focus == SettingsFocus::SearchText;
-            if in_search && clicked.is_none() && (typing || typed.iter().any(|k| *k != SearchKey::Enter)) && !typed.is_empty() {
+            // A slider being changed on the tiled page: Esc, Backspace and B only stop
+            // changing it [design: the tiled page].
+            let adjusting = view.columns > 1 && view.adjusting.is_some() && view.adjusting == sel;
+            if adjusting && view.focus == SettingsFocus::Rows && clicked.is_none() && (pressed.any([KeyCode::Escape, KeyCode::Backspace]) || act("back")) {
+                view.adjusting = None;
+                sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Back });
+                handled = true;
+            } else if in_search && clicked.is_none() && (typing || typed.iter().any(|k| *k != SearchKey::Enter)) && !typed.is_empty() {
                 let mut edited = false;
                 for k in typed {
                     match k {
@@ -5536,7 +5786,13 @@ fn choose(
                     }
                     SettingsFocus::SearchText => {}
                     SettingsFocus::Rows => {
-                        let letters = !in_search && sel.is_some_and(|id| takes_letters(&settings, id));
+                        // On the tiled page Left and Right move between tiles, but on a
+                        // heading, the Category row and a slider being changed.
+                        let grid = view.columns > 1;
+                        let moves = grid && !adjusting && sel.is_some_and(|id| !matches!(id, RowId::Heading(_) | RowId::Group));
+                        let letters = !in_search && (moves || sel.is_some_and(|id| takes_letters(&settings, id)));
+                        let left = pressed.just(KeyCode::ArrowLeft) || (letters && pressed.just(KeyCode::KeyA));
+                        let right = pressed.just(KeyCode::ArrowRight) || (letters && pressed.just(KeyCode::KeyD));
                         if pressed.any(up.iter().copied()) || act("up") {
                             row_step = Some(-1);
                         } else if pressed.any(down.iter().copied()) || act("down") {
@@ -5546,11 +5802,27 @@ fn choose(
                         } else if pressed.just(KeyCode::PageDown) {
                             heading = Some(1);
                         } else if pressed.any(take_keys.iter().copied()) || act("pick") {
-                            row_act = sel.map(|id| (id, RowAction::Activate));
-                        } else if pressed.just(KeyCode::ArrowLeft) || (letters && pressed.just(KeyCode::KeyA)) {
-                            row_act = sel.map(|id| (id, RowAction::Step(-1)));
-                        } else if pressed.just(KeyCode::ArrowRight) || (letters && pressed.just(KeyCode::KeyD)) {
-                            row_act = sel.map(|id| (id, RowAction::Step(1)));
+                            match sel {
+                                // A slider's tile takes Left and Right only while it is
+                                // being changed.
+                                Some(id) if grid && is_meter(&settings, id) && !matches!(id, RowId::Setting(i) if view_disabled(&view, i)) => {
+                                    view.adjusting = (!adjusting).then_some(id);
+                                    sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
+                                }
+                                _ => row_act = sel.map(|id| (id, RowAction::Activate)),
+                            }
+                        } else if left || right {
+                            let step: i32 = if left { -1 } else { 1 };
+                            match sel {
+                                Some(id) if moves => {
+                                    let lines = sv::grid_lines(&rows, view.columns);
+                                    if let Some(to) = sv::grid_horizontal(&rows, &lines, id, step).filter(|to| *to != id) {
+                                        sel = Some(to);
+                                        view.column = (sel, sv::grid_at(&rows, &lines, to).map_or(0, |(_, at)| at));
+                                    }
+                                }
+                                _ => row_act = sel.map(|id| (id, RowAction::Step(step))),
+                            }
                         } else if pressed.just(KeyCode::Delete) {
                             row_act = sel.map(|id| (id, RowAction::Clear));
                         }
@@ -5593,7 +5865,15 @@ fn choose(
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
                 }
                 if let Some(step) = row_step {
-                    sel = sv::step_selectable(&rows, sel, step);
+                    if view.columns > 1 {
+                        let lines = sv::grid_lines(&rows, view.columns);
+                        let wanted = if view.column.0 == sel { view.column.1 } else { 0 };
+                        let column = sv::grid_column(&rows, &lines, sel, wanted);
+                        sel = sv::grid_vertical(&rows, &lines, sel, step, column);
+                        view.column = (sel, column);
+                    } else {
+                        sel = sv::step_selectable(&rows, sel, step);
+                    }
                 }
                 if let Some(step) = heading {
                     if let Some((id, p)) = sv::step_heading(&rows, sel, step) {
@@ -5649,6 +5929,7 @@ fn choose(
                 _ => {}
             }
             if leave {
+                view.adjusting = None;
                 info!("pause menu: settings left, back to the column");
             }
             *page = if leave { Page::Main } else { Page::Settings { selected: sel } };
@@ -5799,8 +6080,13 @@ fn choose(
     // arrows and its marker move it, and the choice with it where it would leave the
     // window; else the window follows the choice (the keys'; the pointer takes only rows in
     // the window, so it never moves it).
+    // The tiled page's window is counted in its lines.
+    let grid = (matches!(*page, Page::Settings { .. }) && view.columns > 1).then(|| sv::grid_lines(&rows, view.columns));
     let window = match *page {
-        Page::Settings { .. } => Some((rows.len(), settings_window(lines))),
+        Page::Settings { .. } => Some(match &grid {
+            Some(g) => (g.len(), grid_scroll_window(g, lines)),
+            None => (rows.len(), settings_window(lines)),
+        }),
         Page::Save { .. } if view.overwrite_ask.is_none() => Some((1 + menu.list.saves.len(), LOAD_WINDOW)),
         Page::Save { selected } => {
             view.scroll = crate::menu::model::keep_in_view(view.scroll, selected, 1 + menu.list.saves.len(), LOAD_ROWS);
@@ -5853,12 +6139,23 @@ fn choose(
         }
         match &mut *page {
             Page::Settings { selected } if scrolled => {
-                first = sv::land(&rows, first, by, w.shown);
-                *selected = sv::clamp_into_window(&rows, first, *selected, w.shown);
+                match &grid {
+                    Some(g) => {
+                        let column = sv::grid_column(&rows, g, *selected, 0);
+                        *selected = sv::grid_clamp(&rows, g, first, *selected, lines, column);
+                    }
+                    None => {
+                        first = sv::land(&rows, first, by, w.shown);
+                        *selected = sv::clamp_into_window(&rows, first, *selected, w.shown);
+                    }
+                }
                 view.followed = *selected;
             }
             Page::Settings { selected } => {
-                first = sv::window_first(&rows, first, *selected, view.followed, w.shown);
+                first = match &grid {
+                    Some(g) => sv::grid_first(&rows, g, first, *selected, view.followed, lines),
+                    None => sv::window_first(&rows, first, *selected, view.followed, w.shown),
+                };
                 view.followed = *selected;
             }
             Page::Save { selected } | Page::Load { selected } if scrolled => *selected = (*selected).clamp(first, (first + w.shown).min(n) - 1),
@@ -6084,7 +6381,7 @@ fn settings_rail(layout: &ResolvedLayout, code_mods_present: bool, scope: Settin
     rail
 }
 
-fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) -> (Option<RowId>, Vec<ViewEntry>, Vec<RailItem>) {
+fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>, view_w: u32) -> (Option<RowId>, Vec<ViewEntry>, Vec<RailItem>) {
     use crate::settings_view as sv;
     let vis = Visibility::of_world(world);
     if !world.contains_resource::<SettingsLayout>() {
@@ -6118,9 +6415,28 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     }
     view.set_lines(settings_scale);
     let lines = view.lines();
+    let columns = columns_now(world, view_w, &rail);
+    let mut view = world.resource_mut::<PauseView>();
+    if view.columns.max(1) != columns {
+        // The scroll counts other lines now.
+        view.scroll = 0;
+        view.followed = None;
+        info!("pause menu: settings page of {columns} column(s)");
+    }
+    view.columns = columns;
+    if view.adjusting.is_some() && (view.adjusting != sel || view.focus != SettingsFocus::Rows) {
+        view.adjusting = None;
+    }
     let at = sel.and_then(|id| sv::slot_of(&entries, id));
-    let first = view.scroll.min(entries.len().saturating_sub(lines));
-    view.scroll = if at.is_some_and(|k| !sv::drawn_slots(&entries, first, lines).contains(&k)) { sv::follow(&entries, first, at, lines) } else { first };
+    if columns > 1 {
+        let grid = sv::grid_lines(&entries, columns);
+        let first = view.scroll.min(sv::grid_last_first(&grid, lines));
+        let hidden = at.is_some_and(|k| !drawn_entries(&entries, first, lines, columns).contains(&k));
+        view.scroll = if hidden { sv::grid_first(&entries, &grid, first, sel, None, lines) } else { first };
+    } else {
+        let first = view.scroll.min(entries.len().saturating_sub(lines));
+        view.scroll = if at.is_some_and(|k| !sv::drawn_slots(&entries, first, lines).contains(&k)) { sv::follow(&entries, first, at, lines) } else { first };
+    }
     if view.dropdown.is_some_and(|o| sv::slot_of(&entries, list_row_id(o.row)).is_none()) {
         view.dropdown = None;
     }
@@ -6137,6 +6453,18 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
         *world.resource_mut::<Page>() = Page::Settings { selected: sel };
     }
     (sel, entries, rail)
+}
+
+/// The tiles side by side the settings page has room for now: 1 (the list) with the list
+/// chosen, under touch, without the page's faces yet or in a narrow view.
+fn columns_now(world: &World, view_w: u32, rail: &[RailItem]) -> usize {
+    if world.get_resource::<SettingsStyle>().copied().unwrap_or_default() != SettingsStyle::Tiles || world.get_resource::<SettingsTouch>().is_some_and(|t| t.enabled()) {
+        return 1;
+    }
+    // Faces being loaded again (another language or font): keep the layout as it is.
+    let Some(look) = world.get_resource::<PauseLook>() else { return world.get_resource::<PauseView>().map_or(1, |v| v.columns.max(1)) };
+    let controller = world.get_resource::<crate::bindings::Bindings>().is_some_and(|b| b.device == crate::bindings::InputDevice::Controller);
+    crate::settings_view::grid_columns(ListBox::of(view_w as f32, rail_width(&look.faces, rail, controller)).width)
 }
 
 /// What the page shows now.
@@ -6167,7 +6495,7 @@ fn drawn_now(world: &mut World) -> Drawn {
     }
     let (page, lines, rail) = match *world.resource::<Page>() {
         Page::Settings { selected } => {
-            let (sel, lines, rail) = settings_now(world, &list, selected);
+            let (sel, lines, rail) = settings_now(world, &list, selected, view_w);
             (Page::Settings { selected: sel }, lines, rail)
         }
         page => (page, Vec::new(), Vec::new()),
@@ -6330,6 +6658,8 @@ fn drawn_now(world: &mut World) -> Drawn {
         report: report_shown.then_some(view.report_hover),
         headings,
         group,
+        columns: if matches!(page, Page::Settings { .. }) { view.columns } else { 0 },
+        adjusting: view.adjusting.filter(|_| matches!(page, Page::Settings { .. })),
     }
 }
 
@@ -6507,7 +6837,7 @@ fn log_list_box(view: &mut PauseView, lb: ListBox, view_w: u32) {
 /// Draw the page again when what it shows changed.
 fn draw(world: &mut World) {
     // A film holds the game as the pause menu does (`crate::intro`) but shows no page.
-    if !world.resource::<Paused>().0 || world.get_resource::<crate::intro::Intro>().is_some_and(|i| i.is_playing()) {
+    if !world.resource::<Paused>().0 || world.get_resource::<crate::intro::Intro>().is_some_and(|i| i.holds_game()) {
         return;
     }
     let now = drawn_now(world);
@@ -6557,6 +6887,7 @@ fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Pa
     view.delete_ask = None;
     view.overwrite_ask = None;
     view.dragging = None;
+    view.adjusting = None;
     view.bar_dragging = false;
     view.scroll = 0;
     view.followed = None;
@@ -6678,7 +7009,7 @@ mod tests {
     #[test]
     fn the_console_entry_stands_where_help_was() {
         let labels: Vec<&str> = super::entries(true, false, true, true).iter().map(|e| e.label()).collect();
-        assert_eq!(labels, ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, "Quit"]);
+        assert_eq!(labels, ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
         assert!(!super::entries(false, false, false, false).contains(&Entry::Console));
     }
 
@@ -7791,16 +8122,16 @@ mod tests {
     #[test]
     fn the_mods_entry_stands_before_quit_only_when_a_mod_added_one() {
         let labels = |mods| entries(mods, false, false, true).iter().map(|e| e.label()).collect::<Vec<_>>();
-        assert_eq!(labels(false), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Quit"]);
-        assert_eq!(labels(true), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Mods", "Quit"]);
+        assert_eq!(labels(false), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Mod List", "Bug Log", "Quit"]);
+        assert_eq!(labels(true), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Mods", "Mod List", "Bug Log", "Quit"]);
         // The Co-op switch off: the column has nothing of co-op, and vanilla has no Help entry.
         let off: Vec<&str> = entries(false, false, false, false).iter().map(|e| e.label()).collect();
-        assert_eq!(off, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Quit"]);
+        assert_eq!(off, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Mod List", "Bug Log", "Quit"]);
         // Mod-installed Help overlay adds Help before Mods/Quit; Console tweak replaces Help.
         let with_help: Vec<&str> = entries(true, true, false, false).iter().map(|e| e.label()).collect();
-        assert_eq!(with_help, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Help", "Mods", "Quit"]);
+        assert_eq!(with_help, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Help", "Mods", "Mod List", "Bug Log", "Quit"]);
         let help_replaced: Vec<&str> = entries(true, true, true, false).iter().map(|e| e.label()).collect();
-        assert_eq!(help_replaced, ["Continue", "Save", "Load", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, "Quit"]);
+        assert_eq!(help_replaced, ["Continue", "Save", "Load", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
         assert!(Page::Mods.opened_by("Mods"));
         assert!(!Page::Mods.opened_by("Settings"));
         assert_eq!(Page::Mods.settings_row(), None);
@@ -8485,6 +8816,57 @@ mod tests {
         assert_eq!((view.folding.group.as_deref(), view.dropdown), (Some("Combat"), None));
         assert_eq!(view.drawn.as_ref().and_then(|d| d.group), Some("Combat"));
         assert_eq!(*app.world().resource::<Page>(), Page::Settings { selected: Some(RowId::Group) });
+    }
+
+    /// The tiled page: Left and Right move between tiles without changing them, a slider's
+    /// tile changes only after Enter, and Esc then only stops changing it.
+    #[test]
+    fn a_tile_moves_with_left_and_right_and_a_slider_changes_only_after_enter() {
+        let mut app = App::new();
+        app.init_resource::<Lamp>().init_resource::<Time>().init_resource::<PlayClock>().init_resource::<PauseAid>();
+        app.init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>();
+        app.insert_resource(NextState::<PlayState>::default()).init_resource::<PageRequest>().init_resource::<Listening>().init_resource::<SettingsLayout>().init_resource::<crate::graphics_resume::GraphicsResume>();
+        app.init_resource::<LoadList>().init_resource::<Assets<Image>>().init_resource::<crate::save::SaveConfig>().init_resource::<PauseStatus>();
+        app.init_resource::<crate::pad::PadGlyphs>().insert_resource(PauseLook::plain()).insert_resource(SettingsStyle::Tiles);
+        app.add_message::<AppExit>().add_message::<crate::ui_sounds::UiSound>().add_message::<crate::save::SaveRequest>().add_message::<crate::save::LoadRequest>().add_message::<MainMenuRequest>();
+        let slider = crate::settings::Slider { get: |w| w.resource::<Reach>().0, set: |w, v| w.resource_mut::<Reach>().0 = v, min: 0.1, step: 0.05, shown: None };
+        app.insert_resource(Reach(0.5));
+        add_setting(&mut app, Setting::slider("reach", "Test", "Reach", "How far.", slider));
+        add_setting(&mut app, Setting { key: "lamp", group: "Test", label: "Lamp", note: "A lamp.", switches: "", get: |w| w.resource::<Lamp>().0, set: |w, on| w.resource_mut::<Lamp>().0 = on, slider: None });
+        app.insert_resource(Paused(true)).insert_resource(Page::Settings { selected: Some(RowId::Setting(0)) }).init_resource::<PauseView>();
+        app.add_systems(Update, (choose, draw).chain());
+        app.update();
+        app.update();
+        let view = app.world().resource::<PauseView>();
+        assert!(view.columns > 1, "drawn as tiles: {}", view.columns);
+        assert_eq!(view.drawn.as_ref().map(|d| d.columns), Some(view.columns));
+        let tap = |app: &mut App, key| {
+            press_only(app, key);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            app.update();
+        };
+        let at = |app: &App| *app.world().resource::<Page>();
+        // Right moves to the next tile and changes nothing.
+        tap(&mut app, KeyCode::ArrowRight);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(1)) });
+        assert_eq!((app.world().resource::<Reach>().0, app.world().resource::<Lamp>().0), (0.5, false));
+        tap(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(0)) });
+        // Enter on the slider's tile: Right changes it now.
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(app.world().resource::<PauseView>().adjusting, Some(RowId::Setting(0)));
+        tap(&mut app, KeyCode::ArrowRight);
+        assert!((app.world().resource::<Reach>().0 - 0.55).abs() < 1e-4);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(0)) });
+        // Esc only stops changing it.
+        tap(&mut app, KeyCode::Escape);
+        assert_eq!(app.world().resource::<PauseView>().adjusting, None);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(0)) });
+        // Enter on a switch's tile flips it.
+        tap(&mut app, KeyCode::ArrowRight);
+        tap(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<Lamp>().0);
     }
 
     fn texts(app: &mut App) -> Vec<(String, Color)> {

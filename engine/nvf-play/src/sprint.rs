@@ -358,6 +358,10 @@ pub struct Sprint {
     from_sprint: bool,
     /// The heartbeat the sprint asks for now.
     heart: HeartPace,
+    /// A tap on the controller's Sprint button started a sprint that goes on with the button up:
+    /// it ends when a stop ends it, the stick lets go of forward, or another tap [design: Light,
+    /// 2026-12-05: L3 tap sprints, hold sneaks].
+    pub latched: bool,
 }
 
 impl Sprint {
@@ -526,10 +530,17 @@ pub fn update(
     // heartbeat may still beat.
     let ap = if god || !(control.sprint_held || sprint.sprinting || sprint.from_sprint) { None } else { player_ap(script.as_deref_mut(), sim.as_deref_mut()) };
     let in_water = phys.as_deref().and_then(|p| p.player.as_ref().map(|c| (p, c))).is_some_and(|(p, c)| c.swimming || p.world.water_surface_at(c.feet[0], c.feet[1]).is_some_and(|w| w - c.feet[2] > WATER_DEPTH));
+    if control.sprint_tap {
+        sprint.latched = !sprint.latched;
+    }
+    if !on || intent.forward <= 0.0 || control.sneak || intent.sneak {
+        sprint.latched = false;
+    }
+    let latched = sprint.latched;
     let step = sprint.update(SprintInput {
         dt: time.delta_secs(),
         on,
-        held: control.sprint_held,
+        held: control.sprint_held || latched,
         forward: intent.forward,
         right: intent.right,
         sneaking: control.sneak || intent.sneak,
@@ -549,6 +560,9 @@ pub fn update(
     let ap_text = |a: Option<Ap>| a.map_or("AP unlimited".to_string(), |a| format!("{:.0} of {:.0} AP", a.now.max(0.0), a.max));
     if step.started {
         info!("sprint: started, {} ({:.2} x the run, {:.1} AP a second)", ap_text(ap), tuning.speed, tuning.ap_per_second);
+    }
+    if step.ended.is_some() {
+        sprint.latched = false;
     }
     if let Some(why) = step.ended {
         let left = ap.map(|a| Ap { now: a.now - step.spend, max: a.max });

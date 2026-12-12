@@ -445,6 +445,7 @@ mod shared_table_tests {
         ("hardcore", "Gameplay"),
         ("lip-sync", "Gameplay"),
         ("true-iron-sights", "Gameplay"),
+        ("aim-down-sights", "Gameplay"),
         ("scope-3d", "Gameplay"),
         ("button-style", "Controller"),
         ("aim-assist", "Controller"),
@@ -537,12 +538,32 @@ mod shared_table_tests {
         ("eye-adaptation", "Graphics"),
         ("neon-glow", "Graphics"),
         ("sharpen", "Graphics"),
+        ("clarity", "Graphics"),
+        ("local-contrast", "Graphics"),
+        ("bump-detail", "Graphics"),
+        ("bloom-strength", "Graphics"),
+        ("sharpen-strength", "Graphics"),
+        ("clarity-strength", "Graphics"),
+        ("local-contrast-strength", "Graphics"),
+        ("bump-detail-strength", "Graphics"),
+        ("ambient-light", "Graphics"),
+        ("clarity-wide", "Graphics"),
+        ("depth-cues", "Graphics"),
+        ("ambient-light-strength", "Graphics"),
+        ("clarity-wide-strength", "Graphics"),
+        ("depth-cues-strength", "Graphics"),
+        ("whole-rework-look", "Graphics"),
+        ("colour-saturation", "Graphics"),
+        ("colour-contrast", "Graphics"),
+        ("colour-brightness", "Graphics"),
+        ("colour-warmth", "Graphics"),
         ("anisotropic", "Graphics"),
         ("authored-materials", "Graphics"),
         ("authored-reflections", "Graphics"),
         ("terrain-height-blend", "Graphics"),
         ("terrain-anti-tiling", "Graphics"),
         ("terrain-parallax", "Graphics"),
+        ("terrain-parallax-depth", "Graphics"),
         ("mesh-terrain-blend", "Graphics"),
         ("occlusion-culling", "Graphics"),
         ("full-detail", "Graphics"),
@@ -558,6 +579,9 @@ mod shared_table_tests {
         ("physical-pbr", "Graphics"),
         ("subsurface-scattering", "Graphics"),
         ("ssgi", "Graphics"),
+        ("rt-bounce-light", "Graphics"),
+        ("rt-bounce-look", "Graphics"),
+        ("rt-lamp-shadows", "Graphics"),
         ("tonemap-preset", "Graphics"),
         ("distant-lights", "Graphics"),
         ("volumetric-light", "Graphics"),
@@ -566,6 +590,8 @@ mod shared_table_tests {
         ("water-effects", "Graphics"),
         ("water-mirror", "Graphics"),
         ("quality", "Graphics"),
+        ("texture-size-limit", "Graphics"),
+        ("gpu-memory", "Graphics"),
         ("volume-master", "Sound"),
         ("volume-music", "Sound"),
         ("volume-footstep", "Sound"),
@@ -573,6 +599,7 @@ mod shared_table_tests {
         ("volume-effects", "Sound"),
         ("volume-radio", "Sound"),
         ("reverb", "Sound"),
+        ("sound-distance", "Sound"),
         ("voice-reverb", "Sound"),
         ("sound-occlusion", "Sound"),
         ("overlay", "Debug"),
@@ -580,12 +607,20 @@ mod shared_table_tests {
         ("god-mode", "Debug"),
         ("navmesh", "Debug"),
         ("terrain-wireframe", "Debug"),
+        ("collision-view", "Debug"),
+        ("test-room-holotape", "Debug"),
         ("send-reports", "Reports"),
         ("reports-delete", "Reports"),
         ("coop", "Gameplay"),
         ("name-tags", "Gameplay"),
         ("name-tag-near", "Gameplay"),
         ("name-tag-far", "Gameplay"),
+        ("coop-voice", "Gameplay"),
+        ("coop-voice-input", "Gameplay"),
+        ("coop-voice-mode", "Gameplay"),
+        ("coop-voice-threshold", "Gameplay"),
+        ("coop-voice-mic", "Gameplay"),
+        ("coop-voice-volume", "Gameplay"),
         // The co-op connection rows (nvforever `coop/net_settings.rs`).
         ("coop-connection", "Gameplay"),
         ("coop-router-port", "Gameplay"),
@@ -715,7 +750,7 @@ mod shared_table_tests {
         objectives-on-arrival objectives-gap sleep-in-owned-beds power-armor-no-training \
         sleep-misc-stat-requires-duration revive-on-cell-change no-self-explosion-non-hostiles grabbing-is-theft-min-value \
         sneak-run-ap-cost sneak-run-ap-endurance no-lock-encounter-zone-levels faster-sleep-wait wasd-as-arrow-keys crafted-item-health-pct \
-        merge-race-hairs-and-eyes share-playable-hairs-and-eyes";
+        no-invisible-walls outdoor-fog-distance merge-race-hairs-and-eyes share-playable-hairs-and-eyes";
 
     /// [`TWEAK_ROWS`] as keys, under the Tweaks tab's group.
     pub(super) fn tweak_rows() -> Vec<(&'static str, &'static str)> {
@@ -851,13 +886,13 @@ mod shared_table_tests {
         all.sort_unstable();
         assert_eq!(all, (0..list.len()).collect::<Vec<_>>(), "each registered row once");
         assert_eq!(keys(&list, &l, "Gameplay")[..16], ["[Game]", "difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp", "hardcore", "reload-slows", "UsePipBoy", "sound-cover", "npc-weapon-mods", "sneak-bounding-box", "", "[V.A.T.S.]", "vats-style", "vats-slowdown", "kill-camera"]);
-        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "voice-reverb", "sound-occlusion"]);
+        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "voice-reverb", "sound-distance", "sound-occlusion"]);
         assert_eq!(keys(&list, &l, "Controls")[..9], ["[Input]", "@device", "button-style", "@automatic-input", "@rumble", "@hold-time", "@double-tap", "@combo-window", ""]);
         assert_eq!(
             keys(&list, &l, NVF_FEATURES_TAB),
             ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]
         );
-        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "scope-3d"]);
+        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "collision-view", "scope-3d", "test-room-holotape"]);
         let at = |k: &str| l.placement_of(list.iter().position(|s| s.key == k).unwrap()).unwrap().path();
         // These registry rows cover the flashlight and the optional list setting.
         let mut tweaks = vec!["[Flashlight]"];
@@ -883,6 +918,18 @@ mod shared_table_tests {
         assert_eq!(at("terrain-parallax"), "Graphics > Detail and Distance", "after terrain anti-tiling (#3322)");
         assert_eq!(nvf_settings_layout::needs("terrain-parallax").iter().map(|r| r.parent).collect::<Vec<_>>(), ["authored-materials", "terrain-anti-tiling"], "it draws the authored height maps, and never marches under anti-tiling (#5135)");
         assert!(needs("terrain-parallax").iter().any(|r| r.parent == "terrain-anti-tiling" && r.choices == ["Off"]), "greyed while anti-tiling is on");
+        assert_eq!(at("terrain-parallax-depth"), "Graphics > Detail and Distance", "right after Terrain parallax (#7342)");
+        let detail = nvf_settings_layout::SECTIONS.iter().find(|s| s.keys.contains(&"terrain-parallax")).unwrap().keys;
+        assert_eq!(detail.iter().position(|k| *k == "terrain-parallax-depth"), detail.iter().position(|k| *k == "terrain-parallax").map(|i| i + 1));
+        assert_eq!(
+            needs("terrain-parallax-depth"),
+            vec![
+                Rule { parent: "authored-materials", choices: &[], why: "Needs Authored Materials." },
+                Rule { parent: "terrain-parallax", choices: &[], why: "Needs Terrain Parallax." },
+                Rule { parent: "terrain-anti-tiling", choices: &["Off"], why: "Not with Terrain anti-tiling." },
+            ],
+            "greyed whenever Terrain parallax is greyed or off"
+        );
         assert_eq!(at("cloud-shadows"), "Graphics > Shadows", "after Longer sun shadows (#2670)");
         assert_eq!(at("terrain-shadows"), "Graphics > Shadows", "after Cloud shadows (#2671)");
         assert_eq!(at("light-shadows"), "Graphics > Shadows", "after Terrain shadows (light_shadows.rs)");
@@ -904,6 +951,13 @@ mod shared_table_tests {
         // Sun shafts have no shared rule: whether Volumetric light replaces them depends on its
         // strength (nvforever settings.rs `shafts_status`, the game's page alone).
         assert_eq!(needs("light-shafts"), vec![]);
+        // #3009's ray-traced rows: the last two need the bounce light; the lamp shadows need
+        // Physical lighting off as well, the look does not (it sets the bounce's gain there).
+        let bounce = Rule { parent: "rt-bounce-light", choices: &[], why: "Needs Ray-traced bounce light." };
+        let not_physical = Rule { parent: "physical-pbr", choices: &["Off"], why: "Not with Physical lighting yet." };
+        assert_eq!(needs("rt-bounce-light"), vec![]);
+        assert_eq!(needs("rt-bounce-look"), vec![bounce], "the look acts under Physical lighting");
+        assert_eq!(needs("rt-lamp-shadows"), vec![bounce, not_physical]);
         assert_eq!(l.control_placement("bind:Jump").unwrap().path(), "Controls > Movement");
         assert_eq!(l.control_placement("bind:Sprint").unwrap().path(), "Controls > Movement", "beside the movement controls (#3000)");
         // Sprint is not greyed under the Global Toggle, as its Advanced Movement neighbours
@@ -1240,13 +1294,13 @@ mod android_profile_tests {
         all.sort_unstable();
         assert_eq!(all, (0..list.len()).collect::<Vec<_>>(), "each registered row once");
         assert_eq!(keys(&list, &l, "Gameplay")[..16], ["[Game]", "difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp", "hardcore", "reload-slows", "UsePipBoy", "sound-cover", "npc-weapon-mods", "sneak-bounding-box", "", "[V.A.T.S.]", "vats-style", "vats-slowdown", "kill-camera"]);
-        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "voice-reverb", "sound-occlusion"]);
+        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "voice-reverb", "sound-distance", "sound-occlusion"]);
         assert_eq!(keys(&list, &l, "Controls")[..9], ["[Input]", "@device", "button-style", "@automatic-input", "@rumble", "@hold-time", "@double-tap", "@combo-window", ""]);
         assert_eq!(
             keys(&list, &l, NVF_FEATURES_TAB),
             ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]
         );
-        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "scope-3d"]);
+        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "collision-view", "scope-3d", "test-room-holotape"]);
         // The Tweaks tab holds the flashlight's category alone (#3280), no #1892 tweak.
         let mut tweaks = vec!["[Flashlight]"];
         tweaks.extend(FLASHLIGHT_ROWS);

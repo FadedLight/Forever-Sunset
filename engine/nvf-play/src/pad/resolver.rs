@@ -54,7 +54,7 @@ pub const HOLD_TIME: f32 = 0.4;
 /// [design].
 pub const DOUBLE_TAP_WINDOW: f32 = 0.3;
 /// The Hold time row's choices, seconds (six: a list, settings-page.md §0.5).
-pub const HOLD_TIMES: [f32; 6] = [0.25, 0.3, 0.4, 0.5, 0.6, 0.8];
+pub const HOLD_TIMES: [f32; 6] = [0.15, 0.2, 0.25, 0.3, 0.4, 0.6];
 /// The Double-tap window row's choices, seconds.
 pub const DOUBLE_TAP_WINDOWS: [f32; 6] = [0.2, 0.25, 0.3, 0.35, 0.4, 0.5];
 /// Default Combo window: two buttons meant together come down some tens of milliseconds
@@ -63,7 +63,7 @@ pub const DOUBLE_TAP_WINDOWS: [f32; 6] = [0.2, 0.25, 0.3, 0.35, 0.4, 0.5];
 /// [design; hypothesis, to be tuned in play].
 pub const COMBO_WINDOW: f32 = 0.1;
 /// The Combo window row's choices, seconds (all below the shortest Hold time).
-pub const COMBO_WINDOWS: [f32; 6] = [0.05, 0.075, 0.1, 0.125, 0.15, 0.2];
+pub const COMBO_WINDOWS: [f32; 6] = [0.04, 0.06, 0.08, 0.1, 0.12, 0.14];
 
 impl Default for Timing {
     fn default() -> Self {

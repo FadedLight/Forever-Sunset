@@ -380,7 +380,7 @@ fn run_aid(time: AidTime, mut aid: ResMut<WheelAid>, mut hotkeys: ResMut<Hotkeys
                 };
                 let kind = sim.forms.item(id).map(|i| i.kind);
                 let (mods, condition) = sim.world.inventory_mut(FormId::PLAYER_REF).ok().and_then(|inv| inv.groups().find(|g| g.0 == id).map(|g| (g.1.mods, g.1.condition))).unwrap_or((0, None));
-                let name = sim.name(id).unwrap_or("?").to_string();
+                let name = sim.name(id).as_deref().unwrap_or("?").to_string();
                 let slot = Slot { item: id.0, mods, condition };
                 match hotkeys.assign(n, slot, kind) {
                     Ok(_) => info!("hotkeys: slot {} holds {name} ({id}){}", n + 1, slot.condition_note()),
@@ -1096,7 +1096,7 @@ mod tests {
             match gate {
                 0=>{let mut g=crate::pad::PlatformInputGate::default();g.set_blocked(true);app.insert_resource(g);},
                 1=>{app.insert_state(PlayState::Menu);},
-                2=>{app.insert_resource(crate::script_input::ScriptBlocked{keys:vec![app.world().resource::<crate::bindings::Bindings>().get(CONTROLS[AMMO_SWAP]).key.unwrap()],mouse:vec![]});},
+                2=>{app.insert_resource(crate::script_input::ScriptBlocked{keys:vec![app.world().resource::<crate::bindings::Bindings>().get(CONTROLS[AMMO_SWAP]).key.unwrap()],mouse:vec![],controls:vec![]});},
                 _=>{app.world_mut().resource_mut::<crate::bindings::Bindings>().device=InputDevice::Controller;},
             }
             app.world_mut().write_message(TouchHotkey(AMMO_SWAP));app.world_mut().write_message(TouchHotkey(usize::MAX));app.update();

@@ -4,7 +4,7 @@ use super::STICK_DEAD;
 use crate::bindings::{Bindings, InputDevice};
 use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
-use bevy::input::gamepad::GamepadInput;
+use bevy::input::gamepad::{GamepadAxis, GamepadInput};
 use std::{borrow::Cow, hash::Hash};
 use std::collections::{HashMap, HashSet};
 
@@ -86,6 +86,35 @@ fn switch_on_use(current: InputDevice, enabled: bool, a: Activity) -> Option<(In
         (InputDevice::Controller, true, false) => Some((InputDevice::KeyboardMouse, if a.key { "key" } else { "mouse button" })),
         _ => None,
     }
+}
+
+/// Lines [`log_pad_seen`] writes in a run at most.
+const PAD_SEEN_LINES: u32 = 40;
+static PAD_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Diagnostic: the first [`PAD_SEEN_LINES`] frames in which a controller reports a button
+/// down or a stick or trigger out of neutral, with what it reports, so a pad that never
+/// switches the input over can be told from one whose input never arrives [design: Light,
+/// 2026-12-04, a PlayStation pad works only through DS4Windows].
+fn log_pad_seen(g: &Gamepad, analog: [bool; 4]) {
+    use std::sync::atomic::Ordering;
+    let pressed: Vec<GamepadButton> = g.get_pressed().copied().collect();
+    if pressed.is_empty() && !analog.iter().any(|a| *a) {
+        return;
+    }
+    if PAD_SEEN.fetch_add(1, Ordering::Relaxed) >= PAD_SEEN_LINES {
+        return;
+    }
+    let (l, r) = (g.left_stick(), g.right_stick());
+    info!(
+        "controller input seen: buttons {pressed:?}, left stick ({:.2}, {:.2}), right stick ({:.2}, {:.2}), L2 {:.2}, R2 {:.2}",
+        l.x,
+        l.y,
+        r.x,
+        r.y,
+        g.get(GamepadButton::LeftTrigger2).unwrap_or(0.0),
+        g.get(GamepadButton::RightTrigger2).unwrap_or(0.0)
+    );
 }
 
 /// Held at frame start or released in this frame: either keeps the old device busy.
@@ -386,8 +415,41 @@ impl ActionPad<'_> {
     pub fn just_pressed(&self, b: GamepadButton) -> bool { self.raw.just_pressed(b) && !self.blocked(b) }
     pub fn just_released(&self, b: GamepadButton) -> bool { self.raw.just_released(b) && !self.platform_blocked(b) }
     fn analog_blocked(&self, i: usize) -> bool { self.platform.is_some_and(|g| g.active || g.pads.get(&self.entity).is_some_and(|p| p.analog[i])) || self.filter.and_then(|f| f.analog.get(&self.entity)).is_some_and(|a| a[i]) }
-    pub fn left_stick(&self) -> Vec2 { if self.analog_blocked(0) { Vec2::ZERO } else { self.raw.left_stick() } }
-    pub fn right_stick(&self) -> Vec2 { if self.analog_blocked(1) { Vec2::ZERO } else { self.raw.right_stick() } }
+    pub fn left_stick(&self) -> Vec2 {
+        if self.analog_blocked(0) {
+            return Vec2::ZERO;
+        }
+        // A pad reporting axes far outside any physical range (a phantom, or a
+        // backend handing raw HID integers to Bevy unnormalised) would otherwise
+        // read as a stick held fully over forever - the endless menu scroll.
+        // Read the UNCLAMPED axes: Bevy clamps garbage like -8454143 to -1.0 on
+        // a normal `left_stick()` read, which hides it inside the physical range.
+        // Real sticks never exceed about 1.2; past 2.0 is garbage, zero it.
+        let v = Vec2 {
+            x: self.raw.get_unclamped(GamepadAxis::LeftStickX).unwrap_or(0.0),
+            y: self.raw.get_unclamped(GamepadAxis::LeftStickY).unwrap_or(0.0),
+        };
+        if v.x.is_finite() && v.y.is_finite() && v.x.abs() <= 2.0 && v.y.abs() <= 2.0 {
+            v
+        } else {
+            Vec2::ZERO
+        }
+    }
+    pub fn right_stick(&self) -> Vec2 {
+        if self.analog_blocked(1) {
+            return Vec2::ZERO;
+        }
+        // Same unclamped garbage-axis guard as `left_stick`.
+        let v = Vec2 {
+            x: self.raw.get_unclamped(GamepadAxis::RightStickX).unwrap_or(0.0),
+            y: self.raw.get_unclamped(GamepadAxis::RightStickY).unwrap_or(0.0),
+        };
+        if v.x.is_finite() && v.y.is_finite() && v.x.abs() <= 2.0 && v.y.abs() <= 2.0 {
+            v
+        } else {
+            Vec2::ZERO
+        }
+    }
     pub fn get(&self, input: impl Into<GamepadInput>) -> Option<f32> {
         let input = input.into();
         if self.platform.is_some_and(|g| g.active) { return Some(0.0); }
@@ -463,6 +525,7 @@ pub(crate) fn automatic(world: &mut World) {
     let mut buttons_down = false;
     for (e, g) in pads.iter(world) {
         let now = analog_active(g);
+        log_pad_seen(g, now);
         let before = held.previous.get(&e).copied().unwrap_or_default();
         activity.controller_busy |= digital_busy(g.digital());
         buttons_down |= g.get_pressed().next().is_some();
@@ -716,6 +779,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// DisableControl 8 holds the controller's Crouch/Sneak back as it does the key
+    /// (Enhanced Movement toggles sneaking itself from the control's up event).
+    #[test]
+    fn a_script_disabled_control_holds_back_the_controller_button() {
+        use crate::{bindings::Control, control::PlayerControl};
+        let (mut app, pad) = playing_app(InputDevice::Controller);
+        app.insert_resource(crate::script_input::ScriptBlocked { controls: vec![Control::CrouchSneak], ..default() });
+        control_button(&mut app, pad, InputDevice::Controller, Control::CrouchSneak, true);
+        app.update();
+        control_button(&mut app, pad, InputDevice::Controller, Control::CrouchSneak, false);
+        app.update();
+        assert!(!app.world().resource::<PlayerControl>().sneak, "a disabled control does not toggle sneaking");
+        app.insert_resource(crate::script_input::ScriptBlocked::default());
+        control_button(&mut app, pad, InputDevice::Controller, Control::CrouchSneak, true);
+        app.update();
+        assert!(app.world().resource::<PlayerControl>().sneak, "enabled again, the button toggles");
+    }
+
     #[test]
     fn switching_preserves_sneak_and_run_toggles_and_tracks_old_key_releases() {
         use crate::{bindings::Control, control::PlayerControl};
@@ -760,7 +841,8 @@ pub(crate) mod tests {
         crate::bindings::set_device(app.world_mut(), InputDevice::Controller);
         assert_eq!(*app.world().resource::<PlayerControl>(), PlayerControl {
             orbit: Orbit { held: false, moved: false, ..before.orbit },
-            ready_held: None, aiming: false, trigger: false, ..before
+            // A toggled aim drops too, and waits for Block to be let go (#5952).
+            ready_held: None, aiming: false, aim_held: true, trigger: false, ..before
         });
     }
 

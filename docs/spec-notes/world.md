@@ -729,6 +729,12 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     moved with it every frame, with the model's particle systems emitting there (world
     space particles stay where they fell). Log: `weather fx: precipitation <model> on for
     <weather>` / `… off`.
+  - **Rain without a model** [design, 2026-12-06]: no weather in the masters has a `MODL`
+    (above), so the lens rain and Wet World (which the NVR look gates on
+    `WeatherFx::falling()`) never ran. `falling()` is now also true while a shown weather
+    rains: Rainy in its flags or class (`weather_fx::rains`) and past its precipitation fade
+    bytes (`rain_falls`). Log: `weather fx: rain falls / stops (<weather>)`. No 3D drops are
+    drawn without a model.
   - **Lightning** flashes in a weather with a lightning frequency above 0 that is Rainy
     or has a Thunder sound [hypothesis: TriggerLightningFX "only work[s] when ... it is
     raining"; the clear weathers' 255 would otherwise flash], over the same share of the

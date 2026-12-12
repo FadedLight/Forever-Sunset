@@ -369,6 +369,19 @@ Android-specific rows and HUD compatibility are documented in [the Android setti
 - Command-line switches: `--no-true-iron-sights`
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `aim-down-sights`: Aim down sights
+
+- On the page: Hold: aim while the Block control is held, as in the original. Toggle: with a
+  gun out, a press aims and the next stops; blocking stays held.
+- In full: Hold (the default): you aim down the sights while Block (right mouse button, left
+  trigger) is held, as in the original. Toggle: with a gun drawn, a press of Block aims and
+  the next press stops. The aim also stops by itself when the weapon is put away or swapped,
+  when you sprint, open the weapon wheel or V.A.T.S., a menu, a conversation or the Pip-Boy,
+  or a script takes your controls; a reload keeps it. Blocking with a melee weapon or your
+  fists stays held either way. A controller's own Toggle row on the mobile port toggles its
+  aim already, so this one leaves a controller's aim alone there.
+- Registered in `engine/nvf-play/src/control.rs`
+
 ### `first-person-body`: Body in first person
 
 - On the page: On: in first person you see your own body and legs when you look down. Off:
@@ -603,6 +616,55 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Greyed while Player name tags is off.
 - Registered in `engine/nvf-play/src/world_marks.rs`
 
+### `coop-voice`: Voice chat
+
+- On the page: Talk to the other players by microphone, heard from your character and fading with
+  distance. Off until you choose.
+- In full: Off by default, so nothing is added without your choice. On, in a co-op game: your
+  microphone is opened and your voice sent as Opus frames on the co-op connection; the others'
+  voices play from their characters through the world's sound and the room's reverb.
+  docs/design/coop-voice.md
+- Greyed while Co-op is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-input`: Input device
+
+- On the page: The microphone voice chat uses. The meter shows what it hears while voice chat is on
+  in a co-op game.
+- Its choices: the system's microphones, the first (the default) kept as "the default" so a new
+  default follows.
+- Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-mode`: Talk mode
+
+- On the page: Push to Talk sends while its control is held (B at first; rebind Voice: Push to Talk in Controls).
+  Open Mic sends while you speak.
+- Its choices: Push to Talk (the default), Open Mic. The Push to Talk control starts on B
+  (V is the original's V.A.T.S. key and a control never shares its key).
+- Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-threshold`: Open mic threshold
+
+- On the page: How loud you must be for Open Mic to send, on the level meter's scale. Sending carries on
+  a moment after you stop.
+- Shown only with Open Mic; greyed while Voice chat is off. Default 20%; 200 ms hang.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-mic`: Mic volume
+
+- On the page: How loud your voice is sent: half is the microphone as it is, full is twice that.
+- A slider, default 50%. Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-volume`: Voice volume
+
+- On the page: How loud the other players' voices are, before their distance. Dialogue has its own Voice
+  volume in Sound.
+- A slider, default 100%. Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
 ### `coop-connection`: Co-op connection
 
 - On the page: Automatic: online codes, and through another player when needed. Direct only:
@@ -798,6 +860,170 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   (contrast-adaptive sharpening).
 - Command-line switches: `--graphics`, `--graphics-only`
 - More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `sharpen-strength`: Sharpening strength
+
+- On the page: How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Sharpening is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity`: Clarity (old)
+
+- On the page: On: the first, finer clarity: what is darker than its surroundings is shaded
+  a little deeper. It can make cloud edges look odd; Clarity (the wider one) is the one the
+  rework look uses. Off in the enhanced look.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-strength`: Clarity (old) strength
+
+- On the page: How strongly Clarity (old) deepens the shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity (old) is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `local-contrast`: Local contrast
+
+- On the page: On: each pixel stands a little further from its surroundings where they are
+  even, so surfaces read with more detail; strong edges keep their look.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `local-contrast-strength`: Local contrast strength
+
+- On the page: How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Local contrast is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bump-detail`: Bump detail
+
+- On the page: On: flat textures get a light relief, as if lit from the upper left, so they
+  read with a little depth.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bump-detail-strength`: Bump detail strength
+
+- On the page: How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Bump detail is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ambient-light`: Ambient light (optional)
+
+- On the page: On: a soft light gathered from the surroundings lies over the picture, more where they
+  are bright, with a little more colour in dull tones.
+- In full: Optional because Whole rework look leaves it alone: that row neither counts it
+  nor turns it on or off, so it stays as you set it (2026-12-06).
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ambient-light-strength`: Ambient light strength
+
+- On the page: How strongly Ambient light glows: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Ambient light is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-wide`: Clarity
+
+- On the page: On: a wide clarity on the mid tones, so shapes and shade read more clearly.
+  (Called Clarity 2 before 2026-12-04; the key is unchanged.)
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-wide-strength`: Clarity strength
+
+- On the page: How strongly Clarity deepens the mid tones: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `depth-cues`: Depth cues
+
+- On the page: On: what lies below its surroundings is shaded a little, so the edges between near and
+  far shapes read more clearly.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `depth-cues-strength`: Depth cues strength
+
+- On the page: How strongly Depth cues shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Depth cues is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `whole-rework-look`: Whole rework look
+
+- On the page: On: Clarity, Local contrast, Bump detail and Depth cues all on (Clarity (old)
+  off); off: all off. Ambient light stays as you set it.
+- In full: Ambient light is optional and follows your own choice: this row neither counts it
+  nor sets it (until 2026-12-05 it was one of five). Shows on while the four are on. Each of
+  the five can still be set on its own. The key was `rework-look` until 2026-12-06: an INI
+  written before it holds that row's old value, which counted Ambient light, so the old line
+  is not read (it would have switched the four off at the next start).
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Display › Colour Grading
+
+### `colour-saturation`: Saturation
+
+- On the page: How colourful the picture is: 100% as it is, 0% black and white, up to 200%.
+  Not in the original.
+- In full: Your own colour grade, kept apart from the game's (Colour grade, under Graphics ›
+  Lighting and Effects, is the game's): the finished picture is pushed toward its grey or
+  away from it, the glow included. 0 % to 200 % in steps of 5 %, 100 % (no change) by
+  default; saved as a part of the range (0.5 is 100 %).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-contrast`: Contrast
+
+- On the page: How far light and dark stand apart: 100% as it is, lower is flatter, up to 150%.
+  Not in the original.
+- In full: Your own colour grade (see Saturation). Light and dark are pushed apart or
+  together about mid grey as the screen shows it, the colours kept; light over white is
+  held at white's factor, so a bright sky is not blown up. 50 % to 150 % in steps of 5 %,
+  100 % (no change) by default; saved as a part of the range (0.5 is 100 %).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-brightness`: Brightness
+
+- On the page: How bright the whole picture is, from 50% to 150%; 100% as it is. Not in the
+  original.
+- In full: Your own colour grade (see Saturation): the whole picture times the factor, after
+  the other three. 50 % to 150 % in steps of 5 %, 100 % (no change) by default; saved as a
+  part of the range (0.5 is 100 %). The game's own exposure still adapts under it.
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-warmth`: Warmth
+
+- On the page: The picture's colour temperature: 0 as it is, above 0 warmer (more orange),
+  below 0 cooler (more blue). Not in the original.
+- In full: Your own colour grade (see Saturation): red is raised and blue lowered (or the
+  reverse) at the same brightness. -100 to +100 in steps of 5, 0 (no change) by default;
+  saved as a part of the range (0.5 is 0).
+- More: NUCLEAR-SUNSET.md (Colour grading)
 - Registered in `engine/nvforever/src/settings.rs`
 
 ## Display › Frame Generation and Latency
@@ -1327,6 +1553,11 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
   line, as Reverb does for world sounds. Conversations stay dry.
 - Registered in `engine/nvf-play/src/audio_out.rs`
 
+### `sound-distance`: Distance sound
+
+- On the page: Far sounds arrive late, as sound travels, and lose their highs. NVForever's
+  own, not the original's. Off by default.
+
 ### `sound-occlusion`: Sound occlusion
 
 - On the page: Sounds behind walls, floors and closed doors are quieter and duller, as if
@@ -1381,7 +1612,7 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 - On the page: Left/Right or A: how long a button is held before a Hold binding acts. Kept
   as "Hold Time" in [Controller].
-- In full: 0.25, 0.3, 0.4 (the default), 0.5, 0.6 or 0.8 seconds, for every Hold binding
+- In full: 0.15, 0.2, 0.25, 0.3, 0.4 (the default) or 0.6 seconds, for every Hold binding
   the player makes ("Hold X"); the holds built into another control (holding Menu Mode for
   the light) keep their own times. With a controller only. docs/design/controller.md §2a.
 
@@ -1397,7 +1628,7 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 - On the page: Left/Right or A: how far apart a combo's two buttons may go down, in either
   order; a button in a combo waits this long. Kept as "Combo Window" in [Controller].
-- In full: 50, 75, 100 (the default), 125, 150 or 200 milliseconds. Two buttons of a combo
+- In full: 40, 60, 80, 100 (the default), 120 or 140 milliseconds. Two buttons of a combo
   that go down within it, in either order, act as the combo only; neither button's own
   binding acts. Any button that is part of a combo waits this long before its own binding
   acts (Sneak on LB with LB + RB bound), or acts late when let go sooner. With a controller
@@ -1833,6 +2064,62 @@ below cover them all.
 - Command-line switches: `--graphics-only`
 - More: docs/design/graphics-enhanced.md §3.27
 
+### `rt-bounce-light`: Ray-traced bounce light
+
+- On the page: On: lamp and Pip-Boy light bounce around rooms. Needs ray tracing. Takes effect
+  at the next start.
+- In full: Indoors, each room's bounce light is solved on the GPU by ray tracing under its
+  loading screen (the screen waits for it up to 1.5 s, else the visit keeps the stock
+  light), and a lamp switched, moved or recoloured, or the Pip-Boy light, lights the room
+  again in play. Needs a GPU and driver
+  with ray queries; on one without them, or short of a limit, the run keeps the stock light
+  and the row says the reason for the rest of the run (nothing is saved of it): while on it
+  can still be turned off, and once off it is greyed, so it cannot be turned on again on that
+  GPU (the same for the other two rows). Under Physical lighting it acts
+  with Reflections on authored materials on or off, and leaves a pack's reflections as they
+  are; with them on, in a view with the reflection cube a NIF surface that is not an authored
+  material gets no indirect light under Physical lighting, hence no bounce either. Read at the start. Off by default and in every preset; the original has no bounce light.
+- Command-line switches: `--graphics-only` (`rt-bounce-light`)
+- More: docs/design/rtgi-entry.md, docs/design/rtgi-live.md, docs/design/rtgi-volume.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-bounce-look`: Bounce light look
+
+- On the page: Softer and Pronounced deepen the shade under ledges; with Physical lighting
+  they make the bounce stronger instead. Takes effect at the next start.
+- In full: Faithful (the default) is the bounce light as first tuned and keeps each room's
+  balance. Softer and Pronounced let sheltered surfaces lose more of the cell's ambient light,
+  keep the bounced light's
+  hue, and add short ray-traced contact shadows under overhangs (the counter's lip, shelves),
+  traced at half resolution; Pronounced traces five rays where Softer traces three, and
+  makes the Pip-Boy light's bounce 40% stronger. The contact rays use the same traced scene
+  as Ray-traced lamp shadows, which they build without casting lamp shadows unless that row
+  is on too. Under Physical lighting the look sets how strong the bounce light is and nothing
+  else: Faithful adds the single bounce as solved, Softer twice it (about what further
+  bounces would add in rooms of middling colour), Pronounced four times it; no contact
+  shadows, and the Pip-Boy light's bounce scales with the rest. Greyed while Ray-traced
+  bounce light is off. Read at the start.
+- A list kept in the INI by name (`Faithful`, `Softer`, `Pronounced`).
+- Command-line switches: `--graphics-only` (`rt-bounce-look-softer`,
+  `rt-bounce-look-pronounced`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-lamp-shadows`: Ray-traced lamp shadows (experimental)
+
+- On the page: On: up to four lamps in view cast sharp shadows indoors, traced on the GPU.
+  Actors do not cast them yet. Takes effect at the next start. Not in the original.
+- In full: The four lamps that light the view most each trace a hard shadow ray a pixel at
+  half resolution, against the room with its doors and moved objects where they are now;
+  ALCS draws no maps for those lamps. Actors cast none of these shadows yet. Needs
+  Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
+  off, while Physical lighting is on (it does not act there yet), and with the reason when
+  the device refused it in this run (while off: an On row can still be turned off). Read at
+  the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
 ### `tonemap-preset`: Tonemapping preset
 
 - On the page: Visual look preset: tonemapping, grading, bloom, post, lighting and
@@ -1857,6 +2144,14 @@ below cover them all.
   into its surroundings, on top of the game's own image space.
 - Command-line switches: `--graphics`, `--graphics-only`
 - More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bloom-strength`: Bloom strength
+
+- On the page: How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Bloom is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `grade`: Colour grade
@@ -2087,6 +2382,22 @@ graphics preset leaves the switch off. Enhanced turns it on.
 - More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax"
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `terrain-parallax-depth`: Terrain parallax depth
+
+- On the page: How deep ground relief looks: 100% is each height map's own depth, 0% flat.
+  Above 100% costs more GPU time; Terrain parallax off costs none.
+- In full: [design, #7342] 0 % to 200 % in steps of 10 %, 100 % by default; kept in the INI
+  as the slider's part (the factor / 2: `0.5` is 100 %). It scales the depth of every
+  landscape height map Terrain parallax draws: an authored set's `_p` at its `.toml` depth,
+  a lone `_p` at the default 0.03, a ground pack's diffuse-alpha height at 0.03. At 100 %
+  the picture is the one without the row; the self-shadow under Physical lighting reaches
+  as far as the relief does. Applies at once, no restart. Above 100 % the march takes more
+  steps (up to twice as many at 200 %); at 0 % the ground is flat but the parallax pipeline
+  still draws, so Terrain parallax off is the free choice. Greyed while Terrain parallax is
+  off or greyed (Authored materials, Terrain anti-tiling), in the game and in the launcher.
+- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax" ("Depth control")
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `mesh-terrain-blend`: Blend meshes into ground
 
 - On the page: On: softens where outdoor roads, rocks and cliffs meet the landscape, giving
@@ -2099,6 +2410,46 @@ graphics preset leaves the switch off. Enhanced turns it on.
 - Command-line switches: `--graphics-only` (`--graphics-only mesh-terrain-blend`)
 - More: docs/design/graphics-enhanced.md §3.14
 - Registered in `engine/nvforever/src/settings.rs`
+
+### `texture-size-limit`: Texture size limit
+
+- On the page: Largest texture size loaded. Auto: 2048 on cards under 10 GB, lower when
+  graphics memory runs short. Off: full size. New textures at once, all after a load.
+- In full: a list of Auto, 2048, 1024 and Off, kept as its name; Auto by default [design:
+  owner 2026-11-20]. It is the GPU memory budget's texture cap, until then set only by the
+  `NVF_TEXTURE_CAP` variable: a texture loaded under it leaves out its mip levels larger
+  than the size, so it takes less graphics memory and looks softer up close. Auto: 2048 on a
+  GPU budget under 10 GB (an 8 GB card reads 5.6 to 7.4 GB), none above, and down to 1024 when
+  the game holds over 70 % of the budget. 2048 and 1024 start there, the step to 1024 still
+  guarding a full memory. Off: every texture at full size, no steps, as `NVF_TEXTURE_CAP=off`
+  (on an 8 GB card at 4K, Nuclear Sunset outdoors then ran out of graphics memory [observed
+  2026-11-20]). Textures already loaded keep their size until their cache lets them go, so a
+  change applies in full at the next load or start (loading a save starts the game again).
+  While `NVF_TEXTURE_CAP` is set the variable decides the run and the row is greyed; its own
+  choice is kept for the runs without it. The log says `memory budget: texture size limit
+  <choice>: …` when it is taken. Not a setting of the original's (its launcher's texture size,
+  `iTexMipMapSkip` in the preset files, is not read: docs/spec-notes/quality-presets.md).
+- Registered in `engine/nvforever/src/memory_budget.rs`
+
+### `gpu-memory`: Graphics memory
+
+- On the page: Graphics memory the game plans for. Auto: what the driver reports free for it.
+  A size uses at most that, for sharing the card or testing a smaller one. Never above the
+  driver's.
+- In full: a list of Auto, 4 GB, 6 GB, 8 GB, 12 GB and 16 GB, kept as its name; Auto by
+  default [design: owner 2026-11-27]. The game reads the card's memory budget from the driver
+  at the start (`VK_EXT_memory_budget`: what the process can allocate before allocations may
+  fail or slow down [documented: Vulkan `VkPhysicalDeviceMemoryBudgetPropertiesEXT`]) and
+  sizes its caches to it: the unused models and textures each cache keeps grow with the
+  budget and the RAM past an 8 GB card and 16 GB of RAM (a 16 GB card with 32 GB of RAM keeps
+  twice as many, 4,096 for ten minutes; at most four times), shrink under them, and are
+  pressed near the budget. A size here takes the lower of the driver's budget and that size,
+  as the `NVF_PLAY_TEST_VRAM_MB` test aid does, so the caches, the texture size limit's Auto
+  and the steps that give memory back act as on a card of that size. It never raises the
+  budget past the driver's. Where the budget could not be read, a size is taken at its word,
+  at most 8 GB. The log says `memory budget: graphics memory <choice>: …` when it is taken.
+  Not a setting of the original's.
+- Registered in `engine/nvforever/src/memory_budget.rs`
 
 ### `occlusion-culling`: Occlusion culling
 
@@ -2211,11 +2562,12 @@ graphics preset leaves the switch off. Enhanced turns it on.
   and fade away as the sun rises. A lamp that is switched off, or disabled by the game,
   shows none. Sprites only: nothing is lit and no shadow is cast. Off in both presets; not
   in the original. Outdoors only. Under Physical lighting (`physical-pbr`) the reach is
-  24 cells and at most 600 glows are drawn, with a core peak of 1.95 in place of 1.0, added
-  to the picture as linear light so bright cores feed the bloom, and far glows (35,000 to
-  82,000 units) drawn wider and softer [design: look and budget choices of ours,
-  `distant_lights.rs` `Limits::PHYSICAL`]. Twice the reach is about four times the cells
-  read and drawn from.
+  24 cells and at most 1,400 glows are drawn, with a core peak of 4.8 in place of 1.0, added
+  to the picture as linear light so bright cores feed the bloom: each glow a tight core
+  with a glare skirt that widens in haze, towns under a wide soft dome, brighter models
+  brighter, flickering lights crackling and far ones twinkling a little [design: look and
+  budget choices of ours, `distant_lights.rs` `Limits::PHYSICAL`]. Twice the reach is about
+  four times the cells read and drawn from.
 - Command-line switches: `--graphics`, `--graphics-only`
 - More: docs/design/graphics-enhanced.md §3.22
 - Registered in `engine/nvforever/src/settings.rs`
@@ -2682,6 +3034,18 @@ brightness, beam and shadows), on their body, and see it change as they change t
 - More: docs/spec-notes/world.md §3 "Smoothing"
 - Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvforever/src/terrain_wireframe.rs`)
 
+### `collision-view`: Show collision
+
+- On the page: On: the collision shapes near the camera are drawn as coloured lines, as the
+  console's tcg does. Off by default.
+- In full: the console's `tcg` view as a row [design: owner 2026-11-20]: every collider within
+  3,000 units of the camera (or the radius a `tcg <radius>` gave) drawn as lines coloured by
+  what it is (terrain brown, statics light grey, actors yellow, triggers blue …). Changes at
+  once; the console's `tcg` and the row switch the same view. `NVF_COLLISION_VIEW`, when set,
+  wins over the row's stored state for its run. Costs frame time while on.
+- More: docs/design/console.md
+- Registered in `engine/nvf-play/src/collision_view.rs`
+
 ### `scope-3d`: 3D scopes (test)
 
 - On the page: On: a scoped gun stays on screen and shows the zoomed view in its lens. Off:
@@ -2692,6 +3056,12 @@ brightness, beam and shadows), on their body, and see it change as they change t
   is not known yet keep the picture.
 - Command-line switches: `--scope-3d`
 - Registered in `engine/nvforever/src/settings.rs`
+
+### `test-room-holotape`: Test room holotape
+
+- On the page: On: a holotape in the Pip-Boy's notes takes you to the test room when used.
+  Off by default.
+- Registered in `engine/nvf-play/src/test_room/tape.rs`
 
 ## Code Mods
 

@@ -20,7 +20,7 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
   starts. "Fetch news" (`[Launcher] News=0/1`) turns every request off.
 - **Settings**: the game's own menu, never a copy that can drift [design: owner 2026-11-16]:
   four of the game's tabs, **Gameplay, Display, Graphics and Tweaks** (`src/catalog.rs`
-  `LAUNCHER_TABS`; Audio, Controls, NVF Features and Debug are set in the game only, owner
+  `LAUNCHER_TABS`; Controls, NVF Features and Debug are set in the game only (Audio is shown on this fork, Light 2026-12-05), owner
   2026-11-16), with the same categories and rows in the same order, the Tweaks tab's
   groups too (as "Group › Category" headings). The game writes its page beside the INI at every start
   (`settings-menu.json`, `nvf_settings_layout::menu`, `engine/nvf-play/src/settings_menu.rs`):

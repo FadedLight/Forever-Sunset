@@ -544,6 +544,9 @@ pub struct AtmoLutState {
     last_clearness: Option<f32>,
     bytes: Vec<u8>,
     sent: u64,
+    /// A bake running on its own thread: the clearness it bakes and where its packed bytes
+    /// arrive. Baking took about 80 ms on the main thread each time the weather moved.
+    baking: Option<(f32, std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>)>,
 }
 
 #[derive(Resource, Default)]
@@ -610,14 +613,34 @@ fn update_atmo_lut(
             }
         }
     }
+    // A finished bake goes to the GPU copy; the sky keeps the old table until then.
+    if let Some((baked, rx)) = &state.baking {
+        let baked = *baked;
+        let got = rx.lock().ok().map(|rx| rx.try_recv());
+        match got {
+            Some(Ok(bytes)) => {
+                state.bytes = bytes;
+                state.last_clearness = Some(baked);
+                state.sent += 1;
+                state.baking = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+            _ => state.baking = None,
+        }
+    }
     let clearness = sky.physical_sky_clearness();
     if state.last_clearness.is_some_and(|prev| (prev - clearness).abs() < CLEARNESS_STEP) {
         return;
     }
-    let luts = cached_luts(clearness);
-    luts.pack_rgba16f(&mut state.bytes);
-    state.last_clearness = Some(clearness);
-    state.sent += 1;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("atmo-lut-bake".into()).spawn(move || {
+        let mut bytes = Vec::new();
+        cached_luts(clearness).pack_rgba16f(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+    if spawned.is_ok() {
+        state.baking = Some((clearness, std::sync::Mutex::new(rx)));
+    }
 }
 
 fn extract_atmo_lut(state: Extract<Option<Res<AtmoLutState>>>, mut upload: ResMut<AtmoLutUpload>) {

@@ -1104,7 +1104,22 @@ fn run_actions(
     }
     let voice = voice_lengths_hook(a, &lo, voice_lengths);
     let Some(path) = coverage else {
-        return fnv_game::runner::run_with_voice(&data, &forms, &refs, &input, voice).map_err(anyhow::Error::msg);
+        // NVF_PLAY_TEST_SCRIPT_TIMES (Nuclear Sunset fork): where the run's script time went,
+        // on stderr, as the game's own aid of that name logs it.
+        let times = std::env::var_os("NVF_PLAY_TEST_SCRIPT_TIMES").is_some();
+        if times {
+            fnv_game::script_times::enable();
+        }
+        let trace = fnv_game::runner::run_with_voice(&data, &forms, &refs, &input, voice).map_err(anyhow::Error::msg)?;
+        if times {
+            let all = fnv_game::script_times::take();
+            let total: f64 = all.iter().map(|t| t.seconds).sum();
+            eprintln!("script times: {:.1} ms in {} scripts and parts", total * 1e3, all.len());
+            for t in all.iter().take(60) {
+                eprintln!("script times: {:.1} ms, {} calls, longest {:.1} ms: {}", t.seconds * 1e3, t.calls, t.longest * 1e3, t.name);
+            }
+        }
+        return Ok(trace);
     };
     let (trace, c) = fnv_game::runner::run_with_coverage(&data, &forms, &refs, &input, voice).map_err(anyhow::Error::msg)?;
     let title = actions.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

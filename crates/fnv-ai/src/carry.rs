@@ -339,14 +339,18 @@ pub enum AiEvent {
     /// It is near enough to force-greet `target`, `away` units off, but something solid
     /// is between them (a wall, a closed door): it waits ([`Game::greet_sight`]).
     TalkUnseen { package: FormId, target: FormId, away: f32 },
-    /// Its Dialogue package walks the player, `away` units off, into its trigger location
-    /// before it talks, to `to` (`Game::player_lead`; "Do Not Control Target Movement"
-    /// off).
-    LeadsPlayer { package: FormId, to: [f32; 3], away: f32 },
-    /// The walk of [`AiEvent::LeadsPlayer`] got no nearer its point for
-    /// [`LEAD_STUCK_SECONDS`] (a rail, furniture, a step in the way): the actor talks
-    /// where the player stands, `left` units short of the point.
-    LeadStuck { package: FormId, left: f32 },
+    /// The watchdog ([`Ai::watchdog`]) found the actor making no way to its package's
+    /// place for [`WATCH_SECONDS`] and fixed it: `again` false, its way planned again;
+    /// true, its package chosen again as ResetAI does.
+    SelfFix { package: FormId, again: bool, stuck_for: f32 },
+    /// The actor its package goes to is gone (disabled, deleted, dead): the package is
+    /// set aside for [`GONE_BLOCK_HOURS`] and the next one chosen.
+    TargetGone { package: FormId, target: FormId },
+    /// The player is within its Dialogue package's activate distance, `away` units off,
+    /// but not in its trigger location: it waits for the player to step in before it
+    /// talks ("Do Not Control Target Movement" off; the player is never walked, #7293).
+    /// Logged once until it talks.
+    AwaitsTrigger { package: FormId, away: f32 },
     /// A script's StartConversation sent it to the player (`Game::walk_up_greet`): it sets
     /// off, `away` units from the player, a way of `length` units.
     WalkUp { away: Option<f32>, length: f32 },
@@ -437,6 +441,14 @@ pub enum AiEvent {
     RangeFists { weapon: FormId, distance: f32 },
     /// It has nowhere to flee to and stays where it is; whether it hides there crouched.
     Cornered { from: FormId, hides: bool },
+    /// In Combat its chase found `target` out of its reach on two tries in a row (`why`):
+    /// it no longer closes in, and the combat AI has it hide (`crate::alert`,
+    /// docs/design/combat-ai.md §24).
+    /// `end`: where its way ended (none without a way); `at`: where it aimed (the target's place, led).
+    OutOfReach { target: FormId, why: crate::alert::ReachWhy, away: f32, end: Option<[f32; 3]>, at: [f32; 3] },
+    /// A way to `target` that ends within the distance it attacks from is there again: it
+    /// closes in (`crate::alert`, §24).
+    Reachable { target: FormId, away: f32 },
     /// It stops searching or holding (`why`).
     SearchOver { why: &'static str },
     /// In a combat state, its package's Continue During Combat flag now holds it on the
@@ -600,6 +612,20 @@ pub fn keep_step_speed(target_pace: f32, away: f32, keep: f32, walk: f32, run: f
 const REPLAN_DISTANCE: f32 = 64.0;
 const REPLAN_SECONDS: f64 = 0.5;
 
+/// How often a Travel to an actor that moves plans its way again, game seconds
+/// (`Ai::chase_moved_reference`) [design: each plan is a route search].
+const CHASE_REPLAN_SECONDS: f64 = 2.0;
+
+/// Game hours a package whose target actor is gone (disabled, deleted, dead) is set
+/// aside for (`Ai::chase_moved_reference`) [design: long enough not to be chosen again
+/// at once; a script that enables the actor again is answered within the hour].
+pub const GONE_BLOCK_HOURS: f32 = 1.0;
+
+/// Whether `r` cannot be gone to: disabled, deleted or dead.
+fn target_gone(game: &Game, r: FormId) -> bool {
+    !game.present(r) || game.extra.get(&r).is_some_and(|e| e.dead)
+}
+
 /// A walking actor is asked by the next door of its way when that door is within this
 /// many units beyond the step it takes (`fnv_game::npc_doors`) [design].
 const DOOR_ASK_MARGIN: f32 = 96.0;
@@ -608,6 +634,14 @@ const DOOR_ASK_MARGIN: f32 = 96.0;
 /// it for this long, seconds [our choice; whether and when the game's actors go back is
 /// the capture `pc_actor_push`].
 pub const PUSHED_BACK_SECONDS: f64 = 2.0;
+/// How long a patrol that goes round holds at a furniture point with no patrol idle time
+/// (XPRD) before going on, game hours [observed: observer check
+/// 7147-wrangler-dealers-stand-at-marker, run o38, 2026-12-11: the Atomic Wrangler's
+/// blackjack dealer sat on his dealer marker for about 0.32 game hours each round, three
+/// rounds in the hour; no record field holding it was found: the package (PSDT duration
+/// 0, no XPRD on either point) and the furniture carry none, hypothesis: a built-in time
+/// of the furniture package the original makes at run time (type 21 in the run)].
+pub const PATROL_FURNITURE_STAY_HOURS: f64 = 0.32;
 /// A push moves an actor onto navmesh no higher or lower than this from where it
 /// stands, game units [our choice: about a step].
 const PUSH_MAX_STEP: f32 = 32.0;
@@ -693,6 +727,10 @@ pub struct Agent {
     /// how long it waited this time: until then it holds its ground without a new search
     /// (#3785).
     pub(crate) no_way_to: Option<(FormId, f64, f64)>,
+    /// A target its chase found out of its reach on its last tries in a row, and how many
+    /// (`Ai::close_in`; `fnv_game::combat_group::OutOfReach` at
+    /// [`crate::alert::REACH_TRIES`]).
+    pub(crate) reach_fails: Option<(FormId, u8)>,
     /// It cannot walk (a creature without movement animations, a raven): it stays where
     /// it is, whatever its packages say ([`Ai::root`]).
     pub rooted: bool,
@@ -739,10 +777,59 @@ pub struct Agent {
     pub(crate) held: bool,
 }
 
+/// Movement pace for a Code Mods 0.2 `ai-patrols` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodemodMoveSpeed {
+    Walk,
+    Jog,
+    Run,
+}
+
+/// Active session-owned AI directive from Code Mods 0.2 (`ai-patrols`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CodemodDirectiveKind {
+    Follow {
+        target: FormId,
+        distance: f32,
+    },
+    Patrol {
+        waypoints: Vec<[f32; 3]>,
+        loop_route: bool,
+        speed: CodemodMoveSpeed,
+        wait_secs: f32,
+        current_wp: usize,
+        wait_remaining: f32,
+    },
+    Guard {
+        pos: [f32; 3],
+        radius: f32,
+    },
+    MoveTo {
+        pos: [f32; 3],
+        speed: CodemodMoveSpeed,
+    },
+    Sandbox {
+        pos: [f32; 3],
+        radius: f32,
+    },
+    Attack {
+        target: FormId,
+    },
+}
+
+/// Session-owned AI directive arbitrated ahead of authored `PACK` resolution
+/// while preserving `Agent::package` / `Agent::goal` progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodemodDirective {
+    pub handle_token: u64,
+    pub kind: CodemodDirectiveKind,
+}
 #[derive(Default)]
 pub struct Ai {
     pub cfg: AiConfig,
     pub agents: BTreeMap<FormId, Agent>,
+    /// Session-owned Code Mods 0.2 `ai-patrols` directives keyed by actor FormID.
+    pub codemod_directives: BTreeMap<FormId, CodemodDirective>,
     pub events: Vec<Logged>,
     /// Furniture in use: the reference and its user.
     taken: BTreeMap<FormId, FormId>,
@@ -809,13 +896,12 @@ pub struct Ai {
     /// wall or a closed door between ([`Game::greet_sight`]), logged once until they talk
     /// or the line clears.
     pub(crate) unseen_greets: std::collections::BTreeSet<FormId>,
-    /// Actors leading the player into their trigger location ([`Ai::lead_player`]): the
-    /// player's nearest approach to the lead's point so far and when it last grew
-    /// nearer, so that a walk that gets no nearer (something solid in the way) ends.
-    lead_progress: BTreeMap<FormId, (f32, f64)>,
+    /// Actors waiting for the player to step into their Dialogue package's trigger
+    /// location ([`AiEvent::AwaitsTrigger`]), logged once until they talk.
+    awaiting_trigger: std::collections::BTreeSet<FormId>,
     /// When each actor's latest conversation from a Dialogue package ended (game
-    /// seconds): it does not walk the player into its trigger location again for
-    /// [`LEAD_AGAIN_SECONDS`] after it (#3464).
+    /// seconds): for [`TRIGGER_AGAIN_SECONDS`] after it, it greets where the player
+    /// stands instead of waiting for the trigger location (#3464).
     talk_ended: BTreeMap<FormId, f64>,
     /// Progress a loaded save kept, by actor, until the actor takes up that package again
     /// ([`crate::progress`]).
@@ -838,7 +924,29 @@ pub struct Ai {
     /// `Ai::plan` chose, any other at the calm walk until it is planned again, whatever
     /// gait it stood in before the save [design].
     stalled: BTreeMap<FormId, Stall>,
+    /// The watchdog's view of each actor on its way ([`Ai::watchdog`]).
+    watch: BTreeMap<FormId, Watch>,
 }
+
+/// What the watchdog last saw of an actor ([`Ai::watchdog`]): its package, how far it
+/// had walked in all and since when it has walked no further, and the fixes tried.
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+    package: FormId,
+    travelled: f32,
+    since: f64,
+    tries: u8,
+}
+
+/// Game seconds without [`WATCH_PROGRESS`] units walked before the watchdog steps in
+/// [design: long enough for doors, a turn, a short wait; the original has no such
+/// rule documented].
+pub const WATCH_SECONDS: f64 = 15.0;
+/// How far an actor must walk to count as getting on, game units.
+const WATCH_PROGRESS: f32 = 64.0;
+/// Fixes the watchdog tries for one package before it leaves the actor be: the way
+/// planned again, then the package chosen again (twice).
+const WATCH_TRIES: u8 = 3;
 
 /// A walk standing at speeds of 0 ([`Ai::stalled`]): which of its actor's speeds it goes at
 /// ([`gait_speeds`]: 0 calm walk, 1 calm run, 2 alert walk, 3 alert run), its share of that
@@ -997,7 +1105,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), lead_progress: BTreeMap::new(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new(), watch: BTreeMap::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -1484,7 +1592,7 @@ impl Ai {
             own_turning(&mut walker, s);
         }
         walker.pace = self.paces.get(&actor).copied().unwrap_or(1.0);
-        self.agents.insert(actor, Agent { walker, activity: Activity::None, package: None, goal: None, route_at: 0, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false });
+        self.agents.insert(actor, Agent { walker, activity: Activity::None, package: None, goal: None, route_at: 0, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, reach_fails: None, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false });
         Ok(())
     }
 
@@ -1898,6 +2006,9 @@ impl Ai {
     /// ([`Ai::publish_phase`]).
     pub(crate) fn step_actor(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32, open: &mut dyn Mover, quiet: bool) {
         self.step_actor_inner(game, nav, actor, dt, open, quiet);
+        if !quiet && self.agents.contains_key(&actor) {
+            self.watchdog(game, nav, actor);
+        }
         // A walk ended or set aside: the door it was coming up to is behind it too
         // ([`Ai::ask_door`]).
         if let Some(a) = self.agents.get_mut(&actor).filter(|a| a.activity != Activity::Travelling) {
@@ -1906,6 +2017,71 @@ impl Ai {
             }
         }
         self.publish_phase(game, actor);
+    }
+
+    /// The self-fix watchdog: an actor in the high process whose package sends it to a
+    /// place ([`Goal::Near`], [`Goal::Inside`]) and who is not there, yet has walked no
+    /// more than [`WATCH_PROGRESS`] units in [`WATCH_SECONDS`], is stuck: wedged on
+    /// furniture, its way lost, or at the end of a way that stopped short (Lucas Simms
+    /// before `Ai::moved_reference`). First its way is planned again; still stuck, its
+    /// package is chosen again as ResetAI does; after [`WATCH_TRIES`] fixes it is left be
+    /// until its package changes. Each fix is logged ([`AiEvent::SelfFix`]). Actors doing
+    /// something of their own (talking, a chat, a search, a sandbox, furniture, a patrol
+    /// wait, an errand, a weapon use, following) are left to it [design: Light,
+    /// 2026-12-04, "can self fix itself"].
+    fn watchdog(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        let a = &self.agents[&actor];
+        let busy = a.chat.is_some()
+            || a.search.is_some()
+            || a.talk.is_some()
+            || a.errand.is_some()
+            || a.sandbox.is_some()
+            || a.using.is_some()
+            || a.wait_until.is_some()
+            || a.backing.is_some()
+            || a.walk_up.is_some()
+            || a.weapon_order.is_some()
+            || a.rooted
+            || self.low.contains_key(&actor)
+            || self.restrained.contains(&actor)
+            || game.waits(actor);
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        let to = match (&a.package, &a.goal) {
+            (Some(_), Some(g @ (Goal::Near { .. } | Goal::Inside { .. }))) if !busy => self.way_to(feet, g),
+            _ => None,
+        };
+        let (Some(package), Some(to)) = (a.package, to) else {
+            self.watch.remove(&actor);
+            return;
+        };
+        let travelled = a.walker.travelled;
+        let now = game.time;
+        let w = self.watch.entry(actor).or_insert(Watch { package, travelled, since: now, tries: 0 });
+        if w.package != package {
+            *w = Watch { package, travelled, since: now, tries: 0 };
+            return;
+        }
+        if travelled - w.travelled > WATCH_PROGRESS {
+            (w.travelled, w.since) = (travelled, now);
+            return;
+        }
+        if now - w.since < WATCH_SECONDS || w.tries >= WATCH_TRIES {
+            return;
+        }
+        let stuck_for = (now - w.since) as f32;
+        w.tries += 1;
+        (w.travelled, w.since) = (travelled, now);
+        let again = w.tries > 1;
+        self.log(game, actor, AiEvent::SelfFix { package, again, stuck_for });
+        if again {
+            let e = game.extra.entry(actor).or_default();
+            e.package_goal_met = false;
+            e.package_blocked.clear();
+            e.ai_reset = true;
+            game.evaluate_package(actor);
+        } else {
+            self.plan(game, nav, actor, package, to, None);
+        }
     }
 
     /// Tell the game what `actor` does within its package (`fnv_game::ai::AiPhase`), for
@@ -2018,6 +2194,10 @@ impl Ai {
             let a = self.agents.get_mut(&actor).expect("listed");
             a.restarts = a.restarts.wrapping_add(1);
         }
+        if !restrained && self.codemod_directives.contains_key(&actor) {
+            self.step_codemod_directive(game, nav, actor, dt, open);
+            return;
+        }
         let current = game.current_package(actor);
         if reset || self.agents[&actor].package != current {
             self.log(game, actor, AiEvent::Package { package: current });
@@ -2116,6 +2296,9 @@ impl Ai {
             Activity::Travelling => {
                 if !quiet && !alerted && !ordered {
                     self.repace_walk(game, actor);
+                }
+                if !quiet && !alerted && !ordered && !chatting {
+                    self.chase_moved_reference(game, nav, actor);
                 }
                 self.walk(game, nav, actor, dt, open)
             }
@@ -2275,31 +2458,33 @@ impl Ai {
                 let triggered = talk.trigger.holds(game, feet, target);
                 // Case 2: a trigger location and a wait location without a radius.
                 let on_the_spot = talk.trigger != goal::Trigger::None && talk.wait_radius == 0.0;
-                // With "Do Not Control Target Movement" off the target "will walk
-                // towards that location [the trigger location] when the dialogue
-                // package starts" [documented: GECK wiki, Dialogue Package]. End scripts
-                // count on the player standing in it: Ramos's "Follow me" (INFO
-                // 000A3CE0) leaves the escort to an OnTrigger block of the trigger
-                // location itself (HVRamosTargetDialogTrigger), which runs only with the
-                // player inside it (issue #2453). So once the player is within the
-                // activate distance (and in sight, as for the greeting itself) but not
-                // in the trigger location, the player is walked into it
-                // (`Game::player_lead`) and the conversation opens there [hypothesis:
-                // when the walk starts, and that it ends inside the location;
-                // docs/spec-notes/packages.md §3].
-                // Not again soon after a conversation with the same actor [our choice,
-                // #3464]: Harland's room in the REPCONN basement has a trigger on the way
-                // out that calls ResetAI on him (REPCONHarlandResetTrigger), and with an
-                // activate distance of 1200 his package, taken up afresh, walked the
-                // player straight back into the doorway trigger and greeted again, every
-                // time: the player could not leave. Without the walk he talks where the
-                // player stands, once (its end script then holds the doorway's evp).
-                let recent = self.talk_ended.get(&actor).is_some_and(|&t| game.time - t < LEAD_AGAIN_SECONDS);
-                let leads = on_the_spot && talk.control_target && talk.target == FormId::PLAYER_REF && talk.trigger.has_room(game) && !recent;
+                // The player is never walked by a Dialogue package [design: owner
+                // decision 2026-12-10, #7293; "Do Not Control Target Movement" is read
+                // as moving an NPC target only]. The trigger location is "where the
+                // target must be to trigger the actor to begin moving towards the target
+                // to initiate dialogue" [documented: GECK wiki, Dialogue Package], so
+                // with the flag off and the player as the target, the actor waits for
+                // the player to step into it and greets there. End scripts count on the
+                // player standing in it: Ramos's "Follow me" (INFO 000A3CE0) leaves the
+                // escort to an OnTrigger block of the trigger location itself
+                // (HVRamosTargetDialogTrigger), which runs only with the player inside it
+                // (issue #2453) [hypothesis: that the original waits rather than greets
+                // at the activate distance; observer check 186].
+                // Not soon after a conversation with the same actor [our choice, #3464]:
+                // Harland's room in the REPCONN basement has a trigger on the way out
+                // that calls ResetAI on him (REPCONHarlandResetTrigger), and with an
+                // activate distance of 1200 his package, taken up afresh, greeted again
+                // every time the player stepped back in: he talks where the player
+                // stands, once (its end script then holds the doorway's evp).
+                let recent = self.talk_ended.get(&actor).is_some_and(|&t| game.time - t < TRIGGER_AGAIN_SECONDS);
+                let awaits = on_the_spot && talk.control_target && talk.target == FormId::PLAYER_REF && talk.trigger.has_room(game) && !recent;
                 if near && triggered {
+                    self.awaiting_trigger.remove(&actor);
                     self.talk_start(game, actor, package, &talk, away);
-                } else if near && leads {
-                    self.lead_player(game, actor, package, &talk, feet, target, away);
+                } else if near && awaits {
+                    if self.awaiting_trigger.insert(actor) {
+                        self.log(game, actor, AiEvent::AwaitsTrigger { package, away });
+                    }
                 } else if near && on_the_spot {
                     self.talk_start(game, actor, package, &talk, away);
                 } else if triggered && !stays {
@@ -2631,7 +2816,6 @@ impl Ai {
         // (`Game::force_greet`).
         match game.force_greet(actor, talk.topic) {
             Ok(line) => {
-                Self::end_lead(game, actor);
                 self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
                 let greeting = greets(game, actor);
                 self.log(game, actor, AiEvent::Talk { package, target: talk.target, line, away, say_to: false, greeting });
@@ -2649,57 +2833,8 @@ impl Ai {
     /// Must Complete Dialogue package "will not reevaluate until actor has engaged in
     /// dialogue with the target"]. The actor stays in the package until it chooses
     /// another; it does not start over [our choice].
-    /// Walk the player into the trigger location of `actor`'s Dialogue package
-    /// ([`Self::talk_step`]): set [`Game::player_lead`] again, once the actor sees the
-    /// player (as for a force greet, `Game::greet_sight`). Without a point to walk to,
-    /// the actor talks where the player is.
-    #[allow(clippy::too_many_arguments)]
-    fn lead_player(&mut self, game: &mut Game, actor: FormId, package: FormId, talk: &Talk, feet: Place, target: Place, away: f32) {
-        if !game.greet_sight(actor, talk.target) {
-            if self.unseen_greets.insert(actor) {
-                self.log(game, actor, AiEvent::TalkUnseen { package, target: talk.target, away });
-            }
-            return;
-        }
-        self.unseen_greets.remove(&actor);
-        let Some(to) = talk.trigger.lead_point(game, feet, target) else {
-            self.talk_start(game, actor, package, talk, away);
-            return;
-        };
-        let new = !game.player_lead.is_some_and(|l| l.by == actor && l.fresh(game.time));
-        // A walk that gets no nearer gives up: the player is never held walking into
-        // something solid for as long as the actor sees them [our choice, review of
-        // #2465]; the actor greets where the player stands.
-        let left = (to[0] - target.pos[0]).hypot(to[1] - target.pos[1]);
-        let now = game.time;
-        let p = self.lead_progress.entry(actor).or_insert((left, now));
-        if new {
-            *p = (left, now);
-        }
-        if left < p.0 - LEAD_GAIN {
-            *p = (left, now);
-        } else if now - p.1 > LEAD_STUCK_SECONDS {
-            self.lead_progress.remove(&actor);
-            Self::end_lead(game, actor);
-            self.log(game, actor, AiEvent::LeadStuck { package, left });
-            self.talk_start(game, actor, package, talk, away);
-            return;
-        }
-        game.player_lead = Some(fnv_game::game::PlayerLead { by: actor, to, at: game.time });
-        if new {
-            self.log(game, actor, AiEvent::LeadsPlayer { package, to, away });
-        }
-    }
-
-    /// The lead of `actor`'s package is over ([`Self::lead_player`]).
-    fn end_lead(game: &mut Game, actor: FormId) {
-        if game.player_lead.is_some_and(|l| l.by == actor) {
-            game.player_lead = None;
-        }
-    }
-
     fn talk_done(&mut self, game: &mut Game, actor: FormId) {
-        Self::end_lead(game, actor);
+        self.awaiting_trigger.remove(&actor);
         let a = self.agents.get_mut(&actor).expect("listed");
         a.talk = Some(Talking::Done);
         a.activity = Activity::There;
@@ -3831,12 +3966,129 @@ impl Ai {
                 self.use_patrol_furniture(game, actor, point);
                 return;
             }
+            // A patrol that goes round (repeatable, or a chain that loops) and comes to
+            // furniture with no idle time holds there for a while
+            // ([`PATROL_FURNITURE_STAY_HOURS`]) and then goes on round; it gets on the
+            // furniture only when that is the chain's last point, and stands at its point
+            // otherwise. [observed: observer check 7147-wrangler-dealers-stand-at-marker,
+            // run o38 (#7381), 2026-12-11: the Atomic Wrangler's blackjack dealer
+            // (VWranglerBlackjackDealerDealPackage, repeatable: XMarkerHeading 0x00173987,
+            // then DealerMarker01 0x00161504, its last point, no XPRD) sits on the marker
+            // for about 0.32 game hours, walks to the heading marker, turns back and sits
+            // again 2-3 s later, three times in the hour; the roulette dealer
+            // (VWranglerRouletteDealerDealPackage: NVRouletteDealerMarker01 0x00161507, its
+            // first point, then the Roulette Table) never leaves his marker's point and
+            // never sits, GetSitting 0 throughout. Records: FalloutNV.esm, `fnvtool esm
+            // decode`.] [hypothesis: that the chain's last point decides whether the actor
+            // gets on the furniture; it is what tells the two dealers apart, and the census
+            // of 2026-12-11 finds furniture last in 24 of the 27 chains that reach it (the
+            // other two: a Fiend's WallMarker and a Powder Ganger's DinerStool01L on
+            // DefaultPatrolWeaponDrawn).] Before #7147 the dealers walked between their two
+            // points for ever. A patrol that goes once still walks past such furniture to
+            // its end (#5912's rule, in `patrol_on`).
+            let goes_round = route.as_ref().is_some_and(|(r, _)| (r.repeatable || r.loops_to.is_some()) && r.points.len() > 1);
+            let furniture = game.world.placed.get(point).is_some_and(|p| game.data.furniture.contains_key(&p.base));
+            if goes_round && furniture {
+                let last = route.as_ref().is_some_and(|(r, at)| at + 1 == r.points.len());
+                if last {
+                    self.use_patrol_furniture(game, actor, point);
+                }
+                let scale = game.world.time_scale().filter(|s| *s > 0.0).unwrap_or(30.0);
+                let seconds = PATROL_FURNITURE_STAY_HOURS * 3600.0 / scale;
+                let a = self.agents.get_mut(&actor).expect("listed");
+                a.activity = Activity::There;
+                a.wait_until = Some(game.time + seconds);
+                self.log(game, actor, AiEvent::PatrolWait { patrol_point: point, seconds: seconds as f32 });
+                return;
+            }
             self.patrol_on(game, nav, actor);
             return;
+        }
+        // A Travel to near an actor that has moved on: the end of the way is not the
+        // end of the trip; it goes on after the actor (`moved_reference`).
+        let feet = Place { space: self.agents[&actor].walker.space, pos: self.agents[&actor].walker.feet };
+        if let Some((package, now, radius)) = self.moved_reference(game, actor) {
+            if !self.within(feet, now, radius) {
+                self.chase_to(game, nav, actor, package, now);
+                return;
+            }
         }
         self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
         reached(game, actor);
         self.settle(game, actor);
+    }
+
+    /// The actor a package goes to near (not the player, whose
+    /// packages are Follow's and Dialogue's own): the package, that actor, the place the
+    /// way was planned to and the location's radius (moved: [`Ai::moved_reference`]);
+    /// the way to an actor was planned once, to where it stood
+    /// when the package began: Lucas Simms's MS11SimmsBattleTravel ("near MisterBurkeRef,
+    /// 200") ran to where Mister Burke had been, and Burke, sent back to Moriarty's by
+    /// MS11BurkeBattle, was gone from there; Simms stood at the end of the way with his
+    /// package's conditions still true and never reached him [the owner, 2026-12-03,
+    /// Megaton; hypothesis: the original's travel to an actor follows the actor].
+    fn followed_actor(&self, game: &Game, actor: FormId) -> Option<(FormId, FormId, Place, f32)> {
+        let a = &self.agents[&actor];
+        let package = a.package?;
+        // Every package that goes to near an actor follows that actor, not Travel only
+        // [design: Light, 2026-12-04, self-fix plan item 2; hypothesis for the original].
+        // Sandbox and Wander keep the area chosen when they began; a Guard remaining near
+        // its reference has its own rule (`goal::resolve`).
+        let def = game.package_def(&package)?;
+        let follows = matches!(def.ty, PackageType::Travel | PackageType::Escort | PackageType::Accompany | PackageType::Find | PackageType::UseItemAt)
+            || def.ty == PackageType::Guard && !def.remain_near_reference();
+        if !follows {
+            return None;
+        }
+        let Some(Goal::Near { place, radius, reference: Some(r) }) = a.goal.clone() else { return None };
+        let is_actor = r != FormId::PLAYER_REF
+            && (game.world.placed.get(r).is_some_and(|p| game.data.actors.contains_key(&p.base)) || game.world.peek(r).is_some_and(|s| game.data.actors.contains_key(&s.base)));
+        if !is_actor {
+            return None;
+        }
+        Some((package, r, place, radius))
+    }
+
+    /// The actor `actor`'s package goes to ([`Ai::followed_actor`]) when it has moved
+    /// [`REPLAN_DISTANCE`] or more from where the way was planned to: the package, where
+    /// that actor is now and the location's radius.
+    fn moved_reference(&self, game: &Game, actor: FormId) -> Option<(FormId, Place, f32)> {
+        let (package, r, place, radius) = self.followed_actor(game, actor)?;
+        let now = goal::place_of_ref(game, r).filter(|_| !target_gone(game, r))?;
+        let moved = now.space != place.space || goal::dist(now.pos, place.pos) > REPLAN_DISTANCE;
+        moved.then_some((package, now, radius))
+    }
+
+    /// On the way to an actor that moves ([`Ai::moved_reference`]): the way is planned
+    /// again to where it is now, at most every [`CHASE_REPLAN_SECONDS`]. An actor that is
+    /// gone (disabled, deleted, dead) cannot be gone to: the package is set aside for
+    /// [`GONE_BLOCK_HOURS`] and the next one chosen, logged ([`AiEvent::TargetGone`])
+    /// [design: Light, 2026-12-04, self-fix plan item 3; hypothesis for the original].
+    fn chase_moved_reference(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        if game.time - self.agents[&actor].trip_started < CHASE_REPLAN_SECONDS {
+            return;
+        }
+        if let Some((package, target, _, _)) = self.followed_actor(game, actor).filter(|(_, r, _, _)| target_gone(game, *r)) {
+            self.log(game, actor, AiEvent::TargetGone { package, target });
+            game.block_package(actor, package, GONE_BLOCK_HOURS);
+            // A package a script gave (TravelToRef and the like) is kept by the block:
+            // its trip ends where the actor stands, as if there.
+            if game.extra.get(&actor).and_then(|e| e.current_package) == Some(package) {
+                self.agents.get_mut(&actor).expect("listed").activity = Activity::There;
+                game.package_goal_met(actor);
+            }
+            return;
+        }
+        if let Some((package, now, _)) = self.moved_reference(game, actor) {
+            self.chase_to(game, nav, actor, package, now);
+        }
+    }
+
+    fn chase_to(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, now: Place) {
+        if let Some(Goal::Near { place, .. }) = self.agents.get_mut(&actor).expect("listed").goal.as_mut() {
+            *place = now;
+        }
+        self.plan(game, nav, actor, package, now, None);
     }
 
     /// From the patrol point just reached (and waited at) to the next: along the chain;
@@ -3973,18 +4225,11 @@ fn nearest_point(route: &Route, feet: Place) -> usize {
 }
 
 
-/// How long the player's walk into a Dialogue package's trigger location may get no
-/// nearer its point before the actor talks where the player stands
-/// ([`Ai::lead_player`]) [our choice].
-pub const LEAD_STUCK_SECONDS: f64 = 1.5;
-
-/// How long after a conversation from a Dialogue package its actor does not walk the
-/// player into its trigger location again ([`Ai::lead_player`], #3464) [our choice:
-/// longer than a walk out of a room; observer check 280 asks what the original does].
-pub const LEAD_AGAIN_SECONDS: f64 = 30.0;
-
-/// How much nearer the point counts as progress on that walk, in units [our choice].
-const LEAD_GAIN: f32 = 8.0;
+/// How long after a conversation from a Dialogue package its actor greets where the
+/// player stands instead of waiting for the player to step into its trigger location
+/// (#3464) [our choice: longer than a walk out of a room; observer check 280 asks what
+/// the original does].
+pub const TRIGGER_AGAIN_SECONDS: f64 = 30.0;
 
 /// Whether two references are in the same space now, as the world has their cells: one
 /// worldspace (any of its exterior cells), or one interior cell. Unknown cells count as the
@@ -3994,6 +4239,212 @@ fn same_space(game: &Game, a: FormId, b: FormId) -> bool {
     match (cell(a), cell(b)) {
         (Some(x), Some(y)) => x == y || game.world.placed.world_of(x).is_some_and(|w| game.world.placed.world_of(y) == Some(w)),
         _ => true,
+    }
+}
+
+impl Ai {
+    /// Install or replace a session-owned Code Mods 0.2 directive on `actor`.
+    pub fn set_codemod_directive(&mut self, actor: FormId, directive: CodemodDirective) {
+        self.codemod_directives.insert(actor, directive);
+    }
+
+    /// Clear any active Code Mods 0.2 directive on `actor`, resuming authored `PACK` progress.
+    pub fn clear_codemod_directive(&mut self, actor: FormId) -> bool {
+        self.codemod_directives.remove(&actor).is_some()
+    }
+
+    /// Clear a Code Mods 0.2 directive by its owning handle token.
+    pub fn clear_codemod_directive_by_token(&mut self, token: u64) -> bool {
+        let before = self.codemod_directives.len();
+        self.codemod_directives.retain(|_, d| d.handle_token != token);
+        self.codemod_directives.len() != before
+    }
+
+    /// Clear all active Code Mods 0.2 directives.
+    pub fn clear_all_codemod_directives(&mut self) {
+        self.codemod_directives.clear();
+    }
+
+    fn step_codemod_directive(
+        &mut self,
+        game: &mut Game,
+        nav: &NavGraph,
+        actor: FormId,
+        dt: f32,
+        open: &mut dyn Mover,
+    ) {
+        let Some(mut directive) = self.codemod_directives.remove(&actor) else {
+            return;
+        };
+        let Some(agent_space) = self.agents.get(&actor).map(|a| a.walker.space) else {
+            self.codemod_directives.insert(actor, directive);
+            return;
+        };
+        let Ok(state) = game.world.get(actor) else {
+            self.codemod_directives.insert(actor, directive);
+            return;
+        };
+        let pos = state.pos;
+        let mut rot = state.rot;
+        let walk_speed = self.speeds.get(&actor).map_or(self.cfg.walk_speed, |s| s.calm.walk);
+        let run_speed = self.speeds.get(&actor).map_or(self.cfg.run_speed, |s| s.calm.run);
+        let pace = self.paces.get(&actor).copied().unwrap_or(1.0).clamp(0.1, 2.0);
+        let speed_for = |m: CodemodMoveSpeed| -> f32 {
+            let base = match m {
+                CodemodMoveSpeed::Walk => walk_speed,
+                CodemodMoveSpeed::Jog => (walk_speed + run_speed) * 0.5,
+                CodemodMoveSpeed::Run => run_speed,
+            };
+            (base * pace).max(10.0)
+        };
+        let mut keep = true;
+        let mut move_target: Option<(Place, f32, f32)> = None;
+        match &mut directive.kind {
+            CodemodDirectiveKind::Follow { target, distance } => {
+                if let Some(target_place) = goal::place_of_ref(game, *target)
+                    .filter(|_| game.present(*target) && !game.extra.get(target).is_some_and(|e| e.dead))
+                {
+                    let dx = target_place.pos[0] - pos[0];
+                    let dy = target_place.pos[1] - pos[1];
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let spd = if dist > *distance * 2.0 { run_speed } else { walk_speed };
+                    move_target = Some((target_place, *distance, (spd * pace).max(10.0)));
+                }
+            }
+            CodemodDirectiveKind::Patrol {
+                waypoints,
+                loop_route,
+                speed,
+                wait_secs,
+                current_wp,
+                wait_remaining,
+            } => {
+                if waypoints.is_empty() {
+                    keep = false;
+                } else {
+                    if *current_wp >= waypoints.len() {
+                        *current_wp = 0;
+                    }
+                    if *wait_remaining > 0.0 {
+                        *wait_remaining = (*wait_remaining - dt).max(0.0);
+                    } else {
+                        let wp = waypoints[*current_wp];
+                        let dx = wp[0] - pos[0];
+                        let dy = wp[1] - pos[1];
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        if dist <= 32.0 {
+                            *wait_remaining = *wait_secs;
+                            if *current_wp + 1 < waypoints.len() {
+                                *current_wp += 1;
+                            } else if *loop_route {
+                                *current_wp = 0;
+                            } else {
+                                keep = false;
+                            }
+                        } else {
+                            move_target = Some((
+                                Place { space: agent_space, pos: wp },
+                                24.0,
+                                speed_for(*speed),
+                            ));
+                        }
+                    }
+                }
+            }
+            CodemodDirectiveKind::Guard { pos: anchor, radius }
+            | CodemodDirectiveKind::Sandbox { pos: anchor, radius } => {
+                let dx = anchor[0] - pos[0];
+                let dy = anchor[1] - pos[1];
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist > (*radius).max(32.0) {
+                    move_target = Some((
+                        Place { space: agent_space, pos: *anchor },
+                        (*radius * 0.5).max(24.0),
+                        (walk_speed * pace).max(10.0),
+                    ));
+                }
+            }
+            CodemodDirectiveKind::MoveTo { pos: dest, speed } => {
+                let dx = dest[0] - pos[0];
+                let dy = dest[1] - pos[1];
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist <= 28.0 {
+                    keep = false;
+                } else {
+                    move_target = Some((
+                        Place { space: agent_space, pos: *dest },
+                        24.0,
+                        speed_for(*speed),
+                    ));
+                }
+            }
+            CodemodDirectiveKind::Attack { target } => {
+                if let Some(target_place) = goal::place_of_ref(game, *target)
+                    .filter(|_| game.present(*target) && !game.extra.get(target).is_some_and(|e| e.dead))
+                {
+                    game.start_combat(actor, *target);
+                    move_target = Some((target_place, 96.0, (run_speed * pace).max(10.0)));
+                } else {
+                    keep = false;
+                }
+            }
+        }
+        if let Some((dest, stop_dist, speed)) = move_target {
+            let dx = dest.pos[0] - pos[0];
+            let dy = dest.pos[1] - pos[1];
+            let dist_xy = (dx * dx + dy * dy).sqrt();
+            if dist_xy > 1e-3 {
+                rot[2] = dx.atan2(dy);
+            }
+            if dist_xy > stop_dist && dt > 0.0 {
+                let params = self.path_params(game, actor);
+                let a = self.agents.get_mut(&actor).expect("listed");
+                a.walker.speed = speed;
+                a.walk_pace = None;
+                let needs_replan = a.walker.follower.is_none()
+                    || a.walker.trip.as_ref().is_none_or(|t| {
+                        t.to.space != dest.space
+                            || (t.to.pos[0] - dest.pos[0]).hypot(t.to.pos[1] - dest.pos[1]) > 24.0
+                    });
+                let has_path = if needs_replan {
+                    a.walker.go_to(nav, dest, &params).is_ok()
+                } else {
+                    true
+                };
+                if has_path {
+                    a.activity = Activity::Travelling;
+                    let _ev = match open.walk(actor, &mut a.walker, nav, dt) {
+                        Some(ev) => ev,
+                        None => a.walker.update_with(nav, dt, &mut |door| open.open(actor, door)),
+                    };
+                    let feet = Place { space: a.walker.space, pos: a.walker.feet };
+                    let heading = a.walker.heading;
+                    let cell = goal::cell_of_place(game.world.placed, &feet);
+                    let _ = game.set_actor_place(actor, cell, feet.pos, heading);
+                } else {
+                    // No navmesh path connects the actor to `dest`: never phase
+                    // through walls or terrain.
+                    a.walker.follower = None;
+                    a.walker.moving = false;
+                    a.activity = Activity::Staying;
+                }
+            } else if let Some(a) = self.agents.get_mut(&actor) {
+                a.walker.follower = None;
+                a.walker.moving = false;
+                a.walker.heading = rot[2];
+                a.activity = Activity::Staying;
+                let feet = Place { space: a.walker.space, pos: a.walker.feet };
+                let cell = goal::cell_of_place(game.world.placed, &feet);
+                let _ = game.set_actor_place(actor, cell, feet.pos, rot[2]);
+            }
+        } else if let Some(a) = self.agents.get_mut(&actor) {
+            a.walker.follower = None;
+            a.walker.moving = false;
+            a.activity = Activity::Staying;
+        }
+        if keep {
+            self.codemod_directives.insert(actor, directive);
+        }
     }
 }
 

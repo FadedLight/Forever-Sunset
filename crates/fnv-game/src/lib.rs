@@ -163,6 +163,7 @@ pub mod nvse_pp_devkit;
 pub mod nvse_knvse;
 pub mod nvse_small;
 pub mod script_runner;
+pub mod script_times;
 pub mod nvse_sup1;
 pub mod nvse_sup3;
 pub mod nvse_sup6;

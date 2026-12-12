@@ -39,8 +39,14 @@ texpresso.workspace = true
 fnv-spt.workspace = true
 fnv-font.workspace = true
 nvf-play.workspace = true
+# Split screen asks which controllers connected with no mapping (split.rs, #6303); the
+# vendored gilrs bevy_gilrs already builds (engine/vendor/README.md). Apache-2.0/MIT.
+# The DualShock 4 reader (src/sony_pad.rs) also uses its `nvf_hidden` list.
+gilrs = "0.11"
 # The bounce light volume the lighting reads, and its read on the CPU (rtgi_volume.rs, #3009).
 nvf-rtgi.workspace = true
+# The bounce light solved on the GPU with ray queries as a room is entered (rtgi_volume/entry.rs, #3009).
+nvf-rtgi-live.workspace = true
 nvf-coop.workspace = true
 # Online lobby codes as players type them (co-op's join screen, coop/connect.rs).
 nvf-signal = { path = "../../crates/nvf-signal" }
@@ -129,10 +135,14 @@ rfd = { version = "0.15", default-features = false, features = ["common-controls
 # UI_WindowsAndMessaging, COM set up for it in System_Com), and keeping the display awake
 # during play (keep_awake.rs: SetThreadExecutionState in System_Power); a version already in
 # the build; MIT/Apache-2.0.
+# The DualShock 4 reader (src/sony_pad/windows.rs): SetupAPI's HID interface list in
+# Devices_DeviceAndDriverInstallation, hid.dll's attributes and caps in
+# Devices_HumanInterfaceDevice, CreateFileW/ReadFile in Storage_FileSystem (ReadFile wants
+# System_IO for its OVERLAPPED argument).
 # HDR output (src/hdr.rs): the screen's peak brightness from DXGI
 # (IDXGIOutput6::GetDesc1); a version already in the build; MIT/Apache-2.0.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Security", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Security", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Console", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_System_IO", "Win32_System_Diagnostics_ToolHelp"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # [design, #2249] Optional NVML at runtime; reuse engine/Cargo.lock's libloading.

@@ -166,7 +166,7 @@ pub struct DlssgRequest {
 
 /// Why the row's DLSS choice cannot run now, in the settings page's words: the loader's reason
 /// (`dlss::frame_generation_unavailable`: the files, the GPU, Windows' GPU scheduling, the
-/// driver), no upscaler drawing (DLSS-G takes the upscaler's depth and motion), or Vertical sync
+/// driver), no upscaler drawing (DLSS-G takes the upscaler's depth and motion), HDR output, or Vertical sync
 /// (DLSS-G requires vsync off on Vulkan [observed: its requirements' "vsync off required yes",
 /// fork-notes `fg-spike-results.md`; documented: "VSync with Frame Generation is only supported
 /// on D3D12", `ProgrammingGuideDLSS_G.md` §22.5]). Variable refresh is no bar: while DLSS-G is
@@ -179,6 +179,16 @@ pub fn dlss_unavailable_reason(world: &World) -> Option<&'static str> {
         Some("Needs FSR 3.1 or DLSS")
     } else if !crate::upscaler::temporal_active(world) {
         Some("Needs an upscaler")
+    } else if crate::hdr::on() {
+        // HDR output makes the window an FP16 scRGB image, while the HUD-less copy and UI colour
+        // DLSS-G is tagged with are sRGB-encoded 8-bit for an SDR back buffer (`dlss/frame_gen.rs`
+        // `ENCODED_FORMAT`, which also notes DLSS-G does not take FP16 for them [documented:
+        // `ProgrammingGuideDLSS_G.md` §5.1, §11.0]): the colour spaces cannot match. In the one
+        // run seen with HDR on it ran with status eOk and the mode on, in front, yet presented
+        // one frame per real frame [observed: RTX 4060 Ti, driver 621.47, 2026-12-12, "430 real
+        // frames, 430 presented"; that HDR is the cause is a hypothesis]. Off with the reason
+        // until an HDR path is written, rather than on and doing nothing.
+        Some("Not with HDR")
     } else if world.resource::<crate::frame_pace::FramePace>().sync == crate::frame_pace::DisplaySync::Vsync {
         Some("Needs vsync off")
     } else {

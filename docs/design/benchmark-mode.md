@@ -585,6 +585,7 @@ baseline's, is listed as `the upscaler asked for does not draw: ...` and not ran
 | A row the layout names that no module registers in the run | Said so |
 | Display: Screen | The window is the benchmark's own (`--size`) |
 | Display: Frame Rate | A benchmark paces its own frames, uncapped, and runs none of the play mode's physics |
+| Display: Colour Grading | They recolour the finished picture in the post pass the look rows already sweep |
 | Display: Frame Generation and Latency | No generated frames; latency reduction changes when input shows, which a sweep does not measure |
 | Display: Interface, Colours | What a benchmark does not draw |
 | Display: Performance Overlay | Its rows are not registered in a benchmark: the overlay stays as `--benchmark-overlay` sets it (drawn by default) in every measurement |

@@ -226,6 +226,9 @@ impl PendingLoad {
         let scripts = crate::script::PendingGame(Box::new(body.game), path.clone(), crate::codemods::Saved {
             records: body.codemods,
             versions: code_mod_versions,
+            runtime_forms_v1: body.runtime_forms_v1,
+            codemod_world_v1: body.codemod_world_v1,
+            codemod_vehicles_v1: body.codemod_vehicles_v1,
         });
         (PendingEngine(body.engine, path, order), scripts)
     }
@@ -678,6 +681,8 @@ struct Facts {
     paused: bool,
     console: bool,
     menu: bool,
+    /// Standing in the test room with a game of its own (not a co-op guest's).
+    test_room: bool,
 }
 
 /// Why saving is refused for `f`, if it is (pure, for [`not_now`]). A leaving guest
@@ -699,6 +704,11 @@ fn refusal(f: Facts, leaving: bool) -> Option<String> {
     }
     if f.dialogue && !leaving {
         return Some("in a conversation".into());
+    }
+    // The test room (`crate::test_room`) is rebuilt on every visit and never saved. A
+    // co-op guest standing in it still saves: that save is its own game, not the room.
+    if f.test_room {
+        return Some("in the test room".into());
     }
     // A box answered and never read by its script is not on screen (#1649).
     if f.script_menu && !leaving {
@@ -737,6 +747,7 @@ pub fn not_now(world: &World) -> Option<String> {
         paused: world.get_resource::<crate::pause::Paused>().is_some_and(|p| p.0),
         console: world.get_resource::<crate::console::Console>().is_some_and(|c| c.open),
         menu: world.get_resource::<crate::menu::ActiveMenu>().is_some_and(|m| m.0.is_some()),
+        test_room: crate::test_room::stands_in_room(world) && world.get_resource::<SoloBase>().is_none_or(|s| s.0.is_none()),
     };
     refusal(facts, world.contains_resource::<LeaveSave>())
 }
@@ -841,7 +852,7 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     let engine = engine_snapshot(world);
     let mut header = header(world, r.kind, &game, &engine);
     // A co-op guest's save: its own game, with the character as it is now.
-    let (game, engine) = match world.get_resource::<SoloBase>().and_then(|s| s.0.as_deref()) {
+    let (mut game, engine) = match world.get_resource::<SoloBase>().and_then(|s| s.0.as_deref()) {
         Some(solo) => {
             let mut e = solo.engine.clone();
             (e.third_person, e.distance, e.sneak, e.always_run, e.flashlight, e.magazine) = (engine.third_person, engine.distance, engine.sneak, engine.always_run, engine.flashlight, engine.magazine);
@@ -861,10 +872,30 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
         }
         None => (game, engine),
     };
+    // Nothing the test room put up goes into a save, wherever the player saves from.
+    if let Some(room) = world.get_resource::<SimState>().and_then(crate::test_room::room_cell) {
+        let left_out = game.sim.leave_out_created_in(room);
+        if left_out > 0 {
+            info!("save: {left_out} test room reference(s) left out");
+        }
+    }
     let refs = game.sim.refs.len();
     header.codemods = codemods.iter().map(|(id, state)| (id.clone(), state.version.clone())).collect();
     let mut body = SaveBody::new(game, engine);
     body.codemods = codemods;
+    body.runtime_forms_v1 = world
+        .get_resource::<crate::codemod_p2c::Phase2cBridge>()
+        .and_then(|b| b.export_runtime_forms_section());
+    body.codemod_world_v1 = world
+        .get_resource::<crate::codemod_p2c1::Phase2c1Bridge>()
+        .and_then(|b| b.export_world_section());
+    body.codemod_vehicles_v1 = world
+        .get_resource::<crate::codemod_p2d::Phase2dBridge>()
+        .and_then(|b| {
+            world
+                .get_resource::<crate::sim::SimState>()
+                .and_then(|sim| b.build_save_section(sim))
+        });
     let snapshot_ms = t0.elapsed().as_secs_f64() * 1e3;
     world.resource_mut::<SaveWrites>().waiting.push(Unwritten {
         path,
@@ -1579,11 +1610,11 @@ pub fn read_for_load(path: &std::path::Path, current: &[PluginEntry]) -> Result<
         let body = serde_json::from_slice(&f.body).map_err(with_path)?;
         return Ok((f.header, checked(body)?, None));
     }
-    let mut raw: serde_json::Value = serde_json::from_slice(&f.body).map_err(with_path)?;
+    let mut split: fnv_save::RemappableSaveBody = serde_json::from_slice(&f.body).map_err(with_path)?;
     // Retired aliases are reserved identities, not plugin-indexed records. This
     // first persistence format supports identical/appended load orders only;
     // refuse before the generic walker can remap or discard their provenance.
-    if raw.get("game").and_then(|g| g.get("retired_scene_bases")).is_some_and(|v| v.as_object().is_none_or(|m| !m.is_empty())) {
+    if split.game.get("retired_scene_bases").is_some_and(|v| v.as_object().is_none_or(|m| !m.is_empty())) {
         return Err(format!("{} contains retired temporary scene identities and cannot be loaded with a reordered or missing plugin list", path.display()));
     }
     // Lambda handles and their saved `ref` tokens all have index FE. The walker keeps
@@ -1592,7 +1623,7 @@ pub fn read_for_load(path: &std::path::Path, current: &[PluginEntry]) -> Result<
     // plugin's record. Refuse that case (explicit or legacy positional handles).
     let lambda = fnv_game::game::LAMBDA_BASE;
     if matches!(remap.form(lambda), fnv_save::Remapped::Kept(n) if n != lambda)
-        && raw.get("game").and_then(|g| g.get("lambdas")).and_then(|v| v.as_array()).is_some_and(|l| !l.is_empty())
+        && split.game.get("lambdas").and_then(|v| v.as_array()).is_some_and(|l| !l.is_empty())
     {
         return Err(format!("{} contains runtime lambda definitions and cannot be loaded while its plugin at index FE moves", path.display()));
     }
@@ -1602,18 +1633,23 @@ pub fn read_for_load(path: &std::path::Path, current: &[PluginEntry]) -> Result<
     }
     let added: Vec<&str> = current.iter().filter(|c| !f.header.plugins.iter().any(|p| p.name.eq_ignore_ascii_case(&c.name))).map(|c| c.name.as_str()).collect();
     let moved = remap.moved().iter().map(|(n, a, b)| format!("{n} {a:02X}->{b:02X}")).collect::<Vec<_>>();
-    // Code-mod storage keys are opaque to the FormID walker, and the RNG word
-    // position can exceed u64. Deserialize these records from the original
-    // bytes so serde_json::Value cannot round their position through f64.
-    let code_mods = if raw.as_object_mut().and_then(|fields| fields.remove("codemods")).is_some() {
-        let original: fnv_save::SaveBody<serde::de::IgnoredAny> = serde_json::from_slice(&f.body).map_err(with_path)?;
-        original.codemods
-    } else {
-        Default::default()
-    };
+    // Code-mod storage keys are opaque to the FormID walker, the RNG word
+    // position can exceed u64, and optional mod sections must stay isolated from
+    // whole-body `serde_json::Value` parsing. Both `codemods` and the optional
+    // sections were decoded/captured directly from `&f.body` above.
+    let (runtime_forms_v1, codemod_world_v1, codemod_vehicles_v1) = split.decode_optional_sections();
+    let code_mods = split.codemods;
+    let mut fields = serde_json::Map::with_capacity(3);
+    fields.insert("format".into(), serde_json::Value::String(split.format));
+    fields.insert("game".into(), split.game);
+    fields.insert("engine".into(), split.engine);
+    let mut raw = serde_json::Value::Object(fields);
     let report = fnv_save::remap_json_with(&mut raw, &remap, &fnv_game::game::SAVE_PAIR_FIELDS);
     let mut body = checked(serde_json::from_value(raw).map_err(with_path)?)?;
     body.codemods = code_mods;
+    body.runtime_forms_v1 = runtime_forms_v1;
+    body.codemod_world_v1 = codemod_world_v1;
+    body.codemod_vehicles_v1 = codemod_vehicles_v1;
     let gone = |id: fnv_sim::FormId| fnv_save::is_gone(id.0);
     let dropped_game = body.game.drop_gone(gone);
     let e = &mut body.engine;
@@ -1723,7 +1759,7 @@ mod tests {
     }
 
     fn calm() -> Facts {
-        Facts { loading_screen: false, crossing: false, dead: false, saves_disabled: false, dialogue: false, script_menu: false, mode: Mode::Playing, paused: false, console: false, menu: false }
+        Facts { loading_screen: false, crossing: false, dead: false, saves_disabled: false, dialogue: false, script_menu: false, test_room: false, mode: Mode::Playing, paused: false, console: false, menu: false }
     }
 
     /// A guest that leaves keeps what it earned beside the host: its autosave is not held

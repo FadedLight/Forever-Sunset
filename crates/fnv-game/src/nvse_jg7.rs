@@ -8,7 +8,12 @@
 use crate::game::{menus, Game, RunCtx};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
+
+/// Game seconds a ToggleDisableSaves 1 holds saving back before it no longer counts
+/// ([`Game::saves_disabled`]) [design: Light, 2026-12-04; a scene that disables saving
+/// is over well within five minutes, a disable left on by a stopped script is not].
+pub const SAVE_DISABLE_LIMIT: f64 = 300.0;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// ToggleCombatMusic 0: off "until the game is restarted" [documented: ToggleCombatMusic],
@@ -87,10 +92,10 @@ pub struct Jg7State {
     /// jg7 diagnostics, GetNiLODLevel -1 before any SetNiLODLevel].
     pub lod_level: Option<i64>,
     /// ToggleDisableSaves: the calling script's plugin (its lower-case name) that disabled
-    /// saving. Every console, query and Script Runner call counts as one shared plugin,
-    /// `CONSOLE_OR_RUNTIME` (#7229: those share one mod index
-    /// [documented: "the console ... share one mod index"]).
-    pub saves_disabled_by: BTreeSet<String>,
+    /// saving, with the game time ([`Game::time`]) it last did. Every console, query and
+    /// Script Runner call counts as one shared plugin, `CONSOLE_OR_RUNTIME` (#7229: those
+    /// share one mod index [documented: "the console ... share one mod index"]).
+    pub saves_disabled_by: BTreeMap<String, f64>,
     /// SetUIUpdateSound: 1 quest failed, 2 quest added, 3 quest completed, 4 location
     /// discovered.
     pub ui_sounds: HashMap<i64, FormId>,
@@ -155,9 +160,18 @@ impl Game<'_> {
         out
     }
 
-    /// Whether a script has disabled saving (ToggleDisableSaves) [documented].
+    /// Whether a script has disabled saving (ToggleDisableSaves) [documented], counting
+    /// only a disable younger than [`SAVE_DISABLE_LIMIT`]: one left on longer (its script
+    /// stopped, or enabled saving again from another plugin's form) no longer holds
+    /// saving back [design: Light, 2026-12-04, "a script active" blocked his saves].
     pub fn saves_disabled(&self) -> bool {
-        !self.other.jg7.saves_disabled_by.is_empty()
+        self.other.jg7.saves_disabled_by.values().any(|since| self.time - since < SAVE_DISABLE_LIMIT)
+    }
+
+    /// The plugins (lower-case names) whose disable of saving has outlived
+    /// [`SAVE_DISABLE_LIMIT`], for the log.
+    pub fn stale_save_disables(&self) -> Vec<String> {
+        self.other.jg7.saves_disabled_by.iter().filter(|(_, since)| self.time - **since >= SAVE_DISABLE_LIMIT).map(|(p, _)| p.clone()).collect()
     }
 
     /// Whether the level-up menu is enabled (`ToggleLevelUpMenu`, on by default) [documented].
@@ -306,7 +320,7 @@ pub(crate) fn mod_owner<'a>(g: &'a Game<'a>) -> &'a str {
 }
 
 /// The JohnnyGuitar batch-7 functions; `None` for any other name.
-pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
 
     let v = match name {
@@ -371,7 +385,14 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         "toggledisablesaves" => {
             let owner = mod_owner(g).to_string();
             if num(args, 0, 0.0) != 0.0 {
-                g.other.jg7.saves_disabled_by.insert(owner);
+                let now = g.time;
+                if !g.other.jg7.saves_disabled_by.contains_key(&owner) {
+                    tracing::info!("saves: disabled by a script of plugin {owner:?} (quest {:?}, reference {:?})", ctx.quest, ctx.self_ref);
+                }
+                // Each call renews it: a script that keeps saving off every frame (NS's
+                // Save Restrictions) holds it; one that turned it off once and stopped
+                // goes stale ([`SAVE_DISABLE_LIMIT`]).
+                g.other.jg7.saves_disabled_by.insert(owner, now);
             } else {
                 g.other.jg7.saves_disabled_by.remove(&owner);
             }

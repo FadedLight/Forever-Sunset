@@ -1023,6 +1023,19 @@ impl DestructionStage {
 
 pub use crate::package::PackageDef;
 
+/// Interior-mutable runtime overlay on [`GameData`] for Code Mods 0.2 `content.define`.
+#[derive(Default)]
+struct GameDataRuntimeOverlay {
+    sigs: HashMap<FormId, [u8; 4]>,
+    edids: HashMap<String, FormId>,
+    edid_of: HashMap<FormId, String>,
+    full_names: HashMap<FormId, String>,
+    actors: HashMap<FormId, ActorDef>,
+    template_base: HashMap<FormId, u32>,
+    leveled_actor_injections: HashMap<FormId, Vec<(u64, FormId, u16, u16)>>,
+    recipes: HashMap<FormId, crate::crafting::RecipeDef>,
+}
+
 pub struct GameData {
     pub table: FunctionTable,
     pub param_types: ParamTypes,
@@ -1125,6 +1138,9 @@ pub struct GameData {
     /// Lazy cache for [`GameData::forms_of_type`], keyed by form type code, populated on
     /// first query so repeat `GetLoadedTypeArray` calls avoid scanning all `sigs` [design].
     forms_by_type_cache: std::sync::RwLock<HashMap<i32, Vec<FormId>>>,
+    /// Fast-path guard for Code Mods 0.2 runtime forms/patches/leveled-actor injections.
+    has_runtime_overlay: std::sync::atomic::AtomicBool,
+    runtime_overlay: std::sync::RwLock<GameDataRuntimeOverlay>,
     /// The decoded subrecords of the record types JIP's trait getters read
     /// ([`FIELD_SIGS`]; jip-records.md), enums as their numbers, decoded on first use.
     pub record_fields: RecordFields,
@@ -1838,19 +1854,32 @@ pub type Fields = Vec<([u8; 4], Json)>;
 
 pub struct RecordFields {
     schema: Schema,
-    records: HashMap<FormId, (Record, OnceLock<Fields>)>,
+    records: HashMap<FormId, (Record, u16, OnceLock<Fields>)>,
+    /// Per plugin, a FormID's master index (its top byte) to its load-order index
+    /// (`LoadOrder::to_global`), so a decoded FormID field names the load-order form.
+    masters: Vec<[u8; 256]>,
 }
 
 impl RecordFields {
-    fn new(schema: &Schema, records: impl IntoIterator<Item = (FormId, Record)>) -> RecordFields {
-        RecordFields { schema: schema.clone(), records: records.into_iter().map(|(f, r)| (f, (r, OnceLock::new()))).collect() }
+    fn new(schema: &Schema, lo: &LoadOrder, records: impl IntoIterator<Item = (FormId, usize, Record)>) -> RecordFields {
+        let masters = (0..lo.plugins.len()).map(|pi| std::array::from_fn(|i| lo.to_global(pi, (i as u32) << 24).map_or(pi as u8, |g| (g >> 24) as u8))).collect();
+        RecordFields { schema: schema.clone(), records: records.into_iter().map(|(f, pi, r)| (f, (r, pi as u16, OnceLock::new()))).collect(), masters }
     }
 
-    /// The decoded subrecords of `form`, in record order; `None` when it is not a
-    /// winning record of a [`FIELD_SIGS`] type.
+    /// The decoded subrecords of `form`, in record order, FormID fields as load-order
+    /// FormIDs; `None` when it is not a winning record of a [`FIELD_SIGS`] type.
+    ///
+    /// The fields were read file-local before 2026-12-03, so a plugin's WRLD CNAM read
+    /// its own master index: Desert Natural Weathers' `GetCurrentClimate` gave
+    /// 0x0904D94B, not its AADNClimate, its OnCellEnter handler returned before
+    /// zeroing the DLC weathers' gating globals, and Dead Money weather rolled in the
+    /// Mojave [observed: Nuclear Sunset, 2026-12-03].
     pub fn get(&self, form: &FormId) -> Option<&Fields> {
-        let (r, fields) = self.records.get(form)?;
-        Some(fields.get_or_init(|| numeric_fields(&self.schema, r)))
+        let (r, pi, fields) = self.records.get(form)?;
+        Some(fields.get_or_init(|| {
+            let map = self.masters.get(usize::from(*pi));
+            numeric_fields(&self.schema, r, &|local| map.map_or(local, |m| (u32::from(m[(local >> 24) as usize]) << 24) | (local & 0x00FF_FFFF)))
+        }))
     }
 
     /// How many records there are (decoded or not).
@@ -1878,21 +1907,43 @@ const ACTOR_SUBS: [[u8; 4]; 25] = [
 
 /// A record's subrecords decoded by the schema, with each enum as its number (the
 /// decoder names them) so a script getter can return it.
-fn numeric_fields(schema: &Schema, r: &Record) -> Vec<([u8; 4], Json)> {
-    let mut ctx = DecodeCtx { schema, on_formid: None };
+fn numeric_fields(schema: &Schema, r: &Record, to_global: &dyn Fn(u32) -> u32) -> Vec<([u8; 4], Json)> {
     let mut out = Vec::new();
     let actor = matches!(&r.header.sig, b"NPC_" | b"CREA");
     for s in r.subrecords().unwrap_or_default() {
         if actor && !ACTOR_SUBS.contains(&s.sig) {
             continue;
         }
-        let Some(mut v) = decode_sub(&r.header.sig, &s, &mut ctx).value else { continue };
+        let mut seen: Vec<u32> = Vec::new();
+        let mut note = |f: u32| seen.push(f);
+        let decoded = decode_sub(&r.header.sig, &s, &mut DecodeCtx { schema, on_formid: Some(&mut note) }).value;
+        let Some(mut v) = decoded else { continue };
         if let Some(def) = schema.lookup(&r.header.sig, &s.sig) {
             enums_to_numbers(schema, &def.ty, &mut v);
+        }
+        if !seen.is_empty() {
+            formids_to_global(&mut v, &seen, to_global);
         }
         out.push((s.sig, v));
     }
     out
+}
+
+/// Rewrite the FormID values the decoder met (`seen`, file-local, written as
+/// `fnv_esm::decode::formid_str`) as load-order FormIDs. 0 (none) stays 0.
+fn formids_to_global(v: &mut Json, seen: &[u32], to_global: &dyn Fn(u32) -> u32) {
+    match v {
+        Json::String(s) => {
+            if let Some(&l) = seen.iter().find(|&&l| *s == fnv_esm::decode::formid_str(l)) {
+                if l != 0 {
+                    *s = fnv_esm::decode::formid_str(to_global(l));
+                }
+            }
+        }
+        Json::Array(a) => a.iter_mut().for_each(|x| formids_to_global(x, seen, to_global)),
+        Json::Object(o) => o.values_mut().for_each(|x| formids_to_global(x, seen, to_global)),
+        _ => {}
+    }
 }
 
 fn enums_to_numbers(schema: &Schema, t: &TypeDef, v: &mut Json) {
@@ -2135,7 +2186,7 @@ impl GameData {
             .collect();
         clock.lap("object bounds");
         let form_flags: HashMap<FormId, u32> = winners.iter().filter(|(_, _, r)| r.header.flags != 0).map(|&(g, _, r)| (FormId(g), r.header.flags)).collect();
-        let record_fields = RecordFields::new(schema, winners.iter().filter(|(_, _, r)| FIELD_SIGS.contains(&r.header.sig)).map(|&(g, _, r)| (FormId(g), r.clone())));
+        let record_fields = RecordFields::new(schema, lo, winners.iter().filter(|(_, _, r)| FIELD_SIGS.contains(&r.header.sig)).map(|&(g, pi, r)| (FormId(g), pi, r.clone())));
         let station_flags: HashMap<FormId, u32> = winners.iter().filter(|w| &w.2.header.sig == b"TACT").map(|w| (FormId(w.0), w.2.header.flags)).collect();
         let talking_voices: HashMap<FormId, FormId> = winners
             .iter()
@@ -2207,6 +2258,8 @@ impl GameData {
             full_names: HashMap::new(),
             sigs: HashMap::new(),
             forms_by_type_cache: std::sync::RwLock::new(HashMap::new()),
+            has_runtime_overlay: std::sync::atomic::AtomicBool::new(false),
+            runtime_overlay: std::sync::RwLock::new(GameDataRuntimeOverlay::default()),
             ini_texts: Vec::new(),
             record_fields,
             scripted_by_cell: BTreeMap::new(),
@@ -2827,6 +2880,13 @@ impl GameData {
     }
 
     pub fn name(&self, id: FormId) -> String {
+        if self.has_runtime_overlay.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                if let Some(n) = ov.full_names.get(&id).or_else(|| ov.edid_of.get(&id)) {
+                    return n.clone();
+                }
+            }
+        }
         match self.edid_of.get(&id) {
             Some(e) => e.clone(),
             None => id.to_string(),
@@ -2863,7 +2923,194 @@ impl GameData {
     }
 
     pub fn sig(&self, id: FormId) -> Option<[u8; 4]> {
+        if self.has_runtime_overlay.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                if let Some(&s) = ov.sigs.get(&id) {
+                    return Some(s);
+                }
+            }
+        }
         self.sigs.get(&id).copied()
+    }
+
+    /// Look up an actor base definition, checking the Code Mods 0.2 runtime overlay first.
+    pub fn runtime_actor(&self, id: FormId) -> Option<ActorDef> {
+        if self.has_runtime_overlay.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                if let Some(a) = ov.actors.get(&id) {
+                    return Some(a.clone());
+                }
+            }
+        }
+        self.actors.get(&id).cloned()
+    }
+
+    /// Upsert a runtime-defined form's signature, Editor ID, display name, and optional
+    /// actor / faction-reaction metadata in `GameData`'s runtime overlay.
+    pub fn upsert_runtime_form_meta(
+        &self,
+        id: FormId,
+        sig: [u8; 4],
+        edid: Option<String>,
+        full_name: Option<String>,
+        actor: Option<ActorDef>,
+    ) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.sigs.insert(id, sig);
+            if let Some(e) = edid {
+                ov.edids.insert(e.to_ascii_lowercase(), id);
+                ov.edid_of.insert(id, e);
+            }
+            if let Some(n) = full_name {
+                ov.full_names.insert(id, n);
+            }
+            if let Some(a) = actor {
+                ov.actors.insert(id, a);
+            }
+            self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Record the visual template base FormID for a runtime-defined NPC so the renderer
+    /// can build its 3D humanoid rig/appearance when spawned via `spawn-world-ref`.
+    pub fn set_runtime_template_base(&self, id: FormId, template_base: u32) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.template_base.insert(id, template_base);
+            self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Return the visual template base FormID for a runtime-defined NPC, if any.
+    pub fn runtime_template_base(&self, id: FormId) -> Option<u32> {
+        if !self.has_runtime_overlay.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        self.runtime_overlay
+            .read()
+            .ok()
+            .and_then(|ov| ov.template_base.get(&id).copied())
+    }
+
+    /// Remove a runtime-defined form from `GameData`'s runtime overlay.
+    pub fn remove_runtime_form_meta(&self, id: FormId) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.sigs.remove(&id);
+            ov.edid_of.remove(&id);
+            ov.full_names.remove(&id);
+            ov.actors.remove(&id);
+            ov.template_base.remove(&id);
+            ov.edids.retain(|_, v| *v != id);
+            let active = !ov.sigs.is_empty()
+                || !ov.actors.is_empty()
+                || !ov.leveled_actor_injections.is_empty()
+                || !ov.recipes.is_empty();
+            self.has_runtime_overlay.store(active, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Add an additive leveled-actor injection tagged with its owning handle token.
+    pub fn add_runtime_leveled_actor(&self, list_id: FormId, token: u64, actor_base: FormId, level: u16, count: u16) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.leveled_actor_injections
+                .entry(list_id)
+                .or_default()
+                .push((token, actor_base, level, count));
+            self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Remove an additive leveled-actor injection by its owning handle token.
+    pub fn remove_runtime_leveled_actor(&self, token: u64) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            for entries in ov.leveled_actor_injections.values_mut() {
+                entries.retain(|(t, _, _, _)| *t != token);
+            }
+            ov.leveled_actor_injections.retain(|_, v| !v.is_empty());
+            let active = !ov.sigs.is_empty()
+                || !ov.actors.is_empty()
+                || !ov.leveled_actor_injections.is_empty()
+                || !ov.recipes.is_empty();
+            self.has_runtime_overlay.store(active, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Insert or update a Code Mods 0.2 runtime crafting recipe (non-destructive overlay).
+    pub fn upsert_runtime_recipe(&self, id: FormId, recipe: crate::crafting::RecipeDef) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.recipes.insert(id, recipe);
+            self.has_runtime_overlay.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Remove a Code Mods 0.2 runtime crafting recipe.
+    pub fn remove_runtime_recipe(&self, id: FormId) {
+        if let Ok(mut ov) = self.runtime_overlay.write() {
+            ov.recipes.remove(&id);
+            let active = !ov.sigs.is_empty()
+                || !ov.actors.is_empty()
+                || !ov.leveled_actor_injections.is_empty()
+                || !ov.recipes.is_empty();
+            self.has_runtime_overlay.store(active, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Look up a crafting recipe by FormID, checking vanilla recipes first and then runtime overlay.
+    pub fn recipe(&self, id: FormId) -> Option<crate::crafting::RecipeDef> {
+        if let Some(r) = self.recipes.get(&id) {
+            return Some(r.clone());
+        }
+        if !self.has_runtime_overlay.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        self.runtime_overlay.read().ok().and_then(|ov| ov.recipes.get(&id).cloned())
+    }
+
+    /// Return all recipes (vanilla + runtime overlay) listed under `category`.
+    pub fn recipes_in_category(&self, category: FormId) -> Vec<std::borrow::Cow<'_, crate::crafting::RecipeDef>> {
+        let mut out: Vec<std::borrow::Cow<'_, crate::crafting::RecipeDef>> = self
+            .recipes
+            .values()
+            .filter(|r| r.listed_under(category))
+            .map(std::borrow::Cow::Borrowed)
+            .collect();
+        if self.has_runtime_overlay.load(std::sync::atomic::Ordering::Acquire) {
+            if let Ok(ov) = self.runtime_overlay.read() {
+                out.extend(
+                    ov.recipes
+                        .values()
+                        .filter(|r| r.listed_under(category))
+                        .cloned()
+                        .map(std::borrow::Cow::Owned),
+                );
+            }
+        }
+        out
+    }
+
+    /// Total number of recipes (vanilla + runtime overlay).
+    pub fn total_recipes_len(&self) -> usize {
+        let extra = if self.has_runtime_overlay.load(std::sync::atomic::Ordering::Acquire) {
+            self.runtime_overlay.read().ok().map_or(0, |ov| ov.recipes.len())
+        } else {
+            0
+        };
+        self.recipes.len() + extra
+    }
+
+    /// Return any active additive leveled-actor injections for `list_id`.
+    pub fn runtime_leveled_actor_entries(&self, list_id: FormId) -> Vec<(FormId, u16, u16)> {
+        if !self.has_runtime_overlay.load(std::sync::atomic::Ordering::Relaxed) {
+            return Vec::new();
+        }
+        self.runtime_overlay
+            .read()
+            .ok()
+            .and_then(|ov| {
+                ov.leveled_actor_injections
+                    .get(&list_id)
+                    .map(|v| v.iter().map(|&(_, b, l, c)| (b, l, c)).collect())
+            })
+            .unwrap_or_default()
     }
 
     pub fn is_quest(&self, id: FormId) -> bool {

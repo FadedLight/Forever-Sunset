@@ -1659,6 +1659,42 @@ fn recently_loaded(loaded_at: &HashMap<FormId, f64>, now: f64) -> HashSet<FormId
     loaded_at.iter().filter(|(_, at)| now - **at <= RECENTLY_LOADED_HOURS).map(|(a, _)| *a).collect()
 }
 
+/// Where a load door of the loaded cells (`key`, in worldspace `world`) leads, for the
+/// residents ([`Core::take_cells`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BeyondDoor {
+    /// An interior other than `key` (the original's Mid-Low level).
+    Interior(FormId),
+    /// The exterior cell of another worldspace the door lands in (TTW's Oasis gate, #3052).
+    OtherWorld(FormId),
+}
+
+fn beyond_door(refs: &RefTable, world: u32, key: CellKey, tp: &fnv_sim::refs::Teleport) -> Option<BeyondDoor> {
+    let c = refs.teleport_cell(tp)?;
+    match refs.world_of(c) {
+        None => (key != CellKey::Interior(c.0)).then_some(BeyondDoor::Interior(c)),
+        Some(w) if w.0 != world => Some(BeyondDoor::OtherWorld(c)),
+        // The same worldspace: its cells join when they load.
+        Some(_) => None,
+    }
+}
+
+/// The persistent actors of exterior cell `cell` (a worldspace's persistent references
+/// are filed under the exterior cell containing them, `RefTable::from_index`). Only
+/// persistent ones: the original keeps them in memory wherever they are, so they have a
+/// Low process [documented: GECK wiki (JIP) GetActorsByProcessingLevel, Low "everyone
+/// else"; hypothesis: that this includes a persistent actor of an unloaded worldspace];
+/// an unloaded cell's temporary actors are not handed over.
+fn persistent_actors_in(refs: &RefTable, cell: FormId) -> Vec<FormId> {
+    refs.by_cell
+        .get(&cell)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|r| is_actor(refs, *r) && refs.get(*r).is_some_and(|p| p.in_persistent_group || p.flags & fnv_sim::refs::FLAG_PERSISTENT != 0))
+        .collect()
+}
+
 /// The interiors a load door of the loaded cells leads into (the original's Mid-Low
 /// level, as `Core::take_cells` finds them).
 fn interiors_behind_doors(world: &WorldData, streamer: &Streamer, refs: &RefTable) -> HashSet<u32> {
@@ -1736,6 +1772,20 @@ pub struct Residents {
 /// Standalone packages own their simulation; in play mode `SimState` owns it
 /// [design: `drive`]. Shared by drawing and prefetch so neither selects a stale world.
 impl Residents {
+    /// Apply pending Code Mods 0.2 Phase 2C `ai-patrols` directives into `fnv_ai::Ai`.
+    pub fn apply_codemod_ai(
+        &mut self,
+        sets: Vec<(u32, u64, nvf_play::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
+        clears: Vec<u32>,
+    ) {
+        for actor in clears {
+            self.core.ai.clear_codemod_directive(FormId(actor));
+        }
+        for (actor, token, order) in sets {
+            let directive = crate::codemod_content::to_ai_directive(token, &order);
+            self.core.ai.set_codemod_directive(FormId(actor), directive);
+        }
+    }
     /// A game places actor `id` itself from now on, here: its AI does not walk it until
     /// [`Residents::release_pose`] (a darts opponent, `darts_world.rs`) [design].
     pub fn hold_pose(&mut self, id: u32, pose: RemotePose) {
@@ -2288,7 +2338,8 @@ impl Core {
             let creature = matches!(game.world.forms.sig(base), Some(sig) if &sig == b"CREA" || &sig == b"LVLC");
             let label = format!("{} {id}", game.data.name(base));
             info!("ai [{}] {label}: created by a script (PlaceAtMe) at ({:.0}, {:.0}, {:.0}): a resident from there", self.clock_text, pos[0], pos[1], pos[2]);
-            self.add_resident(id, base.0, creature, 1.0, pos, label, true);
+            let draw_base = game.data.runtime_template_base(base).unwrap_or(base.0);
+            self.add_resident(id, draw_base, creature, 1.0, pos, label, true);
             if let Some(r) = self.list.last_mut().filter(|r| r.actor == id) {
                 r.first_steps = Some(FirstSteps::new("its creation by a script"));
                 r.at_once = true;
@@ -2443,11 +2494,16 @@ impl Core {
                 CellKey::Interior(id) => (world.index.cells.get(&id), None),
             };
             let mut behind_doors = Vec::new();
+            let mut other_worlds = Vec::new();
             for r in cell.into_iter().flat_map(|c| c.refs.iter()).chain(persistent.into_iter().flatten()) {
                 if is_actor(refs, FormId(*r)) {
                     self.add(refs, FormId(*r), None);
                 } else if let Some(tp) = refs.get(FormId(*r)).and_then(|d| d.teleport.as_ref()) {
-                    behind_doors.extend(refs.teleport_cell(tp).filter(|c| refs.world_of(*c).is_none() && key != CellKey::Interior(c.0)));
+                    match beyond_door(refs, world.world, key, tp) {
+                        Some(BeyondDoor::Interior(c)) => behind_doors.push(c),
+                        Some(BeyondDoor::OtherWorld(c)) => other_worlds.push(c),
+                        None => {}
+                    }
                 }
             }
             // The original's Mid-Low level: the actors of the interiors reached by doors
@@ -2464,6 +2520,22 @@ impl Core {
                 if self.list.len() > had {
                     let names: Vec<&str> = self.list[had..].iter().map(|r| r.label.as_str()).collect();
                     info!("ai: {} behind a door from the loaded cells, in {}: {}", names.len(), c.edid.as_deref().unwrap_or("an interior"), names.join(", "));
+                }
+            }
+            // Through a load door into another worldspace (#3052: TTW's Oasis gate, whose
+            // Birch must walk out to MS10BirchGreetsMarker): the persistent actors of the
+            // cell the door lands in, at the Low level, once, as that cell's own would be
+            // if it loaded. One cell per door, so a few actors, not a worldspace's all.
+            for c in other_worlds {
+                let had = self.list.len();
+                for r in persistent_actors_in(refs, c) {
+                    self.add(refs, r, None);
+                }
+                if self.list.len() > had {
+                    let names: Vec<&str> = self.list[had..].iter().map(|r| r.label.as_str()).collect();
+                    let space = refs.world_of(c).map_or(0, |w| w.0);
+                    let cell_name = world.index.cells.get(&c.0).and_then(|c| c.edid.as_deref()).unwrap_or("an exterior cell");
+                    info!("ai: {} behind a load door into worldspace {space:08X}, in {cell_name}: {}", names.len(), names.join(", "));
                 }
             }
         }
@@ -3061,10 +3133,13 @@ impl Core {
     /// (`fnv_ai::Ai::apply_navmesh_switches`, `apply_door_locks`, `apply_obstacles`).
     fn switch_navmeshes(&mut self, game: &mut Game, nav: &mut NavState) {
         use crate::profile::{ai_count, AiCount};
+        let Some(graph) = nav.graph_mut() else {
+            return;
+        };
         ai_count(AiCount::NavPolls, 1);
         ai_count(AiCount::SwitchesPolled, game.nav_switches.navmeshes.len());
         let span = info_span!("ai::nav_switches").entered();
-        let switched = self.ai.apply_navmesh_switches(game, &mut nav.graph);
+        let switched = self.ai.apply_navmesh_switches(game, graph);
         drop(span);
         if let Some(replanned) = switched {
             ai_count(AiCount::SwitchesChanged, 1);
@@ -3076,7 +3151,7 @@ impl Core {
         // (`fnv_ai::Ai::apply_door_locks`).
         crate::profile::ai_lock_serial(game.world.lock_serial());
         let span = info_span!("ai::door_locks").entered();
-        let locks = self.ai.apply_door_locks(game, &mut nav.graph);
+        let locks = self.ai.apply_door_locks(game, graph);
         drop(span);
         if let Some(again) = locks {
             ai_count(AiCount::LocksChanged, 1);
@@ -3086,11 +3161,11 @@ impl Core {
         // Doors enabled or disabled since open or close their ways: load doors (issue
         // #2566) and doors that open in place (#2405) (`fnv_ai::Ai::apply_door_presence`).
         let span = info_span!("ai::door_presence").entered();
-        let doors = self.ai.apply_door_presence(game, &mut nav.graph);
+        let doors = self.ai.apply_door_presence(game, graph);
         drop(span);
         if let Some(again) = doors {
             let who: Vec<String> = again.iter().map(|a| format!("{:08X}", a.0)).collect();
-            info!("nav: doors enabled or disabled; {} not in the world now; {} actors choose their package again [{}]", nav.graph.disabled_doors.len(), again.len(), who.join(", "));
+            info!("nav: doors enabled or disabled; {} not in the world now; {} actors choose their package again [{}]", graph.disabled_doors.len(), again.len(), who.join(", "));
         }
         // A door that opens in place that closed someone's way has opened (#2405,
         // `fnv_ai::Ai::apply_doors_opened`): the packages set aside come back.
@@ -3100,14 +3175,14 @@ impl Core {
         }
         // Obstacles enabled or disabled since cut or free the navmesh under them
         // (`fnv_ai::Ai::apply_obstacles`, docs/spec-notes/navmesh.md §7).
-        ai_count(AiCount::ObstaclesPolled, nav.graph.obstacles.len());
+        ai_count(AiCount::ObstaclesPolled, graph.obstacles.len());
         let span = info_span!("ai::obstacles").entered();
-        let obstacles = self.ai.apply_obstacles(game, &mut nav.graph);
+        let obstacles = self.ai.apply_obstacles(game, graph);
         drop(span);
         if let Some((changed, again)) = obstacles {
             ai_count(AiCount::ObstaclesChanged, 1);
-            let which: Vec<String> = changed.iter().map(|r| format!("{r:08X} {}", if nav.graph.obstacles.get(r).is_some_and(|o| o.enabled) { "on" } else { "off" })).collect();
-            info!("nav: obstacles switched [{}]; {} triangles cut now; {} actors plan their way again", which.join(", "), nav.graph.cut_triangles(), again.len());
+            let which: Vec<String> = changed.iter().map(|r| format!("{r:08X} {}", if graph.obstacles.get(r).is_some_and(|o| o.enabled) { "on" } else { "off" })).collect();
+            info!("nav: obstacles switched [{}]; {} triangles cut now; {} actors plan their way again", which.join(", "), graph.cut_triangles(), again.len());
         }
     }
 
@@ -3651,7 +3726,9 @@ impl Core {
                 if let Some(t) = use_target {
                     self.use_aims.insert(r.actor, t);
                 }
-                if tactics.posts.get(&r.actor).is_some_and(|p| p.kind == fnv_game::combat_group::PostKind::Cover) {
+                // A run to cover, or to hide from a target out of reach (§24), turns the
+                // way it goes.
+                if tactics.posts.get(&r.actor).is_some_and(|p| matches!(p.kind, fnv_game::combat_group::PostKind::Cover | fnv_game::combat_group::PostKind::Hide | fnv_game::combat_group::PostKind::Withdraw)) {
                     self.to_cover.insert(r.actor);
                 }
             }
@@ -3787,8 +3864,9 @@ impl Core {
                         | AiEvent::Talk { .. }
                         | AiEvent::NoTalk { .. }
                         | AiEvent::TalkUnseen { .. }
-                        | AiEvent::LeadsPlayer { .. }
-                        | AiEvent::LeadStuck { .. }
+                        | AiEvent::AwaitsTrigger { .. }
+                        | AiEvent::SelfFix { .. }
+                        | AiEvent::TargetGone { .. }
                         | AiEvent::WalkUp { .. }
                         | AiEvent::WalkedUp { .. }
                         | AiEvent::PushedBack { .. }
@@ -3815,6 +3893,8 @@ impl Core {
                         | AiEvent::Flee { .. }
                         | AiEvent::FleeArrived { .. }
                         | AiEvent::Cornered { .. }
+                        | AiEvent::OutOfReach { .. }
+                        | AiEvent::Reachable { .. }
                         | AiEvent::SearchOver { .. }
                         | AiEvent::PackageHolds { .. }
                         | AiEvent::SearchBack { .. }
@@ -4107,8 +4187,20 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         ),
         AiEvent::CaughtUp { target, away, stop_at, .. } => format!("has caught up with {}: {away:.0} units away, stops within {stop_at:.0}", n(target)),
         AiEvent::NoTalk { package, why } => format!("does not talk ({}): {why}", n(package)),
-        AiEvent::LeadsPlayer { package, to, away } => format!("walks the player into its trigger location ({}): {away:.0} units away, to ({:.0}, {:.0}, {:.0})", n(package), to[0], to[1], to[2]),
-        AiEvent::LeadStuck { package, left } => format!("stops walking the player into its trigger location ({}): no nearer for {} s, {left:.0} units short; talks where the player stands", n(package), fnv_ai::carry::LEAD_STUCK_SECONDS),
+        AiEvent::AwaitsTrigger { package, away } => format!("waits for the player to step into its trigger location ({}): {away:.0} units away; the player is not walked", n(package)),
+        AiEvent::SelfFix { package, again, stuck_for } => {
+            if *again {
+                format!("self-fix: no way made to the place of {} for {stuck_for:.0} s: its package chosen again (as ResetAI)", n(package))
+            } else {
+                format!("self-fix: no way made to the place of {} for {stuck_for:.0} s: its way planned again", n(package))
+            }
+        }
+        AiEvent::TargetGone { package, target } => format!(
+            "self-fix: {} is gone (disabled, deleted or dead): {} set aside for {} h, the next package chosen",
+            n(target),
+            n(package),
+            fnv_ai::carry::GONE_BLOCK_HOURS
+        ),
         AiEvent::TalkUnseen { package, target, away } => format!("waits to talk to {} ({}): {away:.0} units away, with something solid between", n(target), n(package)),
         AiEvent::Hello { line, away } => format!("says hello to the player from {away:.0} units, line {line}"),
         AiEvent::IdleChatter { line, away } => format!("chatters ({away:.0} units from the player), line {line}"),
@@ -4223,6 +4315,19 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             "is cornered by {}: nowhere to flee, {}",
             if *from == FormId::PLAYER_REF { "the player".to_string() } else { n(from) },
             if *hides { "hides where it is, crouched" } else { "stands" }
+        ),
+        AiEvent::OutOfReach { target, why, away, end, at } => format!(
+            "cannot reach {}, {away:.0} units away: {}, twice; it closes in no more (aimed at ({:.0}, {:.0}, {:.0}){})",
+            if *target == FormId::PLAYER_REF { "the player".to_string() } else { n(target) },
+            why.text(),
+            at[0],
+            at[1],
+            at[2],
+            end.map_or(String::new(), |e| format!(", its way ends at ({:.0}, {:.0}, {:.0})", e[0], e[1], e[2]))
+        ),
+        AiEvent::Reachable { target, away } => format!(
+            "can reach {} again, {away:.0} units away: it closes in",
+            if *target == FormId::PLAYER_REF { "the player".to_string() } else { n(target) }
         ),
         AiEvent::SearchOver { why } => format!("stops searching: {why}"),
         AiEvent::PackageHolds { package, held: true } => format!("keeps to its package {} in the fight (Continue During Combat)", n(package)),
@@ -5149,7 +5254,7 @@ pub(crate) mod tests {
         residents
     }
 
-    use super::{carries_cell, drawn_twice, level_for, newly_loaded, package_cells, recently_loaded, RunEnd, StopRun, RECENTLY_LOADED_HOURS};
+    use super::{beyond_door, carries_cell, drawn_twice, level_for, newly_loaded, package_cells, persistent_actors_in, recently_loaded, BeyondDoor, RunEnd, StopRun, RECENTLY_LOADED_HOURS};
     use crate::world::CellKey;
     use fnv_ai::ProcessLevel;
     use fnv_sim::FormId;
@@ -5238,6 +5343,59 @@ pub(crate) mod tests {
         // An interior and back to the same worldspace.
         assert_eq!(newly_loaded(&mut seen, &mut world, NORTH, [CellKey::Interior(0x0010_E03B)].into()), vec![CellKey::Interior(0x0010_E03B)]);
         assert_eq!(newly_loaded(&mut seen, &mut world, NORTH, squares(&[(1, 0), (2, 0)])).len(), 2);
+    }
+
+    /// #3052: the Oasis gate (TTW) is a load door from the Capital Wasteland into the
+    /// Oasis worldspace. Its far side is handed over: Birch, persistent in the cell the
+    /// door lands in, joins; a temporary actor there does not; a door into the loaded
+    /// worldspace itself adds nothing, and interiors stay as they were. FormIDs of the
+    /// Oasis side as in the NS load order [observed: `fnvtool world refs --world Oasis`,
+    /// `esm decode` of 0x060A2433]; the Wasteland cell and the interior are made up.
+    #[test]
+    fn a_load_door_into_another_worldspace_hands_over_the_persistent_actors_beyond_it() {
+        use fnv_sim::refs::{PlacedRef, Teleport};
+        use fnv_sim::RefTable;
+        const WASTELAND: u32 = 0x0607_EA1F;
+        const OASIS: u32 = 0x060A_0C2B;
+        const OASIS_CELL: u32 = 0x060A_0C35; // OasisCell01, grid (-3, 28)
+        const WASTE_CELL: u32 = 0x0000_7001; // made up: Wasteland (-3, 28)
+        const INTERIOR: u32 = 0x0000_7002; // made up
+        const OASIS_DOOR: u32 = 0x060A_2432; // OasisDoorToWasteland
+        const BIRCH: u32 = 0x0602_A2C5; // MS10BirchRef, persistent
+        const TEMP: u32 = 0x0000_7003; // made up: a temporary actor in the same cell
+        let placed = |id: u32, sig: &[u8; 4], cell: u32, persistent: bool, pos: [f32; 3]| PlacedRef {
+            id: FormId(id), sig: *sig, edid: None, base: FormId(1), cell: Some(FormId(cell)), stored_in: Some(FormId(cell)), plugin: 0,
+            flags: if persistent { fnv_sim::refs::FLAG_PERSISTENT } else { 0 }, in_persistent_group: persistent, pos, rot: [0.0; 3],
+            scale: None, count: None, ammo: None, health: None, owner: None, lock: None, teleport: None, enable_parent: None, linked: None,
+            patrol_idle: None, patrol_topic: None, merchant_container: None, marker_reputation: None, open_by_default: false, primitive: None,
+            activate_parents: Vec::new(), parent_activate_only: false, prompt: None, radiation: None, radius: None, encounter_zone: None,
+            level_modifier: None, map_marker: None, radio: None,
+        };
+        let mut refs = RefTable::default();
+        refs.cell_world.insert(FormId(OASIS_CELL), FormId(OASIS));
+        refs.cell_world.insert(FormId(WASTE_CELL), FormId(WASTELAND));
+        refs.world_grid.insert(FormId(OASIS), [((-3, 28), FormId(OASIS_CELL))].into());
+        refs.world_grid.insert(FormId(WASTELAND), [((-3, 28), FormId(WASTE_CELL))].into());
+        for r in [
+            placed(OASIS_DOOR, b"REFR", OASIS_CELL, true, [-9852.8, 117007.5, 18115.4]),
+            placed(BIRCH, b"ACHR", OASIS_CELL, true, [-8668.9, 115603.5, 17961.0]),
+            placed(TEMP, b"ACHR", OASIS_CELL, false, [-8700.0, 115700.0, 17960.0]),
+            placed(0x0000_7004, b"REFR", INTERIOR, false, [0.0; 3]),
+        ] {
+            refs.by_cell.entry(r.cell.unwrap()).or_default().push(r.id);
+            refs.refs.insert(r.id, r);
+        }
+        // WastelandDoorToOasis's XTEL: OasisDoorToWasteland, landing at (-9784.8, 116970.3).
+        let gate = Teleport { door: FormId(OASIS_DOOR), pos: [-9784.8, 116970.25, 17974.3], rot: [0.0; 3], no_alarm: false };
+        let here = CellKey::Exterior((-3, 28));
+        assert_eq!(beyond_door(&refs, WASTELAND, here, &gate), Some(BeyondDoor::OtherWorld(FormId(OASIS_CELL))));
+        assert_eq!(persistent_actors_in(&refs, FormId(OASIS_CELL)), vec![FormId(BIRCH)], "Birch, not the temporary actor");
+        // Standing in the Oasis itself, the same door adds nothing: its cells load.
+        assert_eq!(beyond_door(&refs, OASIS, here, &gate), None);
+        // Interiors as before, the interior one stands in excepted.
+        let inside = Teleport { door: FormId(0x0000_7004), pos: [0.0; 3], rot: [0.0; 3], no_alarm: false };
+        assert_eq!(beyond_door(&refs, WASTELAND, here, &inside), Some(BeyondDoor::Interior(FormId(INTERIOR))));
+        assert_eq!(beyond_door(&refs, WASTELAND, CellKey::Interior(INTERIOR), &inside), None);
     }
 
     /// #2461: a reference with two bodies is reported with both, one with one body is

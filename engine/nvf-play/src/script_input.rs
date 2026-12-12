@@ -42,6 +42,9 @@ impl Plugin for ScriptInputPlugin {
 pub struct ScriptBlocked {
     pub keys: Vec<KeyCode>,
     pub mouse: Vec<MouseButton>,
+    /// The controls DisableControl turned off, for the controller's bindings (keys and
+    /// mouse buttons go by [`Self::keys`] and [`Self::mouse`]).
+    pub controls: Vec<Control>,
 }
 
 /// The actual non-key movement view used by IsControlPressed, without inventing
@@ -237,6 +240,9 @@ fn script_input(
     let codes = input.blocked();
     blocked.keys = codes.iter().filter(|&&c| c < MOUSE_BASE).filter_map(|&c| dik_key(c as u8)).collect();
     blocked.mouse = codes.iter().filter_map(|&c| mouse_of(c)).collect();
+    blocked.controls = input.disabled_controls.iter()
+        .filter_map(|&c| GAME_CONTROLS[..GAME_INI_CONTROLS].get(usize::from(c)).map(|(control, _, _)| *control))
+        .collect();
     for c in std::mem::take(&mut input.taps).into_iter().chain(input.script_held.iter().copied()) {
         match c.checked_sub(MOUSE_BASE) {
             Some(_) => mouse_of(c).into_iter().for_each(|b| mouse.press(b)),
@@ -419,6 +425,43 @@ fn pad_trigger_value(pad: &crate::pad::device::ActionPad<'_>, button: GamepadBut
     }
 }
 
+/// The left stick's press in the scripts' button mask (XInput's left-thumb bit).
+const L3_MASK: u32 = 0x40;
+/// A left-stick press held at least this long is a hold, seconds: the pad resolver's
+/// default Hold time (`crate::pad::resolver::HOLD_TIME`).
+const L3_TAP: f32 = crate::pad::resolver::HOLD_TIME;
+
+/// L3 for scripts: only a tap, told on the frame it comes up, never a hold [design:
+/// Light, 2026-12-04, "tap the left joystick it sprints but if I hold it I crouch".
+/// Nuclear Sunset's Enhanced Movement sprints on its controller button 64, L3, in toggle
+/// mode (`iSprintButton = 64`, `bToggleModeButton = 1`), while NVForever's Crouch/Sneak can
+/// be bound to Hold LS; a hold must not also toggle the sprint]. With L3 not held and no
+/// tap ending, the bit is clear; a tap sets it for one frame, so a script sees it go down
+/// and come up.
+fn l3_taps_only(buttons: u32, now: std::time::Instant) -> u32 {
+    use std::sync::Mutex;
+    static DOWN_SINCE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let Ok(mut since) = DOWN_SINCE.lock() else { return buttons };
+    let held = buttons & L3_MASK != 0;
+    let rest = buttons & !L3_MASK;
+    match (held, *since) {
+        (true, None) => {
+            *since = Some(now);
+            rest
+        }
+        (true, Some(_)) => rest,
+        (false, Some(t)) => {
+            *since = None;
+            if now.duration_since(t).as_secs_f32() < L3_TAP {
+                rest | L3_MASK
+            } else {
+                rest
+            }
+        }
+        (false, None) => rest,
+    }
+}
+
 /// Publish live gamepad state across all connected action-filtered pads so controller
 /// queries, `OnButtonDown`/`OnButtonUp`, and `SetOnTriggerDownEventHandler`/
 /// `SetOnTriggerUpEventHandler` (via `Game::jip_keys` in `Game::tick` / `Game::page_tick`)
@@ -446,6 +489,7 @@ fn sync_pad_state(game: &mut fnv_game::game::Game, pads: &crate::pad::ActionPads
             right_stick = r;
         }
     }
+    let buttons = l3_taps_only(buttons, std::time::Instant::now());
     let pad = &mut game.jip2.told.pad;
     pad.connected = connected;
     pad.buttons = buttons;
@@ -994,5 +1038,28 @@ mod pad_trigger_event_tests {
         *app.world_mut().resource_mut::<VatsMode>() = VatsMode::for_test_dead_eye(Phase::Firing);
         app.update();
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.jip2.told.aiming);
+    }
+}
+
+#[cfg(test)]
+mod l3_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A short press of L3 reaches the scripts once, as it comes up; a long one never;
+    /// the other buttons pass untouched.
+    #[test]
+    fn l3_reaches_scripts_only_as_a_tap() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Tap: down at 0, up at 100 ms.
+        assert_eq!(l3_taps_only(L3_MASK | 1, at(0)), 1, "held: not told");
+        assert_eq!(l3_taps_only(L3_MASK, at(50)), 0);
+        assert_eq!(l3_taps_only(0, at(100)), L3_MASK, "a tap: told as it comes up");
+        assert_eq!(l3_taps_only(0, at(120)), 0, "for one frame");
+        // Hold: down at 200, up at 900 ms.
+        assert_eq!(l3_taps_only(L3_MASK, at(200)), 0);
+        assert_eq!(l3_taps_only(L3_MASK, at(800)), 0);
+        assert_eq!(l3_taps_only(0, at(900)), 0, "a hold: never told");
     }
 }

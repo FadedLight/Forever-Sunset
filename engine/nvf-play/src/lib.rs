@@ -34,7 +34,13 @@ pub mod combat;
 pub mod compass;
 pub mod compass_strip;
 pub mod clipboard;
+pub mod codemod_p2a;
 pub mod codemods;
+pub mod codemod_p2b;
+pub mod codemod_p2b1;
+pub mod codemod_p2c;
+pub mod codemod_p2c1;
+pub mod codemod_p2d;
 pub mod console;
 pub mod soft_keyboard;
 pub mod editor;
@@ -146,6 +152,11 @@ pub mod poker_tables;
 pub mod menu;
 pub mod menu_shapes;
 pub mod mod_log;
+pub mod bug_hunt;
+pub mod test_room;
+pub mod sweep;
+pub mod bug_log;
+pub mod mod_list;
 pub mod gas_traps;
 pub mod grass_fire;
 pub mod mines;
@@ -227,6 +238,7 @@ pub mod vats_classic;
 pub mod vats_mode;
 pub mod kill_cam;
 pub mod weapon_wheel;
+pub mod coop_voice;
 pub mod voice;
 pub mod voice_filter;
 pub mod wait;
@@ -562,7 +574,8 @@ impl Plugin for PlayPlugin {
             .init_resource::<furniture::PlayerSeat>()
             .configure_sets(Update, (PlaySet::Input, PlaySet::Physics, PlaySet::Activation, PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync).chain())
             .add_plugins((sim::SimPlugin, phys::PhysPlugin, player::PlayerPlugin, activate::ActivatePlugin, menu::MenuPlugin, dropped::DroppedPlugin, moved::MovedPlugin, pause::PausePlugin, wait::WaitPlugin, flashlight::FlashlightPlugin))
-            .add_plugins((script::ScriptPlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin, radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
+            .add_plugins((script::ScriptPlugin, codemod_p2a::CodemodPhase2aPlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin, radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
+            .add_plugins(coop_voice::CoopVoicePlugin)
             .add_plugins((world_sounds::WorldSoundsPlugin, effect_sounds::EffectSoundsPlugin, reticle::ReticlePlugin, quick_loot::QuickLootPlugin, xp_meter::XpMeterPlugin, radiation::RadiationPlugin, borders::BordersPlugin))
             .add_plugins((ui_sounds::UiSoundsPlugin, pad::PadPlugin, key_repeat::KeyRepeatPlugin, rumble::RumblePlugin, shake::ShakePlugin, script_input::ScriptInputPlugin, aim_assist::AimAssistPlugin))
             .add_plugins(script_switches::ScriptSwitchesPlugin)
@@ -590,6 +603,11 @@ impl Plugin for PlayPlugin {
             .add_plugins(poker::PokerPlugin)
             .add_plugins((crime::CrimePlugin, reputation::ReputationPlugin, knockouts::KnockoutsPlugin, after_combat::AfterCombatPlugin))
             .add_plugins((console::ConsolePlugin, soft_keyboard::SoftKeyboardPlugin))
+            .add_plugins(mod_list::ModListPlugin)
+            .add_plugins(bug_log::BugLogPlugin)
+            .add_plugins(bug_hunt::BugHuntPlugin)
+            .add_plugins(test_room::TestRoomPlugin)
+            .add_plugins(sweep::SweepPlugin)
             .add_plugins(editor::EditorPlugin)
             .add_plugins(location_markers::LocationMarkersPlugin)
             .add_plugins(collision_view::CollisionViewPlugin)
@@ -633,7 +651,12 @@ impl Plugin for PlayPlugin {
             .add_plugins(tweaks::TweaksPlugin)
             .add_plugins(hardcore::HardcorePlugin)
             .add_plugins((ui_colour::UiColourPlugin, language::LanguagePlugin))
-            .add_plugins((casino_hud::CasinoHudPlugin, flourish::FlourishPlugin, poker_tables::PokerTablesPlugin));
+            .add_plugins((casino_hud::CasinoHudPlugin, flourish::FlourishPlugin, poker_tables::PokerTablesPlugin))
+            .add_plugins(codemod_p2b::CodemodPhase2bPlugin)
+            .add_plugins(codemod_p2b1::CodemodPhase2b1Plugin)
+            .add_plugins(codemod_p2c::Phase2cPlugin)
+            .add_plugins(codemod_p2c1::CodemodPhase2c1Plugin)
+            .add_plugins(codemod_p2d::CodemodPhase2dPlugin);
         test_aid::setup(app);
         stress::setup(app);
         if benchmark {

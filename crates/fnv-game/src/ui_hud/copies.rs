@@ -281,6 +281,38 @@ fn share(value: f64) -> f64 {
     }
 }
 
+/// Whether a child of `tile` works its own `x` out from its parent's: its expression starts by
+/// copying `parent()`'s `x`. Vanilla UI Plus and Clean Vanilla HUD build `template_meter` as
+/// a `rect` holding the tick `image`, whose `x` is `<copy src="parent" trait="x"/>` with a
+/// small nudge [observed: their `menus\prefabs\hudtemplates.xml`, 2026-12-12]; the
+/// stock template is the image alone (`tiles/vanilla.rs` tests).
+fn child_copies_parent_x(ui: &Ui, tile: TileId) -> bool {
+    ui.tile(tile).children.iter().any(|&child| {
+        let child = ui.tile(child);
+        child.trait_index("x").and_then(|k| child.traits[k].expr.as_ref()).is_some_and(|ops| {
+            ops.first().is_some_and(|op| {
+                op.kind == fnv_ui::expr::OpKind::Copy
+                    && matches!(&op.arg, fnv_ui::expr::Arg::Ref { src: fnv_ui::expr::Src::Parent, name } if name.eq_ignore_ascii_case("x"))
+            })
+        })
+    })
+}
+
+/// The `x` to write on a meter so its ticks start at `at` in its piece. A child placed
+/// within its parent that also copies the parent's `x` takes it twice, so the right
+/// anchored AP bar started 2 × (326 − width) in and ran off the screen's edge [observed:
+/// the owner's play test recording at 1920 x 1080, 2026-12-12, the ticks from x 1785 px
+/// past the bracket; the health bar 19 units right]; half of it lands the ticks at `at`
+/// with the template's own nudge kept [hypothesis: the original lays such a meter out as
+/// those mods were made for].
+pub fn meter_x(ui: &Ui, tile: TileId, at: f64) -> f64 {
+    if child_copies_parent_x(ui, tile) {
+        at / 2.0
+    } else {
+        at
+    }
+}
+
 pub(super) fn write_under(ui: &mut Ui, root: TileId, shown: Shown, texts: &Texts) {
     let input = &texts.frame;
     // Whole ticks, AP right anchored; condition nearest unit [observed: hud.md §14.3].
@@ -288,7 +320,7 @@ pub(super) fn write_under(ui: &mut Ui, root: TileId, shown: Shown, texts: &Texts
         if let Some(tile) = find_under(ui, root, path) {
             let width = (share(value) * 37.0).floor() * 8.0;
             num(ui, tile, "width", width);
-            num(ui, tile, "x", if right { 30.0 + 296.0 - width } else { 20.0 });
+            num(ui, tile, "x", meter_x(ui, tile, if right { 30.0 + 296.0 - width } else { 20.0 }));
         }
     }
     if let Some(tile) = find_under(ui, root, "ActionPoints/meter:0") {
@@ -398,7 +430,7 @@ fn write_enemy(ui: &mut Ui, root: TileId, shown: Shown, input: &Frame) {
             // hypothesis: rule between shares 0.156, 0.178, 0.5, 1.0].
             let width = 16.0 * (share(enemy.health) * 15.0).floor();
             num(ui, tile, "width", width);
-            num(ui, tile, "x", 171.0 - width / 2.0);
+            num(ui, tile, "x", meter_x(ui, tile, 171.0 - width / 2.0));
         }
         if let Some(tile) = find_under(ui, enemy_root, "justify_center_text") {
             string(ui, tile, &enemy.name);

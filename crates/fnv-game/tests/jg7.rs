@@ -127,6 +127,12 @@ fn switches() {
     assert!(g.saves_disabled());
     q(&mut g, "ToggleDisableSaves 0");
     assert!(!g.saves_disabled());
+    // A disable left on past the limit stops holding saving back (self-heal).
+    q(&mut g, "ToggleDisableSaves 1");
+    assert!(g.saves_disabled() && g.stale_save_disables().is_empty());
+    g.time += fnv_game::nvse_jg7::SAVE_DISABLE_LIMIT;
+    assert!(!g.saves_disabled());
+    assert_eq!(g.stale_save_disables().len(), 1);
 }
 
 #[test]

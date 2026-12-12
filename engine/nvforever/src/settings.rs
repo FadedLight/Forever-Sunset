@@ -240,6 +240,8 @@ pub fn register(app: &mut App) {
     register_display(app);
     register_distances(app);
     register_graphics(app);
+    // The texture size cap, until now `NVF_TEXTURE_CAP` only [design: owner 2026-11-20].
+    crate::memory_budget::register_setting(app, GROUP_GRAPHICS);
     if crate::mobile_performance::enabled() {
         crate::mobile_performance::register(app);
     }
@@ -1107,6 +1109,9 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("physics-rate", "the play mode's physics, which a benchmark does not run"),
     (FRAME_GENERATION_KEY, "every benchmark draws without generated frames"),
     (FRAMES_KEY, "every benchmark draws without generated frames"),
+    // The fork's two memory rows (memory_budget.rs), listed by the play mode only.
+    ("texture-size-limit", "the machine's own memory budget: a benchmark keeps it automatic"),
+    ("gpu-memory", "the machine's own memory budget: a benchmark keeps it automatic"),
     ("language", "the game's interface, which a benchmark does not draw"),
     ("menu-font", "the game's interface, which a benchmark does not draw"),
     ("sneak-gauges", "the game's interface, which a benchmark does not draw"),
@@ -1735,7 +1740,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         Setting { key: CLOUDS_KEY, group: GROUP_GRAPHICS, label: "Volumetric clouds (experimental)", note: CLOUDS_NOTE, switches: "--graphics-only", get: |_| false, set: |_, _| {}, slider: None },
         ChoiceList { names: |_| CLOUD_CHOICES.iter().map(|c| (*c).to_string()).collect(), chosen: clouds_chosen, pick: take_clouds, save: clouds_chosen, load: take_clouds, ask_keep: false },
     );
-    let switches: [Switch; 28] = [
+    let switches: [Switch; 35] = [
         (
             "fine-shadows",
             "Longer sun shadows",
@@ -1801,6 +1806,80 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             "--graphics, --graphics-only",
             |w| w.resource::<Graphics>().sharpen,
             |w, on| w.resource_mut::<Graphics>().sharpen = on,
+        ),
+        (
+            "clarity",
+            "Clarity (old)",
+            "On: the first, finer clarity: what is darker than its surroundings is shaded a little deeper. It can make cloud edges look odd; Clarity (the wider one) is the one the rework look uses.",
+            "--graphics",
+            |w| w.resource::<Graphics>().clarity,
+            |w, on| w.resource_mut::<Graphics>().clarity = on,
+        ),
+        (
+            "local-contrast",
+            "Local contrast",
+            "On: each pixel stands a little further from its surroundings where they are even, so surfaces read with more detail; strong edges keep their look.",
+            "--graphics",
+            |w| w.resource::<Graphics>().local_contrast,
+            |w, on| w.resource_mut::<Graphics>().local_contrast = on,
+        ),
+        (
+            "bump-detail",
+            "Bump detail",
+            "On: flat textures get a light relief, as if lit from the upper left, so they read with a little depth.",
+            "--graphics",
+            |w| w.resource::<Graphics>().bump_detail,
+            |w, on| w.resource_mut::<Graphics>().bump_detail = on,
+        ),
+        (
+            "ambient-light",
+            // Optional: the whole rework look leaves it as it is [the owner, 2026-12-06: "Add
+            // (optional) to ambient light and make the whole rework look follow my settings"].
+            "Ambient light (optional)",
+            "On: a soft light gathered from the surroundings lies over the picture, more where they are bright, with a little more colour in dull tones.",
+            "--graphics",
+            |w| w.resource::<Graphics>().ambient_light,
+            |w, on| w.resource_mut::<Graphics>().ambient_light = on,
+        ),
+        (
+            "clarity-wide",
+            "Clarity",
+            "On: a wide clarity on the mid tones, so shapes and shade read more clearly.",
+            "--graphics",
+            |w| w.resource::<Graphics>().clarity_wide,
+            |w, on| w.resource_mut::<Graphics>().clarity_wide = on,
+        ),
+        (
+            "depth-cues",
+            "Depth cues",
+            "On: what lies below its surroundings is shaded a little, so the edges between near and far shapes read more clearly.",
+            "--graphics",
+            |w| w.resource::<Graphics>().depth_cues,
+            |w, on| w.resource_mut::<Graphics>().depth_cues = on,
+        ),
+        (
+            // The key was `rework-look` until 2026-12-06, when the row stopped counting Ambient
+            // light: an INI written before holds that row's old value (0 for the four on and
+            // Ambient light off, the owner's own), and the start applies a row whose stored value
+            // differs from its state, so under the old key it would have turned the four off.
+            "whole-rework-look",
+            "Whole rework look",
+            "On: Clarity, Local contrast, Bump detail and Depth cues all on (Clarity (old) off); off: all off. Ambient light stays as you set it.",
+            "--graphics",
+            // Ambient light is optional: neither read nor set here, so the row follows the
+            // player's own choice for it [the owner, 2026-12-06: "make the whole rework look
+            // follow my settings"].
+            |w| {
+                let g = w.resource::<Graphics>();
+                g.local_contrast && g.bump_detail && g.clarity_wide && g.depth_cues
+            },
+            // The old, finer Clarity is left out: it made cloud edges look odd [the owner,
+            // 2026-12-03: "Let clarity 2 be the main clarity"].
+            |w, on| {
+                let mut g = w.resource_mut::<Graphics>();
+                (g.local_contrast, g.bump_detail, g.clarity_wide, g.depth_cues) = (on, on, on, on);
+                g.clarity = false;
+            },
         ),
         (
             "anisotropic",
@@ -1988,6 +2067,9 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
     // Read once at the start like Authored materials; the row keeps the next start's choice
     // (gpu_occlusion.rs).
     crate::gpu_occlusion::add_row(app, GROUP_GRAPHICS);
+    // The ray-traced lighting rows (#3009): read once at the start like Physical lighting, off in
+    // every preset, greyed while the device refused their feature in this run (rt_settings.rs).
+    crate::rt_settings::add_rows(app, GROUP_GRAPHICS);
     // World decal limit (#3776; decals.rs).
     crate::decals::add_row(app, GROUP_GRAPHICS);
     // #5135: eye adaptation runs under the run's Physical lighting even with the light glow
@@ -2000,6 +2082,15 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         // By the anti-tiling switch alone: it differs from where anti-tiling applies only with the test argument `--terrain-tile 0`.
         parallax_status(nvf_assets::authored::enabled(), g.is_some_and(|g| g.authored_materials), g.is_some_and(|g| g.terrain_anti_tiling))
     });
+    // #7342: the terrain parallax's depth, 0 to 200 % in steps of 10 (terrain.rs
+    // `TerrainParallaxDepth`, applied at once by `sync_parallax_depth`); greyed in the game
+    // while Terrain parallax is off or greyed (`parallax_depth_status`), in the launcher by the
+    // shared rules, which name the same three rows.
+    nvf_play::settings::set_needs_in_game(app, TERRAIN_PARALLAX_DEPTH_KEY, |w| {
+        let g = w.get_resource::<Graphics>();
+        parallax_depth_status(nvf_assets::authored::enabled(), g.is_some_and(|g| g.authored_materials), g.is_some_and(|g| g.terrain_parallax), g.is_some_and(|g| g.terrain_anti_tiling))
+    });
+    add_setting(app, Setting::slider(TERRAIN_PARALLAX_DEPTH_KEY, GROUP_GRAPHICS, "Terrain parallax depth", TERRAIN_PARALLAX_DEPTH_NOTE, parallax_depth_slider()));
     // #3032 stage 3: the light in the air's strength, 0 to 200 % in steps of 10 (greyed while
     // its switch is off: `settings_layout::NEEDS`); Sun shafts are greyed while the light is
     // wanted at a strength above 0 (they yield to it where it draws, shafts.rs): the game's page
@@ -2013,6 +2104,171 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         shafts_status(w.get_resource::<AirWanted>().is_some_and(|a| a.0), aid, w.get_resource::<AirStrengthSetting>().copied().unwrap_or_default().0)
     });
     add_setting(app, Setting::slider(VOLUMETRIC_LIGHT_STRENGTH_KEY, GROUP_GRAPHICS, "Volumetric light strength", VOLUMETRIC_LIGHT_STRENGTH_NOTE, air_strength_slider()));
+    // The post passes' strengths (Nuclear Sunset fork; post.rs `PostStrength`), each greyed
+    // while its switch is off (`settings_layout::NEEDS`).
+    for (i, (key, label, note)) in POST_STRENGTH_ROWS.into_iter().enumerate() {
+        add_setting(app, Setting::slider(key, GROUP_GRAPHICS, label, note, post_strength_slider(i)));
+    }
+    // The player's own colour grade (Nuclear Sunset fork; post.rs `ColourGrade`): four sliders
+    // that change nothing at their middle (Display › Colour Grading).
+    for (key, label, note, slider) in colour_grade_rows() {
+        add_setting(app, Setting::slider(key, GROUP_GRAPHICS, label, note, slider));
+    }
+}
+
+/// The colour grade rows: key, label, note and slider, in the page's order [design: Light
+/// 2026-12-06, "some options for color grading like saturation"]. Each slider's middle is
+/// the neutral value (100%, or 0 for warmth), so a fresh INI changes nothing.
+fn colour_grade_rows() -> [(&'static str, &'static str, &'static str, Slider); 4] {
+    use crate::post::ColourGrade;
+    [
+        (
+            "colour-saturation",
+            "Saturation",
+            "How colourful the picture is: 100% as it is, 0% black and white, up to 200%. Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).saturation, ColourGrade::SATURATION_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.saturation = to_thousandth(grade_value(v, ColourGrade::SATURATION_RANGE))),
+                min: 0.0,
+                step: 0.025,
+                shown: Some(|v| format!("{:.0}%", grade_value(v, ColourGrade::SATURATION_RANGE) * 100.0)),
+            },
+        ),
+        (
+            "colour-contrast",
+            "Contrast",
+            "How far light and dark stand apart: 100% as it is, lower is flatter, up to 150%. Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).contrast, ColourGrade::FACTOR_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.contrast = to_thousandth(grade_value(v, ColourGrade::FACTOR_RANGE))),
+                min: 0.0,
+                step: 0.05,
+                shown: Some(|v| format!("{:.0}%", grade_value(v, ColourGrade::FACTOR_RANGE) * 100.0)),
+            },
+        ),
+        (
+            "colour-brightness",
+            "Brightness",
+            "How bright the whole picture is, from 50% to 150%; 100% as it is. Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).brightness, ColourGrade::FACTOR_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.brightness = to_thousandth(grade_value(v, ColourGrade::FACTOR_RANGE))),
+                min: 0.0,
+                step: 0.05,
+                shown: Some(|v| format!("{:.0}%", grade_value(v, ColourGrade::FACTOR_RANGE) * 100.0)),
+            },
+        ),
+        (
+            "colour-warmth",
+            "Warmth",
+            "The picture's colour temperature: 0 as it is, above 0 warmer (more orange), below 0 cooler (more blue). Not in the original.",
+            Slider {
+                get: |w| grade_part(colour_grade(w).warmth, ColourGrade::WARMTH_RANGE),
+                set: |w, v| set_colour_grade(w, |g| g.warmth = to_thousandth(grade_value(v, ColourGrade::WARMTH_RANGE))),
+                min: 0.0,
+                step: 0.025,
+                shown: Some(|v| warmth_text(grade_value(v, ColourGrade::WARMTH_RANGE))),
+            },
+        ),
+    ]
+}
+
+/// A colour grade value as its slider's part: the range `lo..=hi` as 0..=1, to the thousandth
+/// as the INI keeps it.
+fn grade_part(v: f32, (lo, hi): (f32, f32)) -> f32 {
+    to_thousandth(((v - lo) / (hi - lo)).clamp(0.0, 1.0))
+}
+
+/// The value a slider's part stands for in the range `lo..=hi`.
+fn grade_value(part: f32, (lo, hi): (f32, f32)) -> f32 {
+    lo + part.clamp(0.0, 1.0) * (hi - lo)
+}
+
+/// Warmth as the page shows it: -100 to 100 in whole numbers, 0 plain, a plus before the
+/// warmer.
+fn warmth_text(warmth: f32) -> String {
+    match (warmth * 100.0).round() as i32 {
+        0 => "0".to_string(),
+        n => format!("{n:+}"),
+    }
+}
+
+/// The player's colour grade (post.rs `ColourGrade`), the default while it is not there yet
+/// (the INI is read before every plugin's resource may exist).
+fn colour_grade(w: &World) -> crate::post::ColourGrade {
+    w.get_resource::<crate::post::ColourGrade>().copied().unwrap_or_default()
+}
+
+/// Change the player's colour grade, made when it is not there yet.
+fn set_colour_grade(w: &mut World, change: impl FnOnce(&mut crate::post::ColourGrade)) {
+    let mut grade = colour_grade(w);
+    change(&mut grade);
+    match w.get_resource_mut::<crate::post::ColourGrade>() {
+        Some(mut r) => {
+            r.set_if_neq(grade);
+        }
+        None => w.insert_resource(grade),
+    }
+}
+
+/// The post passes' strength rows, in `PostStrength`'s field order ([`strength_field`]):
+/// key, label and note.
+pub(crate) const POST_STRENGTH_ROWS: [(&str, &str, &str); 8] = [
+    ("bloom-strength", "Bloom strength", "How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%."),
+    ("sharpen-strength", "Sharpening strength", "How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%."),
+    ("clarity-strength", "Clarity (old) strength", "How strongly Clarity (old) deepens the shade: 100% as tuned, 0% none, up to 200%."),
+    ("local-contrast-strength", "Local contrast strength", "How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%."),
+    ("bump-detail-strength", "Bump detail strength", "How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%."),
+    ("ambient-light-strength", "Ambient light strength", "How strongly Ambient light glows: 100% as tuned, 0% none, up to 200%."),
+    ("clarity-wide-strength", "Clarity strength", "How strongly Clarity deepens the mid tones: 100% as tuned, 0% none, up to 200%."),
+    ("depth-cues-strength", "Depth cues strength", "How strongly Depth cues shade: 100% as tuned, 0% none, up to 200%."),
+];
+
+/// Strength row `i`'s slider: the part strength / 2 (0..=1) in steps of 0.025 (5 %), shown as
+/// 0 to 200 %, read from and written to `PostStrength` (made when it is not there yet: the
+/// INI is read before every plugin's resource may exist). A slider's parts are plain `fn`s,
+/// so each row has its own pair.
+fn post_strength_slider(i: usize) -> Slider {
+    macro_rules! parts {
+        ($($n:literal),*) => {
+            match i {
+                $($n => (
+                    (|w: &World| strength_field(&w.get_resource::<crate::post::PostStrength>().copied().unwrap_or_default(), $n) / crate::post::STRENGTH_MAX) as fn(&World) -> f32,
+                    (|w: &mut World, v: f32| set_strength(w, $n, v * crate::post::STRENGTH_MAX)) as fn(&mut World, f32),
+                ),)*
+                _ => unreachable!("PostStrength has eight strengths"),
+            }
+        };
+    }
+    let (get, set) = parts!(0, 1, 2, 3, 4, 5, 6, 7);
+    Slider { get, set, min: 0.0, step: 0.025, shown: Some(|v| format!("{:.0}%", v * crate::post::STRENGTH_MAX * 100.0)) }
+}
+
+/// `PostStrength`'s field by its index (bloom, sharpen, clarity, local contrast, bump detail).
+fn strength_field(s: &crate::post::PostStrength, i: usize) -> f32 {
+    [s.bloom, s.sharpen, s.clarity, s.local_contrast, s.bump_detail, s.ambient_light, s.clarity_wide, s.depth_cues][i]
+}
+
+/// Set `PostStrength`'s field `i` to `v` (to the thousandth, as the INI keeps it).
+fn set_strength(w: &mut World, i: usize, v: f32) {
+    let mut s = w.get_resource::<crate::post::PostStrength>().copied().unwrap_or_default();
+    let v = to_thousandth(v.clamp(0.0, crate::post::STRENGTH_MAX));
+    match i {
+        0 => s.bloom = v,
+        1 => s.sharpen = v,
+        2 => s.clarity = v,
+        3 => s.local_contrast = v,
+        4 => s.bump_detail = v,
+        5 => s.ambient_light = v,
+        6 => s.clarity_wide = v,
+        _ => s.depth_cues = v,
+    }
+    match w.get_resource_mut::<crate::post::PostStrength>() {
+        Some(mut r) => {
+            r.set_if_neq(s);
+        }
+        None => w.insert_resource(s),
+    }
 }
 
 /// Why the Sun shafts row cannot apply: the light in the air is wanted (so drawn on this device)
@@ -2069,6 +2325,54 @@ pub(crate) fn parallax_status(session: bool, row: bool, anti_tiling: bool) -> Op
         (true, _) => anti_tiling.then_some(PARALLAX_ANTI_TILING),
         (false, true) => Some(PARALLAX_RESTART),
         (false, false) => Some(PARALLAX_NEEDS),
+    }
+}
+
+/// The Terrain parallax depth row's key (#7342; terrain.rs `TerrainParallaxDepth`).
+pub(crate) const TERRAIN_PARALLAX_DEPTH_KEY: &str = "terrain-parallax-depth";
+
+/// The Terrain parallax depth row's note [design, #7342]: what 100 % and 0 % are, and where
+/// the cost is: above 100 % the march takes up to twice the steps; at 0 % the materials keep
+/// the parallax pipeline, though its march stops before reading a height map (terrain.wesl
+/// `parallax_shift`: no layer with a depth), so the switch off is the free choice.
+pub(crate) const TERRAIN_PARALLAX_DEPTH_NOTE: &str = "How deep ground relief looks: 100% is each height map's own depth, 0% flat. Above 100% costs more GPU time; Terrain parallax off costs none.";
+
+/// The NEEDS words of the Terrain parallax depth row while Terrain parallax is off
+/// (nvf_settings_layout `NEEDS`).
+pub(crate) const PARALLAX_DEPTH_NEEDS: &str = "Needs Terrain Parallax.";
+
+/// The Terrain parallax depth row's availability in the game: greyed as Terrain parallax is
+/// greyed for the run's Authored materials ([`parallax_status`]'s words), then while that row
+/// is off (`parallax`), then while Terrain anti-tiling is on, in the shared rules' order
+/// (NEEDS before NEEDS_CHOICE): nothing it sets is drawn then [design, #7342].
+pub(crate) fn parallax_depth_status(session: bool, authored: bool, parallax: bool, anti_tiling: bool) -> Option<&'static str> {
+    match parallax_status(session, authored, false) {
+        Some(why) => Some(why),
+        None if !parallax => Some(PARALLAX_DEPTH_NEEDS),
+        None => anti_tiling.then_some(PARALLAX_ANTI_TILING),
+    }
+}
+
+/// The Terrain parallax depth's slider: the part factor / 2 (0..=1) in steps of 0.05 (10 %),
+/// shown as 0 to 200 %; read from and written to `TerrainParallaxDepth` (made when it is not
+/// there yet: the INI is read before every plugin's resource may exist), as
+/// [`air_strength_slider`] is [design, #7342].
+fn parallax_depth_slider() -> Slider {
+    use crate::terrain::TerrainParallaxDepth;
+    Slider {
+        get: |w| w.get_resource::<TerrainParallaxDepth>().copied().unwrap_or_default().part(),
+        set: |w, v| {
+            let next = TerrainParallaxDepth::from_part(v);
+            match w.get_resource_mut::<TerrainParallaxDepth>() {
+                Some(mut s) => {
+                    s.set_if_neq(next);
+                }
+                None => w.insert_resource(next),
+            }
+        },
+        min: 0.0,
+        step: 0.05,
+        shown: Some(TerrainParallaxDepth::shown),
     }
 }
 
@@ -2235,7 +2539,7 @@ fn register_pipeline_waits(app: &mut App) {
     // others.
     for key in [
         "anti-aliasing", "shadow-filter", "upscaler", "upscaler-quality", "ambient-occlusion",
-        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen",
+        "fine-shadows", "bloom", "glow", "eye-adaptation", "neon-glow", "sharpen", "clarity", "local-contrast", "bump-detail", "ambient-light", "clarity-wide", "depth-cues", "whole-rework-look",
         "light-shafts", "water-reflections", "water-effects", "water-mirror", "sun-shadows", "grade",
         "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "cloud-shadows", "terrain-shadows", "heat-haze", CLOUDS_KEY, VOLUMETRIC_LIGHT_KEY, MESH_BLEND_KEY, "distant-lights",
         // ALC shadows' first point and spot light shadow views specialize their passes.
@@ -2932,8 +3236,10 @@ mod fsr_settings_tests {
     fn the_shared_rules_name_real_choices() {
         let upscalers: Vec<&str> = UPSCALERS.iter().map(|(n, _)| *n).collect();
         let frame_gen: Vec<&str> = crate::frame_gen::FrameGenKind::ALL.iter().map(|k| k.name()).collect();
+        let voice_modes = vec!["Push to Talk", "Open Mic"];
         for (row, parent, choices) in nvf_play::settings_layout::SHOWN_WITH {
             let names = match *parent {
+                "coop-voice-mode" => &voice_modes,
                 UPSCALER_KEY => &upscalers,
                 FRAME_GENERATION_KEY => &frame_gen,
                 other => panic!("{row}: a rule on {other}; name its choices here"),
@@ -3940,12 +4246,20 @@ dlss-model=Preset K
             ("eye-adaptation", &["--graphics-only"]),
             ("neon-glow", &["--graphics-only"]),
             ("sharpen", &["--graphics", "--graphics-only"]),
+            ("clarity", &["--graphics"]),
+            ("local-contrast", &["--graphics"]),
+            ("bump-detail", &["--graphics"]),
+            ("ambient-light", &["--graphics"]),
+            ("clarity-wide", &["--graphics"]),
+            ("depth-cues", &["--graphics"]),
+            ("whole-rework-look", &["--graphics"]),
             ("anisotropic", &["--graphics", "--graphics-only"]),
             (crate::graphics::AUTHORED_MATERIALS_KEY, &["--graphics-only"]),
             (crate::graphics::AUTHORED_REFLECTIONS_KEY, &["--graphics-only"]),
             ("terrain-height-blend", &["--graphics", "--graphics-only"]),
             ("terrain-anti-tiling", &["--graphics", "--graphics-only"]),
             ("terrain-parallax", &["--graphics-only"]),
+            (TERRAIN_PARALLAX_DEPTH_KEY, &[]),
             ("light-shafts", &["--graphics", "--graphics-only"]),
             ("heat-haze", &["--graphics-only"]),
             ("desert-haze", &["--graphics", "--graphics-only"]),
@@ -3955,6 +4269,9 @@ dlss-model=Preset K
             ("physical-pbr", &["--graphics-only"]),
             ("subsurface-scattering", &["--graphics-only"]),
             ("ssgi", &["--graphics-only"]),
+            (crate::rt_settings::BOUNCE_KEY, &["--graphics-only"]),
+            (crate::rt_settings::LOOK_KEY, &["--graphics-only"]),
+            (crate::rt_settings::LAMP_SHADOWS_KEY, &["--graphics-only"]),
             ("distant-lights", &["--graphics", "--graphics-only"]),
             (VOLUMETRIC_LIGHT_KEY, &["--graphics-only"]),
             (VOLUMETRIC_LIGHT_STRENGTH_KEY, &[]),
@@ -4115,6 +4432,70 @@ dlss-model=Preset K
         let note = app.world().resource::<nvf_play::settings::Settings>().list()[i].note;
         assert!(!note.contains("original"), "the page note says what the row adds, not what the original lacks (observer check 268: it draws none)");
         assert!(note.contains("anti-tiling") && note.contains("diffuse alpha"), "{note}");
+    }
+
+    /// #7342: the Terrain parallax depth row is a slider of 0 to 200 % in steps of 10 from
+    /// 100 %, with no command-line switch and a note of two lines' worth; it sets
+    /// `TerrainParallaxDepth`; in the game it is greyed while Terrain parallax is greyed (by
+    /// this run's Authored materials, or anti-tiling) or off, with the shared rules' words in
+    /// their order, and a greyed slider is not moved.
+    #[test]
+    fn the_terrain_parallax_depth_row_scales_and_greys_with_terrain_parallax() {
+        use crate::terrain::TerrainParallaxDepth;
+        assert_eq!(parallax_depth_status(true, true, true, false), None);
+        assert_eq!(parallax_depth_status(true, false, true, false), None, "as Terrain parallax: this run's Authored materials decide");
+        assert_eq!(parallax_depth_status(true, true, false, false), Some(PARALLAX_DEPTH_NEEDS));
+        assert_eq!(parallax_depth_status(true, true, true, true), Some(PARALLAX_ANTI_TILING));
+        assert_eq!(parallax_depth_status(true, true, false, true), Some(PARALLAX_DEPTH_NEEDS), "the NEEDS words before the NEEDS_CHOICE ones");
+        assert_eq!(parallax_depth_status(false, false, true, true), Some(PARALLAX_NEEDS), "the Authored materials words first");
+        assert_eq!(parallax_depth_status(false, true, false, false), Some(PARALLAX_RESTART));
+        let shared: Vec<_> = nvf_play::settings_layout::needs(TERRAIN_PARALLAX_DEPTH_KEY).iter().map(|r| (r.parent, r.choices, r.why)).collect();
+        assert_eq!(
+            shared,
+            [("authored-materials", &[][..], PARALLAX_NEEDS), ("terrain-parallax", &[][..], PARALLAX_DEPTH_NEEDS), ("terrain-anti-tiling", &["Off"][..], PARALLAX_ANTI_TILING)],
+            "the same words and order as the shared rules"
+        );
+        assert!(TERRAIN_PARALLAX_DEPTH_NOTE.chars().count() <= 150, "two lines' worth");
+        let mut app = rows_app();
+        let (switch, i) = (row(&app, "terrain-parallax"), row(&app, TERRAIN_PARALLAX_DEPTH_KEY));
+        let s = app.world().resource::<Settings>().list()[i];
+        assert_eq!((s.group, s.label, s.note, s.switches), (GROUP_GRAPHICS, "Terrain parallax depth", TERRAIN_PARALLAX_DEPTH_NOTE, ""));
+        let slider = s.slider.expect("a slider");
+        assert_eq!(nvf_play::settings::slider_values(&slider), 21, "0 % to 200 % in steps of 10 %");
+        assert_eq!((slider.text(0.0), slider.text(slider.step), slider.text(1.0)), ("0%".to_string(), "10%".to_string(), "200%".to_string()));
+        assert_eq!((slider.get)(app.world()), 0.5, "100 % by default (no resource yet: the default)");
+        let status = |app: &App| app.world().resource::<Settings>().disabled_status(app.world(), i);
+        assert!(!app.world().resource::<Graphics>().terrain_parallax);
+        assert_eq!(status(&app), Some(PARALLAX_DEPTH_NEEDS), "Terrain parallax off");
+        assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 1.0), None, "greyed: not moved");
+        assert_eq!(nvf_play::settings::flip(app.world_mut(), switch), Some(true));
+        assert_eq!(status(&app), None);
+        assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 1.0), Some(1.0));
+        assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(2.0), "200 %");
+        assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 0.25), Some(0.25));
+        assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(0.5), "50 %");
+        app.world_mut().resource_mut::<Graphics>().terrain_anti_tiling = true;
+        assert_eq!(status(&app), Some(PARALLAX_ANTI_TILING), "greyed as Terrain parallax is");
+    }
+
+    /// #7342: the depth is kept in the INI by its key (the slider's part) and read back at the
+    /// start.
+    #[test]
+    fn the_terrain_parallax_depth_is_kept_in_the_ini() {
+        use crate::terrain::TerrainParallaxDepth;
+        let dir = std::env::temp_dir().join(format!("nvf-terrain-parallax-depth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("NVForever.ini");
+        let mut app = ini_app(&path, "[Settings]\nterrain-parallax=1\nterrain-parallax-depth=0.75\n", UpscalerChoice::Off, GivenSwitches::default());
+        assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(1.5), "the stored 150 %");
+        let i = row(&app, TERRAIN_PARALLAX_DEPTH_KEY);
+        nvf_play::settings::set_slider(app.world_mut(), i, 0.25);
+        let ini = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(fnv_install::ini_get(&ini, nvf_play::settings::SECTION, TERRAIN_PARALLAX_DEPTH_KEY), Some("0.25".to_string()), "{ini}");
+        let again = ini_app(&path, &ini, UpscalerChoice::Off, GivenSwitches::default());
+        assert_eq!(*again.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(0.5), "50 % at the next start");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #5135: the Eye adaptation row is greyed in the game only while neither the light glow
@@ -4814,7 +5195,7 @@ mod benchmark_tests {
             }
         }
         marked.sort_unstable();
-        assert_eq!(marked, ["authored-materials", "authored-reflections", "occlusion-culling", "physical-pbr", "smooth-terrain", "subsurface-scattering"]);
+        assert_eq!(marked, ["authored-materials", "authored-reflections", "occlusion-culling", "physical-pbr", "rt-bounce-light", "rt-bounce-look", "rt-lamp-shadows", "smooth-terrain", "subsurface-scattering"]);
     }
 
     /// Only the rows a benchmark reads, and the Upscaler row's older key, reach the rows from
@@ -4899,5 +5280,92 @@ fps-counter=1
         app.update();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "the INI is never written");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Ambient light is optional and the colour grade is the player's own (Nuclear Sunset fork).
+#[cfg(test)]
+mod colour_grade_tests {
+    use super::*;
+    use crate::post::ColourGrade;
+
+    fn rows_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(Graphics::preset(graphics::Preset::Vanilla));
+        register_graphics(&mut app);
+        app
+    }
+
+    fn row(app: &App, key: &str) -> nvf_play::settings::Setting {
+        *app.world().resource::<nvf_play::settings::Settings>().list().iter().find(|s| s.key == key).unwrap_or_else(|| panic!("no row {key}"))
+    }
+
+    /// Whole rework look neither counts Ambient light nor sets it, so it follows the player's
+    /// own choice for it, whichever way that went [the owner, 2026-12-06: "Add (optional) to
+    /// ambient light and make the whole rework look follow my settings"].
+    #[test]
+    fn the_whole_rework_look_leaves_ambient_light_as_the_player_set_it() {
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        let (look, ambient) = (row(&app, "whole-rework-look"), row(&app, "ambient-light"));
+        assert_eq!(ambient.label, "Ambient light (optional)");
+        for start in [false, true] {
+            app.world_mut().resource_mut::<Graphics>().ambient_light = start;
+            look.put(app.world_mut(), 1.0);
+            let g = *app.world().resource::<Graphics>();
+            assert!(g.local_contrast && g.bump_detail && g.clarity_wide && g.depth_cues, "the four are on");
+            assert!(!g.clarity, "the old Clarity stays out of the look");
+            assert_eq!(g.ambient_light, start, "turning the look on leaves Ambient light as it was");
+            // Ambient light flipped on its own: the look still shows On.
+            app.world_mut().resource_mut::<Graphics>().ambient_light = !start;
+            assert_eq!(look.value(app.world()), 1.0, "On while the four are on, Ambient light either way");
+            look.put(app.world_mut(), 0.0);
+            let g = *app.world().resource::<Graphics>();
+            assert!(!g.local_contrast && !g.bump_detail && !g.clarity_wide && !g.depth_cues, "the four are off");
+            assert_eq!(g.ambient_light, !start, "turning the look off leaves Ambient light as it was");
+            assert_eq!(look.value(app.world()), 0.0);
+        }
+        // One of the four off: not the whole look.
+        look.put(app.world_mut(), 1.0);
+        app.world_mut().resource_mut::<Graphics>().depth_cues = false;
+        assert_eq!(look.value(app.world()), 0.0);
+    }
+
+    /// The Colour Grading sliders change nothing at their middle (a fresh INI is no change),
+    /// move one part each, and read in the words the page shows.
+    #[test]
+    fn the_colour_grade_sliders_are_neutral_at_their_middle() {
+        let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
+        let mut app = rows_app();
+        let keys = ["colour-saturation", "colour-contrast", "colour-brightness", "colour-warmth"];
+        let rows = keys.map(|k| row(&app, k));
+        for s in &rows {
+            let slider = s.slider.expect("a slider");
+            assert_eq!(s.value(app.world()), 0.5, "{} starts at its middle", s.key);
+            assert!(nvf_play::settings::slider_values(&slider) > nvf_play::settings::LIST_MOST, "{} has more than a list's values", s.key);
+            assert_eq!(slider.fit(0.5), 0.5, "{}: the middle is a step", s.key);
+        }
+        let words = |at: f32| rows.map(|s| s.slider.unwrap().text(at));
+        assert_eq!(words(0.5), ["100%", "100%", "100%", "0"]);
+        assert_eq!(words(0.0), ["0%", "50%", "50%", "-100"]);
+        assert_eq!(words(1.0), ["200%", "150%", "150%", "+100"]);
+        assert_eq!(rows[3].slider.unwrap().text(0.6), "+20");
+        assert!(app.world().get_resource::<ColourGrade>().is_none_or(|g| g.is_neutral()));
+        let sliders = rows.map(|s| s.slider.unwrap());
+        for (s, part) in rows.iter().zip([0.75, 0.55, 0.0, 0.6]) {
+            s.put(app.world_mut(), part);
+        }
+        let g = *app.world().resource::<ColourGrade>();
+        assert_eq!(g, ColourGrade { saturation: 1.5, contrast: 1.05, brightness: 0.5, warmth: 0.2 });
+        assert!(!g.is_neutral());
+        // What the INI keeps comes back as the same grade.
+        for (s, slider) in rows.iter().zip(sliders) {
+            let kept = format!("{:.3}", s.value(app.world())).parse::<f32>().unwrap();
+            assert_eq!(slider.fit(kept), s.value(app.world()), "{} comes back unchanged", s.key);
+        }
+        for s in &rows {
+            s.put(app.world_mut(), 0.5);
+        }
+        assert!(app.world().resource::<ColourGrade>().is_neutral(), "back at the middle: no change");
     }
 }
