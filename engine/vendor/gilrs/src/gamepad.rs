@@ -350,6 +350,35 @@ impl Gilrs {
                             }
                         }
                         RawEventType::AxisValueChanged(val, nec) => {
+                            // NVForever fix (2026-12-11): phantom/virtual pads (the endless
+                            // Pip-Boy menu scroll with Light's PS4 pad, with or without
+                            // DS4Windows) emit raw axis integers far outside any physical
+                            // range - e.g. -8454143. `axis_value` below normalizes and
+                            // clamps them to -1.0, so Bevy sees the stick held fully over
+                            // forever, and a d-pad reported as an axis latches a button at
+                            // 1.0 the same way. Drop the event before normalization; the
+                            // pad's axes keep their last sane value (0.0 if never sane).
+                            // Real hardware axes are 8-bit or 16-bit, so |raw| <= 65536
+                            // always; 100000 leaves margin for scaled backends.
+                            if val > 100_000 || val < -100_000 {
+                                // Warned once per pad id (a held stick sends many events).
+                                static AXIS_WARNED: std::sync::atomic::AtomicU64 =
+                                    std::sync::atomic::AtomicU64::new(0);
+                                let bit = 1u64 << id.0.min(63);
+                                if AXIS_WARNED.fetch_or(bit, std::sync::atomic::Ordering::Relaxed)
+                                    & bit
+                                    == 0
+                                {
+                                    warn!(
+                                        "Dropped garbage axis event on gamepad {}: raw {} for \
+                                         code {:?} (outside any physical range); its later \
+                                         axis events are dropped quietly",
+                                        id.0, val, nec
+                                    );
+                                }
+                                return self.next_event_priv(is_blocking, blocking_timeout);
+                            }
+
                             // Let's trust at least our backend code
                             let axis_info = *self.gamepad(id).inner.axis_info(nec).unwrap();
                             let nec = Code(nec);

@@ -4,7 +4,7 @@ use super::STICK_DEAD;
 use crate::bindings::{Bindings, InputDevice};
 use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
-use bevy::input::gamepad::GamepadInput;
+use bevy::input::gamepad::{GamepadAxis, GamepadInput};
 use std::{borrow::Cow, hash::Hash};
 use std::collections::{HashMap, HashSet};
 
@@ -415,8 +415,41 @@ impl ActionPad<'_> {
     pub fn just_pressed(&self, b: GamepadButton) -> bool { self.raw.just_pressed(b) && !self.blocked(b) }
     pub fn just_released(&self, b: GamepadButton) -> bool { self.raw.just_released(b) && !self.platform_blocked(b) }
     fn analog_blocked(&self, i: usize) -> bool { self.platform.is_some_and(|g| g.active || g.pads.get(&self.entity).is_some_and(|p| p.analog[i])) || self.filter.and_then(|f| f.analog.get(&self.entity)).is_some_and(|a| a[i]) }
-    pub fn left_stick(&self) -> Vec2 { if self.analog_blocked(0) { Vec2::ZERO } else { self.raw.left_stick() } }
-    pub fn right_stick(&self) -> Vec2 { if self.analog_blocked(1) { Vec2::ZERO } else { self.raw.right_stick() } }
+    pub fn left_stick(&self) -> Vec2 {
+        if self.analog_blocked(0) {
+            return Vec2::ZERO;
+        }
+        // A pad reporting axes far outside any physical range (a phantom, or a
+        // backend handing raw HID integers to Bevy unnormalised) would otherwise
+        // read as a stick held fully over forever - the endless menu scroll.
+        // Read the UNCLAMPED axes: Bevy clamps garbage like -8454143 to -1.0 on
+        // a normal `left_stick()` read, which hides it inside the physical range.
+        // Real sticks never exceed about 1.2; past 2.0 is garbage, zero it.
+        let v = Vec2 {
+            x: self.raw.get_unclamped(GamepadAxis::LeftStickX).unwrap_or(0.0),
+            y: self.raw.get_unclamped(GamepadAxis::LeftStickY).unwrap_or(0.0),
+        };
+        if v.x.is_finite() && v.y.is_finite() && v.x.abs() <= 2.0 && v.y.abs() <= 2.0 {
+            v
+        } else {
+            Vec2::ZERO
+        }
+    }
+    pub fn right_stick(&self) -> Vec2 {
+        if self.analog_blocked(1) {
+            return Vec2::ZERO;
+        }
+        // Same unclamped garbage-axis guard as `left_stick`.
+        let v = Vec2 {
+            x: self.raw.get_unclamped(GamepadAxis::RightStickX).unwrap_or(0.0),
+            y: self.raw.get_unclamped(GamepadAxis::RightStickY).unwrap_or(0.0),
+        };
+        if v.x.is_finite() && v.y.is_finite() && v.x.abs() <= 2.0 && v.y.abs() <= 2.0 {
+            v
+        } else {
+            Vec2::ZERO
+        }
+    }
     pub fn get(&self, input: impl Into<GamepadInput>) -> Option<f32> {
         let input = input.into();
         if self.platform.is_some_and(|g| g.active) { return Some(0.0); }
