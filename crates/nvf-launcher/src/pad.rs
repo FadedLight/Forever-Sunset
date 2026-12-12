@@ -1,6 +1,8 @@
 //! A controller on the launcher (Nuclear Sunset fork): XInput read on Windows, turned into
-//! the keys egui already moves its focus with. An Xbox pad, or any pad DS4Windows presents
-//! as one; other pads are not read.
+//! the keys egui already moves its focus with. An Xbox pad, any pad DS4Windows presents
+//! as one, and a PS4 pad (DualShock 4) read over HID ([`ds4`]); other pads are not read.
+
+mod ds4;
 
 /// The pad's buttons, as XInput's `wButtons` bits, with the left stick and the triggers
 /// folded in.
@@ -53,11 +55,24 @@ impl Pad {
     }
 }
 
-/// The buttons of the pad in XInput slot `slot` (0 to 3), or of the first connected one;
-/// `None` with no such pad.
+/// The buttons of the pad in XInput slot `slot` (0 to 3); with no slot, those of the first
+/// connected XInput pad and of every DualShock 4 together. `None` with no such pad.
+#[cfg(windows)]
+pub fn read(slot: Option<u32>) -> Option<u32> {
+    let xinput = read_xinput(slot);
+    if slot.is_some() {
+        return xinput;
+    }
+    match (xinput, ds4::read()) {
+        (Some(a), Some(b)) => Some(a | b),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The buttons of the pad in XInput slot `slot` (0 to 3), or of the first connected one.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub fn read(slot: Option<u32>) -> Option<u32> {
+fn read_xinput(slot: Option<u32>) -> Option<u32> {
     use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
     (0..4).filter(|i| slot.is_none_or(|s| s == *i)).find_map(|i| {
         // SAFETY: XINPUT_STATE is plain integers, so zero is a value of it.
