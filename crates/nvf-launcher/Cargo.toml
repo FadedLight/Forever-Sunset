@@ -82,7 +82,7 @@ rfd = { version = "0.15", default-features = false, features = ["common-controls
 # EnumDisplayDevicesW / EnumDisplaySettingsW; OpenProcess for the leftover temporary folders
 # (src/fomod.rs `process_alive`, #5395); SetupAPI, hid.dll and ReadFile for a PS4 pad
 # (src/pad/ds4.rs). The version winit already brings. MIT/Apache-2.0.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Input_XboxController", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_IO"], optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Input_XboxController", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Diagnostics_ToolHelp"], optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1", optional = true }

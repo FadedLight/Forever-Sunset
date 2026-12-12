@@ -219,6 +219,10 @@ pub(super) fn spawn(tx: Sender<Message>) {
                          or whitelist nvforever.exe; using its virtual Xbox pad"
                     );
                     hinted = true;
+                    // On screen too (nvf_play::pad::input_watch).
+                    if !post(&tx, Message::HiddenByDs4Windows) {
+                        return;
+                    }
                 }
                 empty_scans = empty_scans.wrapping_add(1);
             }

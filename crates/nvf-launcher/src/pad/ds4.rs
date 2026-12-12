@@ -97,6 +97,17 @@ pub fn read() -> Option<u32> {
     None
 }
 
+/// Whether DS4Windows runs while no DualShock 4 can be seen (it hides the pad).
+#[cfg(windows)]
+pub fn hidden_by_ds4windows() -> bool {
+    windows::HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(windows))]
+pub fn hidden_by_ds4windows() -> bool {
+    false
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod windows {
@@ -108,6 +119,7 @@ mod windows {
     //! `ReadFile`, which ends when the read fails (the pad unplugged or switched off).
 
     use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::Duration;
     use windows_sys::core::GUID;
@@ -241,7 +253,9 @@ mod windows {
     /// Look for pads every [`SCAN_EVERY`], starting a reading thread for each new one.
     fn scan_forever(pads: &Pads) {
         let reading: Arc<Mutex<HashSet<Vec<u16>>>> = Arc::default();
+        let mut empty_scans = 0u32;
         loop {
+            let mut seen = reading.lock().is_ok_and(|r| !r.is_empty());
             for path in hid_paths() {
                 if reading.lock().map_or(true, |r| r.contains(&path)) {
                     continue;
@@ -252,6 +266,7 @@ mod windows {
                 if !super::is_ds4(vendor, product) || (page, usage) != (GENERIC_DESKTOP, GAME_PAD) {
                     continue;
                 }
+                seen = true;
                 // Held by another program only for itself (DS4Windows' Hide DS4 Controller,
                 // HidHide): its virtual Xbox pad, if any, is read through XInput instead.
                 let Some(h) = open(&path, GENERIC_READ) else { continue };
@@ -271,8 +286,49 @@ mod windows {
                     }
                 });
             }
+            // No DualShock 4 to be seen while DS4Windows runs: it hides the pad (Hide DS4
+            // Controller, HidHide). Looked for every 15th empty scan (30 s).
+            if seen {
+                empty_scans = 0;
+                HIDDEN.store(false, Ordering::Relaxed);
+            } else {
+                if empty_scans.is_multiple_of(15) {
+                    HIDDEN.store(ds4windows_running(), Ordering::Relaxed);
+                }
+                empty_scans = empty_scans.wrapping_add(1);
+            }
             std::thread::sleep(SCAN_EVERY);
         }
+    }
+
+    /// Set while DS4Windows runs and no DualShock 4 can be seen.
+    pub static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+    /// Whether a process named `DS4Windows.exe` runs [documented: Microsoft Learn, "Taking a
+    /// Snapshot and Viewing Processes"].
+    fn ds4windows_running() -> bool {
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+        };
+        // SAFETY: plain arguments; the snapshot handle is closed by `Handle`'s drop.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return false;
+        }
+        let snap = Handle(snap);
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        // SAFETY: `snap` is a process snapshot; `entry` is writable with its dwSize set.
+        let mut more = unsafe { Process32FirstW(snap.0, &mut entry) } != 0;
+        while more {
+            let name = &entry.szExeFile;
+            let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            if String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("DS4Windows.exe") {
+                return true;
+            }
+            // SAFETY: as for Process32FirstW.
+            more = unsafe { Process32NextW(snap.0, &mut entry) } != 0;
+        }
+        false
     }
 
     /// Keep the pad's buttons in `pads` until a read fails.

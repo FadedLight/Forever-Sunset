@@ -262,6 +262,8 @@ pub struct App {
     pad: crate::pad::Pad,
     pad_on: bool,
     pad_look: f64,
+    /// The controller warning the player closed (its text), not shown again.
+    pad_warning_closed: Option<String>,
     /// Full screen (F11, the top bar's button, the pad's View), kept as `[Launcher]` `FullScreen`.
     full: bool,
     /// The kept choice, applied on the first frame.
@@ -980,6 +982,7 @@ impl App {
             pad: Default::default(),
             pad_on: false,
             pad_look: 0.0,
+            pad_warning_closed: None,
             full: false,
             full_at_start: false,
             input_pick: PadPick::Any,
@@ -1978,6 +1981,23 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // A controller problem the player can fix (Light, 2026-12-12), until closed.
+        let now = ui.ctx().input(|i| i.time);
+        let warning = if crate::pad::hidden_by_ds4windows() {
+            Some("PS4 pad hidden by DS4Windows: close DS4Windows or turn off Hide DS4 Controller (or whitelist the launcher and nvforever.exe in HidHide)".to_string())
+        } else {
+            self.pad.stuck(now).map(|b| format!("Controller input looks stuck: {} held with no change for {:.0} s", crate::pad::names(b), crate::pad::STUCK_AFTER))
+        };
+        if let Some(text) = warning.filter(|t| self.pad_warning_closed.as_ref() != Some(t)) {
+            egui::Panel::bottom("pad-warning").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.small_button("×").on_hover_text("Close").clicked() {
+                        self.pad_warning_closed = Some(text.clone());
+                    }
+                    ui.label(RichText::new(&text).small().color(theme::p().weak));
+                });
+            });
+        }
         if self.pad_on && !((self.full && !self.dash.off) || self.dash.forced) {
             egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
                 ui.label(RichText::new("Controller: press any button for the controller dashboard").small().color(theme::p().weak));

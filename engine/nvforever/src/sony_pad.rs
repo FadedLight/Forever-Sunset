@@ -211,6 +211,8 @@ pub enum Message {
     State { key: u64, state: Ds4State },
     /// The pad is gone (unplugged, switched off, or its read failed).
     Closed { key: u64 },
+    /// No DualShock 4 can be seen while DS4Windows runs: it hides the pad.
+    HiddenByDs4Windows,
 }
 
 /// The pads the reader has opened and the channel from its thread.
@@ -308,6 +310,11 @@ pub fn ingest(world: &mut World) {
                     if focused {
                         send(world, pad, Some(s));
                     }
+                }
+            }
+            Message::HiddenByDs4Windows => {
+                if let Some(mut watch) = world.get_resource_mut::<nvf_play::pad::input_watch::InputWatch>() {
+                    watch.ds4windows_hides();
                 }
             }
             Message::Closed { key } => {

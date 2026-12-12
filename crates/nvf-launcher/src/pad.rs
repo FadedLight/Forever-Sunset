@@ -26,15 +26,23 @@ pub const RT: u32 = 0x2_0000;
 const REPEAT_AFTER: f64 = 0.4;
 const REPEAT_EVERY: f64 = 0.12;
 
+/// Buttons held with no change for this long, the window focused, look stuck (seconds).
+pub const STUCK_AFTER: f64 = 15.0;
+
 #[derive(Default)]
 pub struct Pad {
     held: u32,
     next_repeat: f64,
+    /// When what is down last changed with the window focused; none while it was away.
+    changed_at: Option<f64>,
 }
 
 impl Pad {
     /// The buttons that act now: those newly down, and a held direction as it repeats.
     pub fn pressed(&mut self, down: u32, now: f64) -> u32 {
+        if self.changed_at.is_none() || down != self.held {
+            self.changed_at = Some(now);
+        }
         let new = down & !self.held;
         let moves = down & (UP | DOWN | LEFT | RIGHT);
         let mut out = new;
@@ -52,7 +60,31 @@ impl Pad {
     pub fn hold(&mut self, down: u32) {
         self.held = down;
         self.next_repeat = f64::MAX;
+        self.changed_at = None;
     }
+
+    /// The buttons held with no change for [`STUCK_AFTER`] seconds of focus; none if nothing.
+    pub fn stuck(&self, now: f64) -> Option<u32> {
+        let at = self.changed_at?;
+        (self.held != 0 && now - at >= STUCK_AFTER).then_some(self.held)
+    }
+}
+
+/// A short name for the buttons in `bits`, for the stuck warning.
+pub fn names(bits: u32) -> String {
+    let all = [(UP, "Up"), (DOWN, "Down"), (LEFT, "Left"), (RIGHT, "Right"), (A, "A/Cross"), (B, "B/Circle"), (LB, "LB/L1"), (RB, "RB/R1"), (LT, "LT/L2"), (RT, "RT/R2"), (VIEW, "View/Share")];
+    let list: Vec<&str> = all.iter().filter(|(b, _)| bits & b != 0).map(|(_, n)| *n).collect();
+    if list.is_empty() {
+        "a button".into()
+    } else {
+        list.join(" + ")
+    }
+}
+
+/// Whether DS4Windows hides a PS4 pad from the launcher: DS4Windows.exe runs and the
+/// DualShock 4 reader has seen none for a while.
+pub fn hidden_by_ds4windows() -> bool {
+    ds4::hidden_by_ds4windows()
 }
 
 /// The buttons of the pad in XInput slot `slot` (0 to 3); with no slot, those of the first
@@ -110,5 +142,27 @@ mod tests {
         assert_eq!(p.pressed(0, 0.6), 0);
         p.hold(A);
         assert_eq!(p.pressed(A, 9.0), 0, "held from before the window had focus");
+    }
+
+    #[test]
+    fn a_button_held_unchanged_with_focus_looks_stuck() {
+        let mut p = Pad::default();
+        p.pressed(DOWN, 0.0);
+        p.pressed(DOWN, 14.0);
+        assert_eq!(p.stuck(14.0), None);
+        p.pressed(DOWN, 15.5);
+        assert_eq!(p.stuck(15.5), Some(DOWN));
+        assert_eq!(names(DOWN | A), "Down + A/Cross");
+        // A change starts the time again; nothing held is never stuck.
+        p.pressed(DOWN | A, 16.0);
+        assert_eq!(p.stuck(20.0), None);
+        p.pressed(0, 20.0);
+        assert_eq!(p.stuck(99.0), None);
+        // Time away from the window does not count.
+        p.pressed(RIGHT, 100.0);
+        p.hold(RIGHT);
+        assert_eq!(p.stuck(200.0), None);
+        p.pressed(RIGHT, 200.0);
+        assert_eq!(p.stuck(210.0), None);
     }
 }
