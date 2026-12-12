@@ -260,11 +260,15 @@ struct Period {
     since: Instant,
     real: u64,
     presented: u64,
+    /// Real frames presented with the mode on, and the last reason a frame was not tagged
+    /// ([`refusal`]), so a ratio of 1.00 says why on the same line.
+    mode_on: u64,
+    refused: Option<&'static str>,
 }
 
 impl Period {
     fn new(now: Instant) -> Self {
-        Self { since: now, real: 0, presented: 0 }
+        Self { since: now, real: 0, presented: 0, mode_on: 0, refused: None }
     }
 }
 
@@ -286,6 +290,8 @@ struct FrameGen {
     /// This frame's constants were set for this frame number ([`set_constants`]).
     constants: Option<u32>,
     decision: Option<Decision>,
+    /// Why this frame was not tagged ([`refusal`], or the tagging failed), for the ratio line.
+    refused: Option<&'static str>,
     hudless: Option<Hudless>,
     kept: VecDeque<(Vec<wgpu::Texture>, Vec<wgpu::TextureView>)>,
     last_state_line: Option<Instant>,
@@ -545,6 +551,7 @@ impl FrameGen {
             min_size: 0,
             constants: None,
             decision: None,
+            refused: None,
             hudless: None,
             kept: VecDeque::new(),
             last_state_line: None,
@@ -747,7 +754,29 @@ struct Facts {
 /// reason: the constants' `reset` tells DLSS-G [documented: `ProgrammingGuideDLSS_G.md` §5.2,
 /// mode off and null tags only where the inputs are not valid (menus, loading, pause)].
 fn may_generate(f: Facts) -> bool {
-    f.playing && f.reconstructed && f.constants && f.to_window && f.inputs && f.size_ok && !f.failed
+    refusal(f).is_none()
+}
+
+/// The first fact that keeps a frame from being generated, in the log's words; `None` when
+/// it may be. A ratio of 1.00 with the mode reported on said nothing about which one before.
+fn refusal(f: Facts) -> Option<&'static str> {
+    if !f.playing {
+        Some("not in play")
+    } else if !f.reconstructed {
+        Some("the upscaler drew its spatial fallback, not a reconstructed frame")
+    } else if !f.constants {
+        Some("no constants for the frame (no previous view, or slSetConstants failed)")
+    } else if !f.to_window {
+        Some("the camera does not draw into the window's image")
+    } else if !f.inputs {
+        Some("no prepass motion, or the main texture cannot be copied from")
+    } else if !f.size_ok {
+        Some("the output is below DLSS-G's minimum size")
+    } else if f.failed {
+        Some("DLSS-G failed, is held off for a window change, or is not loaded")
+    } else {
+        None
+    }
 }
 
 /// The main texture can be copied from on the cameras an upscaler draws, for the frame without
@@ -827,6 +856,7 @@ fn tag(
         size_ok: prepared.output_size.min_element() >= fg.min_size,
         failed: fg.status_failed.is_some() || fg.window_off || !fg.loaded,
     };
+    fg.refused = refusal(facts);
     let tagged = match motion.filter(|_| may_generate(facts)) {
         Some(motion) => tag_inputs(fg, &mut ctx, &adapter, index, prepared, (main, target.main_texture_view()), &motion.texture.texture, &motion.texture.default_view),
         None => {
@@ -839,6 +869,9 @@ fn tag(
             false
         }
     };
+    if !tagged && fg.refused.is_none() {
+        fg.refused = Some("the inputs could not be tagged (see the warning said once above)");
+    }
     fg.last_index = Some(index);
     fg.decision = Some(Decision { generate: tagged, render: prepared.render_size, output: prepared.output_size });
 }
@@ -1028,6 +1061,10 @@ fn state(world: &mut World) {
         let period = fg.period.get_or_insert_with(|| Period::new(now));
         period.real += 1;
         period.presented += u64::from(state.num_frames_actually_presented);
+        period.mode_on += u64::from(!off_now);
+        if let Some(why) = fg.refused {
+            period.refused = Some(why);
+        }
     }
     let is_on = fg.applied.is_some_and(|a| a.on);
     {
@@ -1049,7 +1086,11 @@ fn state(world: &mut World) {
     }
     {
         if let Some(period) = fg.period.as_mut().filter(|p| now.duration_since(p.since) >= RATIO_EVERY) {
-            let line = ratio_line(now.duration_since(period.since), period.real, period.presented, fg.status_failed.as_deref());
+            let mut line = ratio_line(now.duration_since(period.since), period.real, period.presented, fg.status_failed.as_deref());
+            line.push_str(&format!("; mode on for {} of them", period.mode_on));
+            if let Some(why) = period.refused {
+                line.push_str(&format!(", some not generated: {why}"));
+            }
             *period = Period::new(now);
             note_fg(Level::INFO, line);
         }
