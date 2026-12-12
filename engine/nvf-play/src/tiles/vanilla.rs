@@ -513,6 +513,7 @@ pub const CONDITION_FILL_ZOOM: f64 = 100.0 * 20.0 / 11.0;
 /// - the condition row (the ground, "CND", `CNDArrows`) shown by alpha only with a
 ///   weapon's condition, as the hand-built HUD hides its row [design].
 pub fn write_corners(ui: &mut Ui, c: &Corner) {
+    mark_piece_origins(ui);
     for (path, (x, y)) in [
         ("HitPoints/justify_left_text", c.hp),
         ("ActionPoints/justify_right_text:0", c.cnd),
@@ -527,12 +528,8 @@ pub fn write_corners(ui: &mut Ui, c: &Corner) {
     // The condition row, moved left for the abbreviation.
     let shift = c.condition_shift;
     set(ui, "ActionPoints/justify_right_text:0", "x", Value::Num(c.cnd.0 - shift));
-    set(ui, "ActionPoints/MeterBackground", "x", Value::Num(CONDITION_X - shift));
-    // The fill is a `template_meter`: a mod's two-layer one takes its `x` twice
-    // (`fnv_game::ui_hud::meter_x`).
-    if let Some(fill) = ui.find_tile(&format!("{}/ActionPoints/meter:0", super::draw::HUD_MENU)) {
-        let x = fnv_game::ui_hud::meter_x(ui, fill, CONDITION_X - shift);
-        ui.set_trait(fill, "x", Value::Num(x));
+    for path in ["ActionPoints/MeterBackground", "ActionPoints/meter:0"] {
+        set(ui, path, "x", Value::Num(CONDITION_X - shift));
     }
     let piece_x = ui.get_float(&format!("{}/ActionPoints/x", super::draw::HUD_MENU)).unwrap_or(0.0);
     set(ui, "CNDArrows", "x", Value::Num(piece_x + ARROWS_X - shift));
@@ -546,6 +543,45 @@ pub fn write_corners(ui: &mut Ui, c: &Corner) {
     set(ui, "ActionPoints/MeterBackground", "alpha", on(255.0));
     set(ui, "ActionPoints/justify_right_text:0", "alpha", on(255.0));
     set(ui, "CNDArrows", "alpha", on(255.0));
+}
+
+/// The corner pieces whose insides follow the `locus` rule ([`mark_piece_origins`]).
+const LOCUS_PIECES: [&str; 2] = ["HitPoints", "ActionPoints"];
+
+/// Inside `HitPoints` and `ActionPoints`, a tile without `locus` on gives its children no
+/// place of their own: they count from the piece, as `layout::layout_by_locus` counts from
+/// the nearest tile above with `locus` on [documented: GetUIFloatInherited, "all parent
+/// tiles with an active locus" make up a tile's place, menu-xml.md §10.1]. The pieces count
+/// themselves [observed: GetUIFloatInherited x of the condition ground 1410 with the piece
+/// at 1320 and the ground's x 90, hud.md §14]. HUD mods are written for that rule: Vanilla
+/// UI Plus's and Clean Vanilla HUD's `template_meter` is a rect holding the ticks' image,
+/// whose `x` and `y` copy the rect's, and RAD's radiation bars nest two levels more the
+/// same way [observed: the owner's modlist files, 2026-12-12]. Laid out additively they
+/// took the rect's place twice: the bars dropped under the long line into the row below,
+/// under the compass strip (the owner's play test 2026-12-12). The whole HUD keeps the
+/// additive rule, and so does what stands in a tile with `locus` on inside the pieces (the
+/// compass window) [design: only the bars were checked against the rule]; the mark is the one the item
+/// menus' rows use ([`fnv_ui::input::NO_ORIGIN`]), so pointer and drawing agree.
+fn mark_piece_origins(ui: &mut Ui) {
+    let mut stack = Vec::new();
+    for piece in LOCUS_PIECES {
+        if let Some(tile) = ui.find_tile(&format!("{}/{piece}", super::draw::HUD_MENU)) {
+            stack.extend(ui.tile(tile).children.iter().copied());
+        }
+    }
+    while let Some(tile) = stack.pop() {
+        let t = ui.tile(tile);
+        if t.children.is_empty() {
+            continue;
+        }
+        // A tile with `locus` on (the compass window) is a frame of its own: its insides
+        // keep the placement they were checked with.
+        if t.get("locus").is_some_and(Value::truthy) {
+            continue;
+        }
+        stack.extend(t.children.iter().copied());
+        ui.write_changed(tile, fnv_ui::input::NO_ORIGIN, Value::Num(1.0));
+    }
 }
 
 /// The breath meter's tile [documented: hud_main_menu.xml, a `nif` tile].
@@ -761,6 +797,76 @@ mod tests {
             assert_eq!(run(Some("InventoryMenu".into())), TileMenus::for_run(Some("InventoryMenu")));
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A synthetic two-layer HUD in the shape the owner's HUD mods use (our own values, no
+    /// mod text): the meter a rect holding the ticks' image, whose `x` and `y` copy the
+    /// rect's with a nudge, and a radiation bar nested two levels more the same way, plus a
+    /// compass window with `locus` on whose group keeps its additive place. After
+    /// [`write_corners`] every bar sits where its rect says, in the piece's frame: the
+    /// ticks above the long line and inside the bracket, not twice as far in and down.
+    #[test]
+    fn two_layer_bars_count_from_their_piece_not_twice() {
+        let src = MemSource::default().with(
+            "hud.xml",
+            r#"<menu name="HUDMainMenu"><image name="CNDArrows"/><text name="AmmoTypeLabel"/>
+              <rect name="HitPoints"><x>0</x><y>803</y>
+                <image name="compass_window"><locus>&true;</locus><x>20</x><y>65</y><width>345</width><height>64</height>
+                  <rect name="group"><y>17</y><image name="icon"><x>5</x><y>-10</y><width>8</width><height>8</height></image></rect></image></rect>
+              <rect name="ActionPoints"><x>1320</x><y>803</y></rect>
+              <template name="template_meter"><rect name="meter"><height>20</height><width>8</width>
+                <image name="meter"><filename>tick.dds</filename><width><copy src="parent()" trait="width"/></width><height>20</height>
+                  <x><copy src="parent()" trait="x"/><sub>1.5</sub></x><y><copy src="parent()" trait="y"/><add>0.5</add></y></image>
+                <rect name="Rad"><width>24</width><height>20</height><x><copy src="parent()" trait="x"/><add>10</add></x><y><copy src="parent()" trait="y"/></y>
+                  <image name="RadTicks"><filename>rad.dds</filename><width>24</width><height>20</height><x><copy src="parent()" trait="x"/></x><y><copy src="parent()" trait="y"/><add>1</add></y></image></rect></rect></template>
+              <template name="template_meter_background"><image name="MeterBackground"/></template>
+              <template name="template_justify_left_text"><text name="justify_left_text"/></template>
+              <template name="template_justify_right_text"><text name="justify_right_text"/></template>
+              <template name="template_right_bracket"><image name="right_bracket"/></template></menu>"#,
+        );
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&src, "hud.xml").unwrap();
+        for (at, template) in [
+            ("HUDMainMenu/HitPoints", "template_justify_left_text"),
+            ("HUDMainMenu/HitPoints", "template_meter"),
+            ("HUDMainMenu/ActionPoints", "template_meter_background"),
+            ("HUDMainMenu/ActionPoints", "template_meter"),
+            ("HUDMainMenu/ActionPoints", "template_meter"),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text"),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text"),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text"),
+            ("HUDMainMenu/ActionPoints", "template_right_bracket"),
+        ] {
+            ui.add_code_tile_from_template(&src, at, template, None).unwrap();
+        }
+        // The places the HUD's code writes (`fnv_game::ui_hud`): the AP bar right anchored,
+        // 24 of 37 ticks.
+        for (path, x, width) in [("HitPoints/meter", 20.0, 144.0), ("ActionPoints/meter:1", 326.0 - 192.0, 192.0)] {
+            let meter = ui.find_tile(&format!("HUDMainMenu/{path}")).unwrap();
+            assert_eq!(ui.tile(meter).kind, "rect", "{path} is the outer rect");
+            for (name, value) in [("x", x), ("y", 41.0), ("width", width)] {
+                ui.set_trait(meter, name, Value::Num(value));
+            }
+        }
+        let c = Corner { hp: (23.0, 10.0), ap: (315.0, 10.0), cnd: (79.0, 83.0), ammo: (317.0, 83.0), right_bracket: RIGHT_BRACKET_X, ammo_label: String::new(), condition_shift: 0.0, condition: true };
+        write_corners(&mut ui, &c);
+        ui.update();
+        let items = super::super::layout::layout(&ui, menu, &|_, _, _| (10.0, 10.0), false);
+        let at = |path: &str| {
+            let tile = ui.find_tile(&format!("HUDMainMenu/{path}")).unwrap();
+            let r = items.iter().find(|i| i.tile == tile).unwrap_or_else(|| panic!("{path} drawn")).rect;
+            (r.left, r.top, r.width)
+        };
+        // The AP ticks: from the piece, the nudge kept; they end at the piece's 326 - 1.5, in
+        // the upper row (y 41), as the one-layer template's ticks do.
+        assert_eq!(at("ActionPoints/meter:1/meter"), (1320.0 + 134.0 - 1.5, 803.0 + 41.5, 192.0));
+        assert_eq!(at("HitPoints/meter/meter"), (20.0 - 1.5, 803.0 + 41.5, 144.0));
+        // Two levels more: the radiation bar's ticks from the same piece.
+        assert_eq!(at("ActionPoints/meter:1/Rad/RadTicks"), (1320.0 + 134.0 + 10.0, 803.0 + 42.0, 24.0));
+        // The condition fill (`meter:0`) at its captured place, the same rule.
+        assert_eq!(at("ActionPoints/meter:0/meter").0, 1320.0 + CONDITION_X - 1.5);
+        // The compass window has `locus` on: its group still adds its own place.
+        assert_eq!(at("HitPoints/compass_window/group/icon"), (20.0 + 5.0, 803.0 + 65.0 + 17.0 - 10.0, 8.0));
     }
 
     #[test]
