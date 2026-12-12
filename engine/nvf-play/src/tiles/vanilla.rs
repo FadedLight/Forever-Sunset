@@ -527,8 +527,12 @@ pub fn write_corners(ui: &mut Ui, c: &Corner) {
     // The condition row, moved left for the abbreviation.
     let shift = c.condition_shift;
     set(ui, "ActionPoints/justify_right_text:0", "x", Value::Num(c.cnd.0 - shift));
-    for path in ["ActionPoints/MeterBackground", "ActionPoints/meter:0"] {
-        set(ui, path, "x", Value::Num(CONDITION_X - shift));
+    set(ui, "ActionPoints/MeterBackground", "x", Value::Num(CONDITION_X - shift));
+    // The fill is a `template_meter`: a mod's two-layer one takes its `x` twice
+    // (`fnv_game::ui_hud::meter_x`).
+    if let Some(fill) = ui.find_tile(&format!("{}/ActionPoints/meter:0", super::draw::HUD_MENU)) {
+        let x = fnv_game::ui_hud::meter_x(ui, fill, CONDITION_X - shift);
+        ui.set_trait(fill, "x", Value::Num(x));
     }
     let piece_x = ui.get_float(&format!("{}/ActionPoints/x", super::draw::HUD_MENU)).unwrap_or(0.0);
     set(ui, "CNDArrows", "x", Value::Num(piece_x + ARROWS_X - shift));
