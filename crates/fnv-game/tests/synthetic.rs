@@ -6389,9 +6389,7 @@ fn built_in_plugins_report_installed() {
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));
     // FNV Mod Limit Fix: no open-file cap to lift here, so its checks pass.
     assert_eq!(q(&mut g, "IsDLLLoaded \"mlf\""), Ok(XVal::Num(1.0)));
-    // Nuclear Sunset fork: yUI at the version the owner's nvse.log read; Quick Select asks
-    // for at least 140.
-    assert_eq!(q(&mut g, "GetPluginVersion \"yUI\" < 140"), Ok(XVal::Num(0.0)));
+    // yUI is reported only where its files are installed (tests/yui_plugin_version.rs).
     for name in ["ITR", "NVTF", "No Such Plugin"] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(0.0)), "{name}");
         assert_eq!(q(&mut g, &format!("GetPluginVersion \"{name}\"")), Ok(XVal::Num(-1.0)), "{name}");
