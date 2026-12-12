@@ -23,9 +23,6 @@ path = "src/bin/nvforever.rs"
 
 [dependencies]
 bevy.workspace = true
-# The vendored gilrs Bevy already builds (engine/vendor/gilrs): its `nvf_hidden` list, where
-# the DualShock 4 reader (src/sony_pad.rs) hides the pads it reads itself.
-gilrs = { version = "0.11", default-features = false }
 bevy_egui.workspace = true
 nvf-assets.workspace = true
 fnv-nif.workspace = true
@@ -44,6 +41,7 @@ fnv-font.workspace = true
 nvf-play.workspace = true
 # Split screen asks which controllers connected with no mapping (split.rs, #6303); the
 # vendored gilrs bevy_gilrs already builds (engine/vendor/README.md). Apache-2.0/MIT.
+# The DualShock 4 reader (src/sony_pad.rs) also uses its `nvf_hidden` list.
 gilrs = "0.11"
 # The bounce light volume the lighting reads, and its read on the CPU (rtgi_volume.rs, #3009).
 nvf-rtgi.workspace = true
