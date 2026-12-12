@@ -178,32 +178,50 @@ impl Gilrs {
     ) -> Option<Event> {
         use crate::ev::filter::{axis_dpad_to_button, deadzone, Filter, Jitter};
 
-        let ev = if self.default_filters {
-            let jitter_filter = Jitter::new();
-            loop {
-                let ev = self
-                    .next_event_priv(is_blocking, blocking_timeout)
-                    .filter_ev(&axis_dpad_to_button, self)
-                    .filter_ev(&jitter_filter, self)
-                    .filter_ev(&deadzone, self);
+        // NVForever patch (sony pads): events from a pad the engine reads itself are
+        // dropped, with no state kept for them (`crate::nvf_hidden`).
+        loop {
+            let ev = if self.default_filters {
+                let jitter_filter = Jitter::new();
+                loop {
+                    let ev = self
+                        .next_event_priv(is_blocking, blocking_timeout)
+                        .filter_ev(&axis_dpad_to_button, self)
+                        .filter_ev(&jitter_filter, self)
+                        .filter_ev(&deadzone, self);
 
-                // Skip all dropped events, there is no reason to return them
-                match ev {
-                    Some(ev) if ev.is_dropped() => (),
-                    _ => break ev,
+                    // Skip all dropped events, there is no reason to return them
+                    match ev {
+                        Some(ev) if ev.is_dropped() => (),
+                        _ => break ev,
+                    }
+                }
+            } else {
+                self.next_event_priv(is_blocking, blocking_timeout)
+            };
+
+            if ev.as_ref().is_some_and(|ev| self.nvf_hidden(ev.id)) {
+                continue;
+            }
+
+            if self.update_state {
+                if let Some(ref ev) = ev {
+                    self.update(ev);
                 }
             }
-        } else {
-            self.next_event_priv(is_blocking, blocking_timeout)
-        };
 
-        if self.update_state {
-            if let Some(ref ev) = ev {
-                self.update(ev);
-            }
+            break ev;
         }
+    }
 
-        ev
+    /// NVForever patch (sony pads): whether pad `id` is one the engine reads itself
+    /// (`crate::nvf_hidden`), by its vendor and product id.
+    fn nvf_hidden(&self, id: GamepadId) -> bool {
+        crate::nvf_hidden::any()
+            && self
+                .inner
+                .gamepad(id.0)
+                .is_some_and(|g| crate::nvf_hidden::is_hidden(g.vendor_id(), g.product_id()))
     }
 
     /// Returns next pending event.
@@ -827,7 +845,12 @@ impl<'a> Iterator for ConnectedGamepadsIterator<'a> {
                 return None;
             }
 
-            if let Some(gp) = self.0.connected_gamepad(GamepadId(self.1)) {
+            // NVForever patch (sony pads): a pad the engine reads itself is not listed.
+            if let Some(gp) = self
+                .0
+                .connected_gamepad(GamepadId(self.1))
+                .filter(|_| !self.0.nvf_hidden(GamepadId(self.1)))
+            {
                 let idx = self.1;
                 self.1 += 1;
                 return Some((GamepadId(idx), gp));

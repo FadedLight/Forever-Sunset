@@ -352,6 +352,8 @@ mod wind_dust;
 mod window_icon;
 mod window_mode;
 mod keep_awake;
+// A DualShock 4 read from its HID reports on Windows (module notes).
+mod sony_pad;
 mod world;
 mod worldspace;
 mod zones;
@@ -2609,7 +2611,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     eprintln!("{}", pre_window.line());
     app.add_plugins(default_plugins)
     .insert_resource(pre_window)
-    .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin))
+    .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin, sony_pad::SonyPadPlugin))
     .add_plugins(nvf_play::audio_out::AudioOutPlugin)
     .add_plugins((ArchivePlugin(game), lights::LightsPlugin, fog::FogPlugin, haze::HazePlugin, aerial::AerialPlugin, eye_adapt::EyeAdaptPlugin, emittance::EmittancePlugin, water::WaterPlugin, underwater_caustics::UnderwaterCausticsPlugin, tree::TreePlugin, terrain::TerrainPlugin, reflection::ReflectionPlugin, ripples::RipplesPlugin))
     .add_plugins(night_sky::NightSkyPlugin)

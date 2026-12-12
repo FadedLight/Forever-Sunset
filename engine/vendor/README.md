@@ -112,6 +112,16 @@ split screen does not deal it to player 2 unasked (`engine/nvforever/src/split.r
 Why: a keyboard's extra HID interface that called itself a game controller was dealt to
 player 2 ahead of a real pad (player report on #6303).
 
+Sixth change (sony pads), `src/nvf_hidden.rs` and `src/gamepad.rs` (`Gilrs::next_event_inner`,
+`ConnectedGamepadsIterator`, marked `NVForever patch`): a list of vendor and product ids the
+engine reads itself (`nvf_hidden::hide` / `show`). A pad on it is not listed by
+`Gilrs::gamepads` and its events are dropped before any state is kept. Empty unless
+nvforever's DualShock 4 reader (`engine/nvforever/src/sony_pad.rs`) has a pad open, so
+nothing changes otherwise. Why: on Windows gilrs reads a DualShock 4 through
+Windows.Gaming.Input, which gets nothing or a stale D-pad from it once Steam or DS4Windows
+has switched it to its extended report ([spec notes](../../docs/spec-notes/dualshock4-input.md));
+the stale copy beside the engine's own reading held menu keys down.
+
 The crate ships no licence files of its own; its `Cargo.toml` names Apache-2.0/MIT. The
 bundled `SDL_GameControllerDB` keeps its LICENSE. `Cargo.lock` and `Cargo.toml.orig` from
 the archive are left out.

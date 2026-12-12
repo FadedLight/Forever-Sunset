@@ -129,6 +129,7 @@ extern crate log;
 mod constants;
 mod gamepad;
 mod mapping;
+pub mod nvf_hidden;
 mod utils;
 
 pub mod ev;
