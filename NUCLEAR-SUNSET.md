@@ -147,6 +147,27 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
 
 ## Changelog
 
+**2026-12-12, `ns-2026.12.12`**
+- **Up to date with NVForever's main branch** as of 2026-12-11 (about 370 more upstream commits).
+- **Download it by hand once.** The launcher in `ns-2026.12.07` and older cannot find this
+  repository's new address (renamed Forever Sunset), so its Update button will not fetch this
+  build. Download the zip from the releases page and unpack it over your old folder; later
+  updates work from the launcher again.
+- **PS4 pad (DualShock 4)** is read directly on Windows: no more endless menu scrolling or
+  a stuck second pad. The launcher reads it the same way.
+- **Less stutter**: the sky's lookup table is rebuilt on its own thread (it froze the game
+  about 80 ms every couple of seconds while the weather moved); a mod's script that looks
+  up every object of one kind (Megaton's push-up markers) no longer searches the whole
+  world each time (a 43 ms freeze every few seconds); a conversation menu that cannot lay
+  itself out is no longer retried every frame (37 to 55 FPS while talking in the benchmark).
+- **AP bar** and tick marks on two-layer meters land where the stock ones do.
+- **Holstered melee weapons** no longer clip: with no holster bone named they go back under
+  the skeleton's weapon parent.
+- **Frame generation (DLSS-G)** is greyed out with "Not with HDR" while HDR output is on,
+  and the ratio line says why frames were not generated.
+- **Distant ground**: a mod's own distant ground is drawn where it ships one.
+- Not yet checked in game: the AP bar, holstered melee and frame generation changes.
+
 **2026-12-07, `ns-2026.12.07`**
 - **Up to date with NVForever's main branch** as of 2026-12-07 (about 1,200 upstream commits,
   including everything in its v0.9.2).

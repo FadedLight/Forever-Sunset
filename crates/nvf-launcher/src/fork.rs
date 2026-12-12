@@ -25,7 +25,7 @@ pub const DOWNLOADS: &str = "https://github.com/FadedLight/Forever-Sunset/releas
 /// The fork's release tags start with this.
 pub const TAG_PREFIX: &str = "ns-";
 /// This build, as its release tag names it without [`TAG_PREFIX`].
-pub const BUILD: &str = "2026.12.07";
+pub const BUILD: &str = "2026.12.12";
 
 /// The version a release tag names: `ns-2026.11.27` -> `2026.11.27` (`v…` as upstream's).
 pub fn version_of_tag(tag: &str) -> &str {

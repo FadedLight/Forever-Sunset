@@ -20,6 +20,10 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 >
 > **Updates:** because of usage limits, updates generally come on weekends. Lighter updates and
 > hotfixes may come during the week when I have usage left.
+>
+> **Coming from `ns-2026.12.07` or older?** Its launcher cannot find this repository's new
+> address, so download the newest zip from the
+> [releases page](https://github.com/FadedLight/Forever-Sunset/releases) by hand once.
 
 > **This fork (branch `nuclear-sunset`)** is NVForever with fixes for the **Nuclear Sunset**
 > modlist (Fallout: New Vegas + Tale of Two Wastelands, Mod Organizer 2). How to install and
