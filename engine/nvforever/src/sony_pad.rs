@@ -388,6 +388,7 @@ pub fn post(tx: &Sender<Message>, m: Message) -> bool {
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn usb(lx: u8, ly: u8, rx: u8, ry: u8, b5: u8, b6: u8, b7: u8, l2: u8, r2: u8) -> Vec<u8> {
         let mut r = vec![0u8; 64];
         r[..10].copy_from_slice(&[0x01, lx, ly, rx, ry, b5, b6, b7, l2, r2]);

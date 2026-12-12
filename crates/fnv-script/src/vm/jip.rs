@@ -142,16 +142,13 @@ pub const JIP_NAMES: [&str; 1] = ["JIP NVSE Plugin"];
 ///
 /// UIO has no script functions: the engine reads its `uio\public` lists itself
 /// (`fnv_ui`), which is all the plugin does for a mod that asks whether it is there.
-/// yUI at 140 [observed: the owner's Nuclear Sunset nvse.log, 2026-11-18, "yUI.dll (yUI;
-/// version 140; infoVersion 1) loaded correctly"]. Its two ySI trait functions are built,
-/// its menus are not. Reported anyway because Nuclear Sunset's Quick Select stops its whole
-/// set-up when `GetPluginVersion "yUI" < 140` (a message box at a new game's start, then
-/// `return`) [observed: NS QuickSelect.esp source, 2026-11-20]; its other yUI paths also
-/// need the `HUDMainMenu/ySI/_ySI` tile at 1, which no built menu sets, so they stay off.
-/// The only other NS plugin asking (MAPMO) prints the version. Not reported: the plugins
-/// whose registered name no page gives (ITR, One111, ppNVSE, vheyes-nvse and the smaller
-/// ones): ext-version.md §6.
-pub const PLUGINS: [(&str, f64); 23] = [
+/// `"yUI"` stays out of [`PLUGINS`] so unmodded vanilla sessions leave it absent, while
+/// `Host::dynamic_plugin_version` reports `"yUI"` at `140.0` only when yUI/ySI Data files
+/// are installed (Nuclear Sunset's yUI.ini counts, so its Quick Select, which stops its set-up
+/// when `GetPluginVersion "yUI" < 140`, still finds it [observed: NS QuickSelect.esp source,
+/// 2026-11-20]). Still not reported: the plugins whose registered name no page gives
+/// (ITR, One111, ppNVSE, vheyes-nvse and the smaller ones): ext-version.md §6.
+pub const PLUGINS: [(&str, f64); 22] = [
     ("JIP NVSE Plugin", JIP_VERSION),
     ("JIP LN NVSE", JIP_VERSION),
     // Legacy Lutana NVSE alias: Lutana NVSE was merged into JIP LN NVSE in v40.00
@@ -177,7 +174,6 @@ pub const PLUGINS: [(&str, f64); 23] = [
     ("AnhNVSE", UNOBSERVED_VERSION),
     ("Extensions for NVSE", UNOBSERVED_VERSION),
     ("UI Organizer Plugin", UNOBSERVED_VERSION),
-    ("yUI", 140.0),
     ("ClimateControl", UNOBSERVED_VERSION),
     ("Improved Console", 3.0),
     // No script functions of their own; their work (engine speed-ups, a sharper local map)
