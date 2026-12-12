@@ -1104,6 +1104,7 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("borderless", "the window is the benchmark's own (--size)"),
     ("split-layout", "the window is the benchmark's own (--size)"),
     ("hdr-output", "the window's output is the benchmark's own"),
+    ("renderer", "a benchmark draws with the renderer WGPU_BACKEND gives it, so its runs compare"),
     ("display-sync", "every benchmark presents its frames uncapped"),
     ("frame-cap", "every benchmark presents its frames uncapped"),
     ("physics-rate", "the play mode's physics, which a benchmark does not run"),
@@ -4981,6 +4982,8 @@ fn register_window_display(app: &mut App) {
             ask_keep: false,
         },
     );
+    // The Renderer row (renderer_choice.rs): Vulkan or DirectX 12, at the next start.
+    crate::renderer_choice::add_row(app, GROUP_PICTURE);
 }
 
 #[cfg(test)]

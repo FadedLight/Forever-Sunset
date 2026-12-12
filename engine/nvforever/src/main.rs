@@ -192,6 +192,7 @@ mod pilot_frame;
 mod pipeline_gate;
 // Why the renderer is not on Vulkan, said once at start (#7294).
 mod backend_note;
+mod renderer_choice;
 mod pipeline_disk_cache;
 mod pipeline_prewarm;
 mod lockpick_view;
@@ -2413,6 +2414,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     // Asks for VK_AMD_anti_lag or VK_NV_low_latency2 when Bevy creates the device: before
     // DefaultPlugins (anti_lag.rs, nv_low_latency.rs).
+    // The Renderer row (renderer_choice.rs): a saved DirectX 12 choice sets WGPU_BACKEND before
+    // anything reads the backends (the latency plugin, the upscaler, the DLSS loader, Bevy).
+    renderer_choice::apply_at_start(play.is_some() && !benchmarking);
     app.add_plugins(anti_lag::AntiLagInitPlugin);
     // The upscaler this run starts with, before the renderer exists: Streamline must be loaded
     // and initialised before the Vulkan instance is made (dlss/, #2198), so the settings' INI is

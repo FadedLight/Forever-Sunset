@@ -476,6 +476,7 @@ mod shared_table_tests {
         ("borderless", "Display"),
         ("split-layout", "Display"),
         ("hdr-output", "Display"),
+        ("renderer", "Display"),
         ("monitor", "Display"),
         ("first-person-body", "Display"),
         ("weapon-inertia", "Display"),

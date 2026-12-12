@@ -368,6 +368,8 @@ pub fn list_choices() -> HashMap<&'static str, &'static [&'static str]> {
         ("volumetric-clouds", &["Off", "Performance", "Normal", "High"][..]),
         // nvforever flashlight.rs `LightKind::name` (the Tweaks › Flashlight Type row, #3280).
         ("flashlight-type", &["Spot", "Point"][..]),
+        // nvforever renderer_choice.rs `CHOICES` (the Renderer row, Windows only, 2026-12-12).
+        ("renderer", &["Vulkan", "DirectX 12"][..]),
     ])
 }
 

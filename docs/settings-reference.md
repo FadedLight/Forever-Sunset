@@ -715,6 +715,16 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - More: docs/design/hdr-output.md
 - Registered in `engine/nvforever/src/hdr.rs`
 
+### `renderer`: Renderer
+
+- On the page: Vulkan: the default, with DLSS, frame generation and low latency. DirectX 12: for
+  Windows Auto HDR; those three are not there yet. Windows only. Takes effect at the next start.
+- In full: A choice list: Vulkan, DirectX 12. DirectX 12 sets `WGPU_BACKEND=dx12` for the next
+  start (a `WGPU_BACKEND` set by hand wins). DX12 compiles shaders with `dxcompiler.dll` beside
+  the program or in the working folder. Greyed on other systems.
+- More: docs/design/dx12-renderer.md
+- Registered in `engine/nvforever/src/renderer_choice.rs`
+
 ### `borderless`: Full screen
 
 - On the page: On: the game fills its monitor without a frame, at the full screen resolution
