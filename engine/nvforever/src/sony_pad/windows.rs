@@ -125,13 +125,43 @@ fn shown(path: &[u16]) -> String {
     OsString::from_wide(&path[..path.len().saturating_sub(1)]).to_string_lossy().into_owned()
 }
 
+/// Whether a process named `DS4Windows.exe` runs [documented: Microsoft Learn, "Taking a
+/// Snapshot and Viewing Processes"].
+fn ds4windows_running() -> bool {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: plain arguments; the snapshot handle is closed by `Handle`'s drop.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return false;
+    }
+    let snap = Handle(snap);
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: `snap` is a process snapshot; `entry` is writable with its dwSize set.
+    let mut more = unsafe { Process32FirstW(snap.0, &mut entry) } != 0;
+    while more {
+        let name = &entry.szExeFile;
+        let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        if String::from_utf16_lossy(&name[..end]).eq_ignore_ascii_case("DS4Windows.exe") {
+            return true;
+        }
+        // SAFETY: as for Process32FirstW.
+        more = unsafe { Process32NextW(snap.0, &mut entry) } != 0;
+    }
+    false
+}
+
 /// Start the scanning thread, which starts one reading thread per pad.
 pub(super) fn spawn(tx: Sender<Message>) {
     let open_now: Arc<Mutex<HashSet<Vec<u16>>>> = Arc::default();
     let result = std::thread::Builder::new().name("ds4-scan".into()).spawn(move || {
         let keys = AtomicU64::new(1);
         let mut refused: HashSet<Vec<u16>> = HashSet::new();
+        // The DS4Windows hint: said once a session, looked for every 15th empty scan (30 s).
+        let (mut hinted, mut empty_scans) = (false, 0u32);
         loop {
+            let mut seen = open_now.lock().is_ok_and(|o| !o.is_empty());
             for path in hid_paths() {
                 if open_now.lock().map_or(true, |o| o.contains(&path)) {
                     continue;
@@ -142,6 +172,7 @@ pub(super) fn spawn(tx: Sender<Message>) {
                 if !is_ds4(vendor, product) || (page, usage) != (GENERIC_DESKTOP, GAME_PAD) {
                     continue;
                 }
+                seen = true;
                 let Some(h) = open(&path, GENERIC_READ) else {
                     if refused.insert(path.clone()) {
                         bevy::log::warn!(
@@ -175,6 +206,21 @@ pub(super) fn spawn(tx: Sender<Message>) {
                 if let Err(e) = started {
                     bevy::log::warn!("controller: no reading thread for the DualShock 4: {e}");
                 }
+            }
+            // No DualShock 4 to be seen while DS4Windows runs: it hides the pad (Hide DS4
+            // Controller, HidHide) and only its virtual Xbox pad is left, which the game
+            // still uses [observed: Light's log nvforever-20261212-102854-25664.log].
+            if seen {
+                empty_scans = 0;
+            } else if !hinted {
+                if empty_scans % 15 == 0 && ds4windows_running() {
+                    bevy::log::warn!(
+                        "controller: PS4 pad hidden by DS4Windows (Hide DS4 Controller / HidHide): close DS4Windows \
+                         or whitelist nvforever.exe; using its virtual Xbox pad"
+                    );
+                    hinted = true;
+                }
+                empty_scans = empty_scans.wrapping_add(1);
             }
             std::thread::sleep(SCAN_EVERY);
         }

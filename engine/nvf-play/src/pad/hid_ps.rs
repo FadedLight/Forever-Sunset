@@ -23,7 +23,10 @@
 //!   at 8, the shoulder row at 9, PS and touchpad at 10; Bluetooth's full report 0x31 the
 //!   same one byte later; its short report 0x01 is laid out as the DS4's.
 //!
-//! `NVF_PS_HID=0` turns this off.
+//! Off by default since the DualShock 4 reader in `nvforever` (`sony_pad.rs`) reads the same
+//! pads and hides their stuck Windows.Gaming.Input copy: both on made two gamepads for one
+//! pad [observed: Light's log nvforever-20261212-054925-27164.log, 1623v0 and 1625v0].
+//! `NVF_PS_HID=1` turns this one back on.
 
 use bevy::input::gamepad::{GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent};
 use bevy::prelude::*;
@@ -185,12 +188,17 @@ pub struct PsHid {
 /// place reports it [hypothesis: DS4Windows emulates an Xbox 360 controller through ViGEm].
 const MICROSOFT: u16 = 0x045E;
 
+/// Whether this reader runs, from `NVF_PS_HID`: only when it is `1`.
+fn enabled(var: Option<&str>) -> bool {
+    var.is_some_and(|v| v.trim() == "1")
+}
+
 pub struct PsHidPlugin;
 
 impl Plugin for PsHidPlugin {
     fn build(&self, app: &mut App) {
-        if std::env::var("NVF_PS_HID").is_ok_and(|v| v.trim() == "0") {
-            info!("ps pad: direct reading off (NVF_PS_HID=0)");
+        if !enabled(std::env::var("NVF_PS_HID").ok().as_deref()) {
+            info!("ps pad: direct reading off (nvforever's DualShock 4 reader reads PS4 pads; NVF_PS_HID=1 turns this one on)");
             return;
         }
         let (tx, rx) = channel();
@@ -336,6 +344,15 @@ fn forward(mut hid: ResMut<PsHid>, mut commands: Commands, mut raw: MessageWrite
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn off_unless_asked_for() {
+        assert!(!enabled(None));
+        assert!(!enabled(Some("0")));
+        assert!(!enabled(Some("")));
+        assert!(enabled(Some("1")));
+        assert!(enabled(Some(" 1 ")));
+    }
 
     /// A DS4 USB report: Cross and L1 down, the d-pad on right, left stick full right.
     #[test]
