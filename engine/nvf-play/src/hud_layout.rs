@@ -11,6 +11,9 @@
 //! mods and their scripts wrote it, so `GetUIFloat` reads and the mods' own XML and INI keep
 //! working, and a mod update never undoes a layout.
 //!
+//! One place is NVForever's until the player sets it: MAPMO's clock stands left of Modern
+//! Minimap's window where the two would overlap ([`clear_of_map`]).
+//!
 //! The layout is kept in `hud-layout.ini` beside `NVForever.ini`, one line a piece:
 //! `HitPoints = 12 -4 1.1` (x and y in HUD units, scale). No file, or an empty one, changes
 //! nothing.
@@ -89,7 +92,7 @@ impl Layout {
             let numbers: Vec<f64> = value.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n: &f64| n.is_finite()).collect();
             let [dx, dy, scale] = numbers[..] else { continue };
             let adjust = Adjust { dx, dy, scale: scale.clamp(MIN_SCALE, MAX_SCALE) };
-            if !key.trim().is_empty() && !adjust.is_identity() {
+            if !key.trim().is_empty() && kept(key.trim(), &adjust) {
                 pieces.insert(key.trim().to_string(), adjust);
             }
         }
@@ -99,7 +102,7 @@ impl Layout {
     pub fn write(&self) -> String {
         let mut out = format!("; NVForever HUD layout: piece = x y scale (HUD units). Delete a line to reset it.\n{SECTION}\n");
         for (key, a) in &self.pieces {
-            if !a.is_identity() {
+            if kept(key, a) {
                 out.push_str(&format!("{key} = {} {} {:.2}\n", a.dx, a.dy, a.scale));
             }
         }
@@ -111,12 +114,50 @@ impl Layout {
     }
 
     pub fn set(&mut self, key: &str, adjust: Adjust) {
-        if adjust.is_identity() {
-            self.pieces.remove(key);
-        } else {
+        if kept(key, &adjust) {
             self.pieces.insert(key.to_string(), adjust);
+        } else {
+            self.pieces.remove(key);
         }
     }
+}
+
+/// Whether the player's `adjust` of piece `key` is kept: a piece at its mod's own place needs
+/// no line, but the clock's says the player wants it there ([`clear_of_map`]).
+fn kept(key: &str, adjust: &Adjust) -> bool {
+    !adjust.is_identity() || key == CLOCK
+}
+
+/// MAPMO's HUD clock, and Modern Minimap's window with the picture that fills it.
+const CLOCK: &str = "MAPMO/Clock";
+const MAP: &str = "ModernMinimap";
+const MAP_BOX: &str = "HUDMainMenu/ModernMinimap/Background";
+
+/// Where the clock's box goes when it overlaps the minimap's: left of it, as far from it as
+/// the clock's own setting keeps it from the screen's top (4 to 24 units) [design]. The two
+/// mods' settings in the Nuclear Sunset list put both in the top right corner, which works
+/// there because Realtime Pip-Boy Map takes the minimap off the HUD [observed: its
+/// `ModernMinimap.xml`]; NVForever keeps it on (`fnv_game::ui_loading`,
+/// `keep_modern_minimap_on_hud`).
+fn clear_of_map(clock: Rect, map: Rect) -> Adjust {
+    if !overlaps(clock, map) {
+        return Adjust::default();
+    }
+    let gap = clock.top.clamp(4.0, 24.0);
+    Adjust { dx: map.left - gap - (clock.left + clock.width), ..Adjust::default() }
+}
+
+/// The clock's own adjustment ([`clear_of_map`]) from the boxes shown now, `(tile, box)`;
+/// none when the player set the clock's place or one of the two is not shown.
+fn clock_adjust(keys: &Keys<'_>, shown: &[(TileId, Rect)], layout: &Layout) -> Adjust {
+    if layout.pieces.contains_key(CLOCK) {
+        return Adjust::default();
+    }
+    let Some(map_tile) = keys.ui.find_tile(MAP_BOX) else { return Adjust::default() };
+    let Some(&(_, map)) = shown.iter().find(|(t, _)| *t == map_tile) else { return Adjust::default() };
+    let of = |key: &str| union(shown.iter().filter(|(t, _)| keys.key(*t).as_deref() == Some(key)).map(|&(_, r)| r));
+    let (Some(clock), Some(window)) = (of(CLOCK), of(MAP)) else { return Adjust::default() };
+    clear_of_map(clock, layout.get(MAP).rect(map, centre(window)))
 }
 
 static LAYOUT: RwLock<Layout> = RwLock::new(Layout { pieces: BTreeMap::new() });
@@ -250,18 +291,24 @@ fn centre(r: Rect) -> (f64, f64) {
 /// Move and size the drawn `pieces` of `menu` by `layout`, each piece's parts together
 /// about the centre of all its parts' boxes [design].
 pub fn apply(pieces: &mut [Piece], ui: &Ui, menu: TileId, layout: &Layout) {
-    if layout.pieces.is_empty() {
+    let clock_on_map = !layout.pieces.contains_key(CLOCK) && ui.find_tile(MAP_BOX).is_some();
+    if layout.pieces.is_empty() && !clock_on_map {
         return;
     }
     let keys = Keys::new(ui, menu);
+    let mut clock = Adjust::default();
+    if clock_on_map {
+        let shown: Vec<(TileId, Rect)> = pieces.iter().map(|p| (p.tile, clipped(p.rect, p.clip))).collect();
+        clock = clock_adjust(&keys, &shown, layout);
+    }
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, p) in pieces.iter().enumerate() {
-        if let Some(k) = keys.key(p.tile).filter(|k| layout.pieces.contains_key(k)) {
+        if let Some(k) = keys.key(p.tile).filter(|k| layout.pieces.contains_key(k) || (k == CLOCK && !clock.is_identity())) {
             groups.entry(k).or_default().push(i);
         }
     }
     for (key, members) in groups {
-        let a = layout.get(&key);
+        let a = layout.pieces.get(&key).copied().unwrap_or(clock);
         let Some(bounds) = union(members.iter().map(|&i| clipped(pieces[i].rect, pieces[i].clip))) else { continue };
         let pivot = centre(bounds);
         for i in members {
@@ -292,6 +339,9 @@ pub struct PieceBox {
     pub rect: Rect,
     /// Shown now (a pop-up waiting for its event is not).
     pub shown: bool,
+    /// The adjustment it stands with: the player's, or NVForever's own for the clock
+    /// ([`clear_of_map`]). The editor's moves start from it.
+    pub adjust: Adjust,
 }
 
 /// Every piece's box from a full layout of the menu (`items`, hidden tiles included), with
@@ -311,12 +361,15 @@ pub fn boxes(ui: &Ui, menu: TileId, items: &[crate::tiles::layout::DrawItem], la
             }
         }
     }
+    let shown: Vec<(TileId, Rect)> = items.iter().filter(|i| on(i)).map(|i| (i.tile, clipped(i.rect, i.clip))).collect();
+    let clock = clock_adjust(&keys, &shown, layout);
     by_key
         .into_iter()
         .filter_map(|(key, (all, seen))| {
             let shown = !seen.is_empty();
             let r = union(seen.into_iter()).or_else(|| union(all.into_iter()))?;
-            Some(PieceBox { rect: layout.get(&key).rect(r, centre(r)), key, shown })
+            let adjust = layout.pieces.get(&key).copied().unwrap_or(if key == CLOCK { clock } else { Adjust::default() });
+            Some(PieceBox { rect: adjust.rect(r, centre(r)), key, shown, adjust })
         })
         .collect()
 }
@@ -471,10 +524,14 @@ pub fn step(layout: &mut Layout, boxes: &[PieceBox], selected: &mut Option<Strin
         *selected = Some(boxes[i as usize].key.clone());
     }
     let Some(key) = selected.clone() else { return };
-    let mut a = layout.get(&key);
     if ask.reset {
-        a = Adjust::default();
+        layout.pieces.remove(&key);
     }
+    if ask.moved == Vec2::ZERO && ask.size == 0.0 {
+        return;
+    }
+    let own = boxes.iter().find(|b| b.key == key).map(|b| b.adjust).filter(|_| !ask.reset && !ask.reset_all);
+    let mut a = layout.pieces.get(&key).copied().or(own).unwrap_or_default();
     a.dx = (a.dx + f64::from(ask.moved.x)).round();
     a.dy = (a.dy + f64::from(ask.moved.y)).round();
     a.scale = ((a.scale + ask.size).clamp(MIN_SCALE, MAX_SCALE) * 100.0).round() / 100.0;

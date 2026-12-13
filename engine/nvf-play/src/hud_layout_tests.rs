@@ -117,15 +117,15 @@ fn boxes_cover_hidden_pop_ups_and_flag_overlaps() {
     let moved = boxes(&ui, menu, &items, &Layout::parse("MAPMO/AchievementPopUp = 10 0 1\n"));
     let pop2 = moved.iter().find(|b| b.key == "MAPMO/AchievementPopUp").unwrap();
     assert_eq!(pop2.rect.left, pop.rect.left + 10.0);
-    let a = PieceBox { key: "A".into(), rect: Rect { left: 0.0, top: 0.0, width: 10.0, height: 10.0 }, shown: true };
-    let c = PieceBox { key: "C".into(), rect: Rect { left: 5.0, top: 5.0, width: 10.0, height: 10.0 }, shown: true };
-    let d = PieceBox { key: "D".into(), rect: Rect { left: 12.0, top: 3.0, width: 5.0, height: 5.0 }, shown: true };
+    let a = PieceBox { key: "A".into(), rect: Rect { left: 0.0, top: 0.0, width: 10.0, height: 10.0 }, shown: true, adjust: Adjust::default() };
+    let c = PieceBox { key: "C".into(), rect: Rect { left: 5.0, top: 5.0, width: 10.0, height: 10.0 }, shown: true, adjust: Adjust::default() };
+    let d = PieceBox { key: "D".into(), rect: Rect { left: 12.0, top: 3.0, width: 5.0, height: 5.0 }, shown: true, adjust: Adjust::default() };
     assert_eq!(overlapping(&[a, c, d]), [vec!["C".to_string()], vec!["A".to_string(), "D".to_string()], vec!["C".to_string()]]);
 }
 
 #[test]
 fn editing_steps_pick_move_size_and_reset() {
-    let boxes: Vec<PieceBox> = ["A", "B"].iter().map(|k| PieceBox { key: k.to_string(), rect: Rect { left: 0.0, top: 0.0, width: 1.0, height: 1.0 }, shown: true }).collect();
+    let boxes: Vec<PieceBox> = ["A", "B"].iter().map(|k| PieceBox { key: k.to_string(), rect: Rect { left: 0.0, top: 0.0, width: 1.0, height: 1.0 }, shown: true, adjust: Adjust::default() }).collect();
     let mut layout = Layout::default();
     let mut sel = None;
     step(&mut layout, &boxes, &mut sel, Ask { pick: 1, ..default() });
@@ -193,6 +193,10 @@ fn drawn(ui: &Ui, menu: TileId) -> Vec<Piece> {
         .collect()
 }
 
+fn rects(pieces: &[Piece], ui: &Ui) -> BTreeMap<String, Rect> {
+    pieces.iter().map(|p| (ui.path_of(p.tile), p.rect)).collect()
+}
+
 #[test]
 fn a_window_is_one_piece_and_a_gathering_rect_is_split() {
     let (ui, menu) = clock_and_map(1419.0);
@@ -247,4 +251,56 @@ fn a_replaced_hud_file_still_splits_what_other_files_bring() {
     let keys = Keys::new(&ui, menu);
     assert_eq!(keys.key(tile(&ui, "MAPMO/Clock/Time")).as_deref(), Some("MAPMO/Clock"));
     assert_eq!(keys.key(tile(&ui, "Info/B")).as_deref(), Some("Info"));
+}
+
+#[test]
+fn the_clock_stands_left_of_the_map_until_the_player_places_it() {
+    let (ui, menu) = clock_and_map(1419.0);
+    let before = drawn(&ui, menu);
+    let was = rects(&before, &ui);
+    let time = ui.path_of(tile(&ui, "MAPMO/Clock/Time"));
+    assert_eq!(was[&time].left, 1411.0);
+    let laid = |layout: &str, ui: &Ui| {
+        let menu = ui.menu("HUDMainMenu").unwrap();
+        let mut p = drawn(ui, menu);
+        apply(&mut p, ui, menu, &Layout::parse(layout));
+        rects(&p, ui)
+    };
+    // 15 units off the screen's top, so 15 left of the window at 1411; all else as before.
+    let now = laid("", &ui);
+    assert_eq!(now[&time], Rect { left: 1411.0 - 15.0 - 214.0, ..was[&time] });
+    assert!(now.iter().all(|(k, r)| *k == time || *r == was[k]));
+    // The player's place for the clock wins, the mod's own place too.
+    assert_eq!(laid("MAPMO/Clock = 5 0 1\n", &ui)[&time].left, 1416.0);
+    assert_eq!(laid("MAPMO/Clock = 0 0 1\n", &ui)[&time].left, 1411.0);
+    assert!(Layout::parse(&Layout::parse("MAPMO/Clock = 0 0 1\n").write()).pieces.contains_key(CLOCK));
+    // The map moved out of the way by the player, or standing elsewhere: no offset.
+    assert_eq!(laid("ModernMinimap = 0 300 1\n", &ui)[&time].left, 1411.0);
+    let (left, _) = clock_and_map(32.0);
+    assert_eq!(laid("", &left)[&time].left, 1411.0);
+    // No minimap shown: no offset.
+    let (mut off, _) = clock_and_map(1419.0);
+    let map = tile(&off, "ModernMinimap");
+    off.set_trait(map, "visible", fnv_ui::Value::Num(0.0));
+    off.update();
+    assert_eq!(laid("", &off)[&time].left, 1411.0);
+}
+
+#[test]
+fn the_editor_moves_the_clock_from_where_it_stands() {
+    let (ui, menu) = clock_and_map(1419.0);
+    let items = crate::tiles::layout::layout(&ui, menu, &|_, _, _| (0.0, 0.0), false);
+    let mut layout = Layout::default();
+    let b = boxes(&ui, menu, &items, &layout);
+    let clock = b.iter().find(|b| b.key == CLOCK).unwrap().clone();
+    assert_eq!((clock.rect.left, clock.rect.width), (1182.0, 214.0));
+    let mut sel = Some(CLOCK.to_string());
+    step(&mut layout, &b, &mut sel, Ask::default());
+    assert!(layout.pieces.is_empty(), "looking writes nothing");
+    step(&mut layout, &b, &mut sel, Ask { moved: Vec2::new(-1.0, 2.0), ..default() });
+    assert_eq!(layout.get(CLOCK), Adjust { dx: clock.adjust.dx - 1.0, dy: 2.0, scale: 1.0 });
+    let moved = boxes(&ui, menu, &items, &layout);
+    assert_eq!(moved.iter().find(|b| b.key == CLOCK).unwrap().rect.left, 1181.0);
+    step(&mut layout, &moved, &mut sel, Ask { reset: true, ..default() });
+    assert!(layout.pieces.is_empty(), "reset gives NVForever's place back");
 }
