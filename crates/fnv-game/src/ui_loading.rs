@@ -395,7 +395,7 @@ pub fn load(game: &mut Game<'_>, files: Box<dyn Source + Send + Sync>, paths: im
         match ui.load_menu(files.as_ref(), path) {
             Ok(root) => {
                 if *name == "HUDMainMenu" {
-                    crate::ui_hud::build(&mut ui);
+                    crate::ui_hud::build_with(&mut ui, game.tweaks.armor_condition);
                 }
                 if ysi_present {
                     let code = class_code(&ui, root);
