@@ -1412,6 +1412,16 @@ pub fn parse_switch(v: &str) -> Option<bool> {
     }
 }
 
+/// Rows greyed whatever the other rows say, with the words that say why (Light, 2026-12-13:
+/// the DirectX 12 renderer is not ready, so its row is greyed with a hint and Vulkan is used).
+/// The game's page and the launcher both read it.
+pub const COMING_LATER: &[(&str, &str)] = &[("renderer", "DirectX 12 comes later. Vulkan for now.")];
+
+/// The words that grey row `key` for good ([`COMING_LATER`]).
+pub fn coming_later(key: &str) -> Option<&'static str> {
+    COMING_LATER.iter().find(|(k, _)| *k == key).map(|(_, why)| *why)
+}
+
 /// The rules that grey row `key` while one does not hold, in the page's order ([`NEEDS`],
 /// then [`NEEDS_CHOICE`]); the page names the first that does not.
 pub fn needs(key: &str) -> Vec<Rule> {
@@ -1527,6 +1537,15 @@ mod tests {
         }
         for v in ["", "2", "Quality", "onn"] {
             assert_eq!(super::parse_switch(v), None, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_coming_later_is_greyed_with_its_words_and_others_are_not() {
+        assert_eq!(super::coming_later("renderer"), Some("DirectX 12 comes later. Vulkan for now."));
+        assert_eq!(super::coming_later("bloom"), None);
+        for (key, _) in super::COMING_LATER {
+            assert!(super::SECTIONS.iter().any(|s| s.keys.contains(key)), "{key} is a row the page lists");
         }
     }
 }

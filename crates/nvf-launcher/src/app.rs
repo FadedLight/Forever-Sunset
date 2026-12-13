@@ -3427,7 +3427,7 @@ impl App {
                     if r.shown_with.as_ref().is_some_and(|rule| !self.holds(rule)) {
                         continue;
                     }
-                    let greyed = r.needs.iter().find(|rule| !self.holds(rule)).map(|rule| rule.why.clone());
+                    let greyed = nvf_settings_layout::coming_later(&r.key).map(String::from).or_else(|| r.needs.iter().find(|rule| !self.holds(rule)).map(|rule| rule.why.clone()));
                     if let Some(colour) = crate::display::colour_of_part(&r.key) {
                         if !self.current(colour).is_some_and(|c| c.eq_ignore_ascii_case(crate::display::CUSTOM)) {
                             continue;

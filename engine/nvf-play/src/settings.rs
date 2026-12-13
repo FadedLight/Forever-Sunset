@@ -510,6 +510,9 @@ impl Settings {
     /// value is kept intact and is still read/written by the settings file.
     pub fn disabled_status(&self, world: &World, i: usize) -> Option<&'static str> {
         let key = self.0.get(i)?.key;
+        if let Some(why) = crate::settings_layout::coming_later(key) {
+            return Some(why);
+        }
         if let Some(status) = self.2.iter().find(|(k, _)| *k == key).and_then(|(_, f)| f(world)) {
             return Some(status);
         }

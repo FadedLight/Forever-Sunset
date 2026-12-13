@@ -38,6 +38,11 @@ pub const NOT_WINDOWS: &str = "Windows only";
 /// The row's choices, as the page lists them and the INI keeps them.
 pub const CHOICES: [&str; 2] = [Api::Vulkan.name(), Api::Dx12.name()];
 
+/// Whether the saved DirectX 12 choice is honoured. Off while the DX12 path is unfinished
+/// (Light, 2026-12-13): the row is greyed and Vulkan is used; a `WGPU_BACKEND` set by hand still
+/// wins, so the work can go on.
+const DX12_READY: bool = false;
+
 /// The variable wgpu (through Bevy) reads for the backends it may start.
 const BACKEND_ENV: &str = "WGPU_BACKEND";
 
@@ -86,6 +91,7 @@ fn decide(env: Option<&str>, stored: Option<Api>, windows: bool) -> (Option<&'st
         return (None, api, "WGPU_BACKEND is set by hand");
     }
     match (stored.unwrap_or_default(), windows) {
+        (Api::Dx12, _) if !DX12_READY => (None, Api::Vulkan, "DirectX 12 comes later"),
         (Api::Dx12, true) => (Some("dx12"), Api::Dx12, "the Renderer row"),
         (Api::Dx12, false) => (None, Api::Vulkan, "DirectX 12 is Windows only"),
         (Api::Vulkan, _) => (None, Api::Vulkan, "the Renderer row's default"),
@@ -180,8 +186,8 @@ mod tests {
 
     #[test]
     fn dx12_is_asked_for_only_on_windows_and_never_over_a_hand_set_variable() {
-        assert_eq!(decide(None, Some(Api::Dx12), true).0, Some("dx12"));
-        assert_eq!(decide(None, Some(Api::Dx12), false), (None, Api::Vulkan, "DirectX 12 is Windows only"));
+        assert_eq!(decide(None, Some(Api::Dx12), true), (None, Api::Vulkan, "DirectX 12 comes later"), "greyed for now: a saved choice does not start DX12");
+        assert_eq!(decide(None, Some(Api::Dx12), false).1, Api::Vulkan);
         assert_eq!(decide(None, None, true).0, None, "no saved row: Vulkan, the default");
         assert_eq!(decide(None, Some(Api::Vulkan), true).0, None);
         assert_eq!(decide(Some("vulkan"), Some(Api::Dx12), true), (None, Api::Vulkan, "WGPU_BACKEND is set by hand"));
