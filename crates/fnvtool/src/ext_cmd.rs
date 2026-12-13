@@ -158,6 +158,10 @@ pub enum ExtCmd {
         /// and MCM functions), as `script run --config`. Writes stay in memory.
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Run the start menu's frames (MenuMode 4 and 1013 blocks, as the engine runs them
+        /// before a game) before the first step.
+        #[arg(long)]
+        start_menu: bool,
     },
     /// Compile the JIP Script Runner files (`Data\NVSE\plugins\scripts\*.txt`,
     /// fnv_game::script_runner) against the load order, and with `--run` run the game
@@ -348,7 +352,7 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             Ok(doc)
         }
         ExtCmd::ScriptRunner { lo, schema, functions, roots, run, detail, no_data_files, udf } => script_runner(&lo, &schema, functions, roots, run, detail, no_data_files, udf),
-        ExtCmd::Queries { lo, schema, functions, steps, start_cell, save, trace, ini, config } => {
+        ExtCmd::Queries { lo, schema, functions, steps, start_cell, save, trace, ini, config, start_menu } => {
             // Mods' files as `script run` sees them: the Data folder (and its archives)
             // read-only, `--config` for Data\Config; nothing is written to disk.
             let vfs = std::sync::Arc::new(fnv_vfs::Vfs::open_for_plugins(&lo.data_dir, &lo.plugins).ok());
@@ -380,6 +384,11 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             };
             let placed = fos.as_ref().and_then(|f| f.player().ok()).is_some_and(|p| p.place.is_some());
             let (set, mut input) = query_input(&job, if placed { None } else { start_cell.as_deref() })?;
+            if start_menu {
+                if let Some(actions) = input["actions"].as_array_mut() {
+                    actions.insert(0, json!({"op": "start_menu_frames", "frames": 60}));
+                }
+            }
             let ftext = std::fs::read_to_string(&fp).with_context(|| fp.display().to_string())?;
             let fjson: Value = serde_json::from_str(&ftext).with_context(|| fp.display().to_string())?;
             let table = FunctionTable::load(&fp).with_context(|| fp.display().to_string())?;

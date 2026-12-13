@@ -226,6 +226,9 @@ pub enum Action {
     GetQuest { quest: String, fields: Vec<String>, #[serde(default)] label: Option<String> },
     SampleVar { quest: String, var: String, frames: u64, #[serde(default)] runs: Option<usize>, #[serde(default)] skip: usize, #[serde(default)] values: bool, #[serde(default)] label: Option<String> },
     WaitFrames { frames: u64 },
+    /// The start menu's frames, as the engine runs them before a game ([`Game::came_through_start_menu`]):
+    /// MenuMode 4 and 1013 blocks of the running quests and loaded references, at 60 frames a second.
+    StartMenuFrames { frames: u32 },
     AddItem { to: String, item: String, count: i32 },
     RemoveItem { from: String, item: String, count: i32 },
     RemoveAllItems { from: String, #[serde(default)] to: Option<String> },
@@ -554,7 +557,7 @@ fn frames_after(a: &Action) -> u64 {
         Action::Hit { .. } => 11,
         Action::AddItemRead { .. } | Action::IsCurrentPackage { .. } => 1,
         Action::GetRef { fields: Some(_), .. } => 0,
-        Action::GetQuest { .. } | Action::SampleVar { .. } | Action::WaitFrames { .. } | Action::AdvanceSeconds { .. } => 0,
+        Action::GetQuest { .. } | Action::SampleVar { .. } | Action::WaitFrames { .. } | Action::AdvanceSeconds { .. } | Action::StartMenuFrames { .. } => 0,
         Action::SampleRefVar { .. } | Action::SampleItems { .. } | Action::MenuGap { .. } => 0,
         Action::Note { .. } => 0,
         // Saving and loading take no game time: the chain goes on in the same frame.
@@ -1403,6 +1406,7 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
         }
         Action::GetQuest { .. } | Action::SampleVar { .. } | Action::SampleRefVar { .. } => unreachable!("handled by the caller"),
         Action::WaitFrames { .. } | Action::AdvanceSeconds { .. } | Action::Note { .. } => {}
+        Action::StartMenuFrames { frames } => g.came_through_start_menu(*frames, 1.0 / 60.0),
         Action::Call { line, label: l } => {
             let c = call_line(g, line)?;
             match c.value {
