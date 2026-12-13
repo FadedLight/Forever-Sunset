@@ -388,10 +388,9 @@ pub struct BugHunt {
     pub show: bool,
     /// Lines for the console, taken by it.
     pub out: Vec<String>,
-    /// `bughunt ui`: seconds left to watch the HUD's pieces; the tile drawing checks every
-    /// frame and writes a report at the first frame with a finding, or when the time is up
-    /// (`crate::tiles::ui_hunt`).
-    pub ui_watch: f32,
+    /// `bughunt ui` while it watches the HUD's pieces: the tile drawing adds every frame
+    /// and writes the report when the time is up (`crate::tiles::ui_hunt`).
+    pub ui_watch: Option<crate::tiles::ui_hunt::Watch>,
 }
 
 pub struct BugHuntPlugin;
@@ -422,8 +421,8 @@ fn hunt(
             return;
         }
         Ask::Ui(secs) => {
-            h.ui_watch = secs;
-            h.out.push(format!("bughunt ui: watching the HUD for {secs:.0} s; close the console and make the pop-up show. A report is written at the first overlap, or when the time is up."));
+            h.ui_watch = Some(crate::tiles::ui_hunt::Watch::new(secs));
+            h.out.push(format!("bughunt ui: watching the HUD for {secs:.0} s; close the console and make the pop-up show. Every overlap in that time goes into a report."));
             return;
         }
         Ask::Ref(id) => {

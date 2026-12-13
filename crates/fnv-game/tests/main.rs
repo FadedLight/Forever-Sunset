@@ -184,6 +184,7 @@ mod ui_functions;
 mod ui_hud;
 mod ui_loading;
 mod ui_mcm;
+mod corner_message_mods;
 mod ui_more;
 mod ui_ysi;
 mod ysi_expression_text_shift;

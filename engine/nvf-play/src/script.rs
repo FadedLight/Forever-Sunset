@@ -3431,6 +3431,7 @@ pub(crate) fn run_scripts(
                         note.icon.as_deref().unwrap_or(""),
                         f64::from(note.seconds.unwrap_or(2.0)),
                     );
+                    note.already_queued = true;
                 }
                 corner.push(note);
             }

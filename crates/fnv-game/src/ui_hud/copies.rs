@@ -172,12 +172,12 @@ fn role_under(ui: &Ui, piece: TileId, role: &str) -> Option<TileId> {
 /// in `Meter:1`, and empties `justify_right_text:0` and `:1`, with the tweak on, the owner's
 /// modlist files, 2026-12-13]. Without the row the paths stay the original's.
 pub fn build_with(ui: &mut Ui, armor_row: bool) {
-    // Seed engine-owned `x`/`y` layout traits on `Info`, `InfoWrap`, and `ReticleCenter`
+    // Seed engine-owned `x`/`y` layout traits on `Info`, `InfoWrap`, `ReticleCenter`, `Messages`
     // when omitted from `hud_main_menu.xml`, so startup scripts
     // (`SetUIFloatMultiple "HUDMainMenu/Info" "x" -5000`) running before the first HUD
     // write find and override them cleanly [design].
     if let Some(root) = ui.find_tile("HUDMainMenu") {
-        for name in ["Info", "InfoWrap", "ReticleCenter"] {
+        for name in ["Info", "InfoWrap", "ReticleCenter", "Messages"] {
             if let Some(tile) = ui.find_child_path(root, name) {
                 ui.seed_code_trait(tile, "x", Value::Num(0.0));
                 ui.seed_code_trait(tile, "y", Value::Num(0.0));

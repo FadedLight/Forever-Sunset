@@ -1934,7 +1934,7 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
     // high (`fnv_game::ui_hud::write`), a unit `scale` times the size it is in the menus.
     let _hud = crate::interface::hud_units();
     let hud_scale = scale * interface::ui_scale();
-    let watch = hunt.as_deref_mut().filter(|h| h.ui_watch > 0.0).map(|h| UiWatch { hunt: h, dt: time.as_deref().map_or(0.0, Time::delta_secs), screen: (f64::from(window.0 / hud_scale), f64::from(window.1 / hud_scale)) });
+    let watch = hunt.as_deref_mut().filter(|h| h.ui_watch.is_some()).map(|h| UiWatch { hunt: h, dt: time.as_deref().map_or(0.0, Time::delta_secs), screen: (f64::from(window.0 / hud_scale), f64::from(window.1 / hud_scale)) });
     hud(&mut commands, &script, &view, &mut kit, &mut drawn, &mut nodes, hud_scale, heading, &glyphs, watch);
 }
 
@@ -1947,25 +1947,23 @@ struct UiWatch<'a> {
 }
 
 impl UiWatch<'_> {
-    /// Checks this frame's pieces; at the first finding, or when the time is up, writes
-    /// the report and stops watching.
+    /// Adds this frame's pieces; when the time is up, writes the report and stops.
     fn look(self, ui: Option<&Ui>, pieces: &[Piece]) {
         let Some(ui) = ui else { return };
         let boxes = super::ui_hunt::boxes(ui, pieces);
-        let findings = super::ui_hunt::check(&boxes, self.screen);
-        self.hunt.ui_watch -= self.dt;
-        if findings.is_empty() && self.hunt.ui_watch > 0.0 {
+        if !self.hunt.ui_watch.as_mut().is_some_and(|w| w.frame(&boxes, self.screen, self.dt)) {
             return;
         }
-        self.hunt.ui_watch = 0.0;
-        let line = format!("bughunt ui: {} pieces shown, {} findings", boxes.len(), findings.len());
+        let Some(w) = self.hunt.ui_watch.take() else { return };
+        let findings = w.findings();
+        let line = format!("bughunt ui: done, {} findings", findings.len());
         info!("{line}");
         self.hunt.out.push(line);
-        match super::ui_hunt::write_report(HUD_MENU, self.screen, &boxes, &findings) {
+        match super::ui_hunt::write_report(HUD_MENU, self.screen, &w) {
             Ok(p) => self.hunt.out.push(format!("Report: {}", p.display())),
             Err(e) => self.hunt.out.push(format!("bughunt ui: report not written: {e}")),
         }
-        for f in findings.iter().take(8) {
+        for (_, f) in findings.iter().take(8) {
             self.hunt.out.push(format!("{:?} {} over {}: {}", f.kind, f.a.path, f.b.as_ref().map_or("-", |b| b.path.as_str()), f.detail));
         }
     }
