@@ -115,6 +115,7 @@ pub mod intro;
 pub mod levelup;
 pub mod hotkeys;
 pub mod hud;
+pub mod hud_layout;
 pub mod hud_readability;
 pub mod hud_breath;
 pub mod hud_limbs;
@@ -604,6 +605,7 @@ impl Plugin for PlayPlugin {
             .add_plugins((crime::CrimePlugin, reputation::ReputationPlugin, knockouts::KnockoutsPlugin, after_combat::AfterCombatPlugin))
             .add_plugins((console::ConsolePlugin, soft_keyboard::SoftKeyboardPlugin))
             .add_plugins(mod_list::ModListPlugin)
+            .add_plugins(hud_layout::HudLayoutPlugin)
             .add_plugins(bug_log::BugLogPlugin)
             .add_plugins(bug_hunt::BugHuntPlugin)
             .add_plugins(test_room::TestRoomPlugin)

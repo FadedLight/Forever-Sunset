@@ -328,7 +328,9 @@ struct HudTiles<'w> {
 
 impl HudTiles<'_> {
     fn shown(&self, game: &fnv_game::Game<'_>, files: &MenuFiles<'_, '_>) -> fnv_game::ui_hud::Shown {
-        let playing = *self.state.get() == PlayState::Playing;
+        // The HUD Layout editor holds the world (`PlayState::Menu`) and shows the HUD as in
+        // play, so its pieces can be moved where they stand (`crate::hud_layout`).
+        let playing = *self.state.get() == PlayState::Playing || crate::hud_layout::editing();
         let root = playing
             && !game.in_menu()
             && !files.paused.as_ref().is_some_and(|p| p.0)
