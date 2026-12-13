@@ -1354,6 +1354,8 @@ struct HudCacheKey {
     itr_rev: u64,
     glyphs_key: u64,
     scale_bits: u32,
+    /// The player's HUD layout and its editor (`crate::hud_layout::revision`).
+    layout_rev: u64,
 }
 
 impl HudCacheKey {
@@ -1384,6 +1386,7 @@ impl HudCacheKey {
             itr_rev,
             glyphs_key,
             scale_bits: scale.to_bits(),
+            layout_rev: crate::hud_layout::revision(),
         }
     }
 }
@@ -2238,6 +2241,29 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
     let hud_key = menu.map(|(ui, m)| {
         HudCacheKey::build(ui, m, whole, t15, itr_rev, kit.fonts.faces.len(), crate::cjk_font::revision(), kit.runtime.as_deref(), glyphs_key, scale)
     });
+    // The HUD Layout editor lays the menu out whole every frame, hidden pop-ups included,
+    // for its boxes (`crate::hud_layout::boxes`).
+    let editing = crate::hud_layout::editing();
+    if editing {
+        if let Some((ui, m)) = menu {
+            kit.ensure_xfonts();
+            let mut stack = vec![m];
+            while let Some(t) = stack.pop() {
+                let tile = ui.tile(t);
+                if tile.kind == "text" {
+                    kit.load(tile.get("font").map_or(0.0, Value::num));
+                }
+                stack.extend(tile.children.iter().copied());
+            }
+            let measured = |font: f64, text: &str, wrap: Option<f64>| kit.face(font).map_or((0.0, 0.0), |face| measure(&face.font, kit.font_number(font), text, wrap));
+            let items = if whole {
+                layout::layout(ui, m, &measured, t15)
+            } else {
+                ui.mod_added_tiles(m).into_iter().flat_map(|r| layout::layout_hud_overlay_all(ui, r, &measured, t15)).collect()
+            };
+            crate::hud_layout::publish_boxes(crate::hud_layout::boxes(ui, m, &items, &crate::hud_layout::current()));
+        }
+    }
     // While `bughunt ui` watches, the pieces are made every frame to be checked.
     if watch.is_none() && hud_key.is_some() && !drawn.tex_waiting && drawn.hud_cache == hud_key {
         return;
@@ -2286,6 +2312,11 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
             info!("tiles: {HUD_MENU}: {} mod tiles drawn ({} items)", counts.0, counts.1);
         }
         drawn.counts = counts;
+    }
+    // The player's own places and sizes for the pieces (`crate::hud_layout`).
+    let mut pieces = pieces;
+    if let Some((ui, m)) = menu {
+        crate::hud_layout::apply(&mut pieces, ui, m, &crate::hud_layout::current());
     }
     if let Some(w) = watch {
         w.look(ui, &pieces);

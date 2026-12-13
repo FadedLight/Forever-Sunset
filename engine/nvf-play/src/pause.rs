@@ -1125,6 +1125,9 @@ enum Entry {
     ModList,
     /// The owner's local bug notes (`crate::bug_log`); never sent anywhere.
     BugLog,
+    /// The HUD Layout editor (`crate::hud_layout`): the game goes on, held, with the HUD's
+    /// pieces to move and size [design: owner 2026-12-13].
+    HudLayout,
     Quit,
 }
 
@@ -1138,6 +1141,7 @@ fn entries(mods: bool, help: bool, console: bool, coop: bool) -> Vec<Entry> {
         v.push(Entry::LobbySettings);
     }
     v.push(Entry::Photo);
+    v.push(Entry::HudLayout);
     v.push(Entry::Settings);
     if console {
         v.push(Entry::Console);
@@ -1168,6 +1172,7 @@ impl Entry {
             Entry::Mods => MODS_LABEL,
             Entry::ModList => MOD_LIST_LABEL,
             Entry::BugLog => "Bug Log",
+            Entry::HudLayout => "HUD Layout",
             Entry::Quit => "Quit",
         }
     }
@@ -5566,6 +5571,17 @@ fn choose(
                         commands.queue(request_resume);
                     }
                 }
+                Some(Entry::HudLayout) => {
+                    info!("pause menu: hud layout");
+                    commands.queue(|w: &mut World| {
+                        if let Some(mut e) = w.get_resource_mut::<crate::hud_layout::HudEditor>() {
+                            e.open_asked = true;
+                        }
+                    });
+                    if !resume.pending() {
+                        commands.queue(request_resume);
+                    }
+                }
                 Some(Entry::BugLog) => {
                     info!("pause menu: bug log");
                     commands.queue(|w: &mut World| {
@@ -7009,7 +7025,7 @@ mod tests {
     #[test]
     fn the_console_entry_stands_where_help_was() {
         let labels: Vec<&str> = super::entries(true, false, true, true).iter().map(|e| e.label()).collect();
-        assert_eq!(labels, ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
+        assert_eq!(labels, ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "HUD Layout", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
         assert!(!super::entries(false, false, false, false).contains(&Entry::Console));
     }
 
@@ -8122,16 +8138,16 @@ mod tests {
     #[test]
     fn the_mods_entry_stands_before_quit_only_when_a_mod_added_one() {
         let labels = |mods| entries(mods, false, false, true).iter().map(|e| e.label()).collect::<Vec<_>>();
-        assert_eq!(labels(false), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Mod List", "Bug Log", "Quit"]);
-        assert_eq!(labels(true), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Mods", "Mod List", "Bug Log", "Quit"]);
+        assert_eq!(labels(false), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "HUD Layout", "Settings", "Mod List", "Bug Log", "Quit"]);
+        assert_eq!(labels(true), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "HUD Layout", "Settings", "Mods", "Mod List", "Bug Log", "Quit"]);
         // The Co-op switch off: the column has nothing of co-op, and vanilla has no Help entry.
         let off: Vec<&str> = entries(false, false, false, false).iter().map(|e| e.label()).collect();
-        assert_eq!(off, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Mod List", "Bug Log", "Quit"]);
+        assert_eq!(off, ["Continue", "Save", "Load", "Photo Mode", "HUD Layout", "Settings", "Mod List", "Bug Log", "Quit"]);
         // Mod-installed Help overlay adds Help before Mods/Quit; Console tweak replaces Help.
         let with_help: Vec<&str> = entries(true, true, false, false).iter().map(|e| e.label()).collect();
-        assert_eq!(with_help, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Help", "Mods", "Mod List", "Bug Log", "Quit"]);
+        assert_eq!(with_help, ["Continue", "Save", "Load", "Photo Mode", "HUD Layout", "Settings", "Help", "Mods", "Mod List", "Bug Log", "Quit"]);
         let help_replaced: Vec<&str> = entries(true, true, true, false).iter().map(|e| e.label()).collect();
-        assert_eq!(help_replaced, ["Continue", "Save", "Load", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
+        assert_eq!(help_replaced, ["Continue", "Save", "Load", "Photo Mode", "HUD Layout", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
         assert!(Page::Mods.opened_by("Mods"));
         assert!(!Page::Mods.opened_by("Settings"));
         assert_eq!(Page::Mods.settings_row(), None);
