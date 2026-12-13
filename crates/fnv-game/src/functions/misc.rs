@@ -741,13 +741,20 @@ pub fn is_dlc_installed(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, Str
 /// down when the time mult is changed" [documented: same page]); the shipped slow motion
 /// asks for unchanged sound (`QUST 0x00102037` stage 27 [observed]). 0 "will break the
 /// game" [documented]: values at or below 0 are refused.
-pub fn set_global_time_multiplier(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
+pub fn set_global_time_multiplier(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let m = a.num(0)?;
     if m <= 0.0 || !m.is_finite() {
         return Err(format!("time multiplier {m} refused (must be above 0)"));
     }
+    // The first call of a frame keeps the speed the frame began with, for the scripts that
+    // read it later in the frame (`nvse_gaps` GetGlobalTimeMultiplier).
+    if g.ui.time_multiplier_frame != Some(g.frame) {
+        g.ui.time_multiplier_frame = Some(g.frame);
+        g.ui.time_multiplier_before = g.ui.time_multiplier;
+    }
     g.ui.time_multiplier = Some(m);
     g.ui.time_keeps_sound = a.num_or(1, 0.0) != 0.0;
+    g.ui.time_multiplier_by = ctx.unit.to_string();
     none()
 }
 

@@ -13,7 +13,9 @@
 //! original's time did bloom); the sharpening is contrast-adaptive against the four
 //! neighbours.
 //!
-//! On the main camera only, while it carries [`PostEffects`] with either part on.
+//! On the main camera only, while it carries [`PostEffects`] with either part on. The
+//! player's own colour grade ([`ColourGrade`]: saturation, contrast, brightness, warmth) is
+//! the composite's last step and runs it by itself when moved (Nuclear Sunset fork).
 //!
 //! The light glow (`graphics.rs`, on in vanilla) is not drawn here: it is Bevy's bloom on
 //! an HDR main view ([`glow_bloom`]), its strength set from the image space on cameras
@@ -47,6 +49,38 @@ pub const BLOOM_INTENSITY: f32 = 0.9;
 /// Sharpening strength (0..1) [engineering choice: brings back some of the detail the
 /// game's textures lose under multisampling and trilinear filtering, without rims].
 pub const SHARPENING: f32 = 0.5;
+/// Clarity strength (0..1): how far a pixel darker than its surroundings is taken further
+/// down (Nuclear Sunset fork; the owner's "Almost Makes You Wish For A Nuclear Sunset"
+/// look runs a clarity pass at 0.4 on the dark tones only [observed: its preset's
+/// ClarityStrength 0.4, ClarityDarkIntensity 0.4, ClarityLightIntensity 0]). Own code: an
+/// unsharp mask on luminance against a ring of samples, see post.wesl `composite`.
+pub const CLARITY: f32 = 0.4;
+/// Local contrast strength (0..1): the pixel's luminance pushed away from its
+/// neighbourhood's mean, less across strong edges (Nuclear Sunset fork; the owner's look
+/// runs a local-contrast pass at full strength with a steep edge weight [observed: its
+/// preset's LocalContrastCS Strength 1.0, WeightExponent 12]; own code, the strength here
+/// is ours: 0.25 by eye for the same kind of lift on a picture without ReShade's chain).
+pub const LOCAL_CONTRAST: f32 = 0.25;
+/// Bump detail strength: a light relief from the luminance's diagonal slope, so flat
+/// textures read with a little depth (Nuclear Sunset fork; the owner's look runs a bump
+/// mapping pass [observed: its preset's Bumpmapping EMBOSS 0.347, CONTRAST 0.4]; own code).
+pub const BUMP_DETAIL: f32 = 0.347;
+/// Ambient light strength: a soft light gathered from the surroundings and laid over the
+/// picture, more where the surroundings are bright, with a little vibrance (Nuclear Sunset
+/// fork; the owner's look runs AmbientLight [observed: its preset's alInt 2.299, alThreshold
+/// 15, alAdapt 1.014, alAdaptBaseMult 1.446, vibrance on; dirt and lens off]; own code, the
+/// strength here is ours, by eye, for the same kind of glow without ReShade's chain).
+pub const AMBIENT_LIGHT: f32 = 0.35;
+/// The second clarity's strength: the clarity of a wider neighbourhood, only on the mid tones
+/// and only darkening (Nuclear Sunset fork; the owner's look runs a second Clarity pass
+/// [observed: its preset's ClarityStrengthTwo 0.4, ClarityRadiusTwo 3, ClarityOffsetTwo 8,
+/// ClarityDarkIntensityTwo 0.4, ClarityLightIntensityTwo 0, blend-if 50..205]; own code).
+pub const CLARITY_WIDE: f32 = 0.4;
+/// Depth cues strength: shading by how a pixel stands against a blurred copy of its
+/// surroundings, darker where it lies below them, which reads as depth between shapes
+/// (Nuclear Sunset fork; the owner's v1.1 look runs Depth Cues without a depth map [observed:
+/// its preset's Shade_Power 1.0, Spread 1.0, No_Depth_Map 1]; own code).
+pub const DEPTH_CUES: f32 = 0.5;
 
 /// Bloom and sharpening on a camera: x threshold, y knee, z bloom intensity (0 none),
 /// w sharpening (0 none).
@@ -54,6 +88,19 @@ pub const SHARPENING: f32 = 0.5;
 #[extract_app(bevy::render::RenderApp)]
 pub struct PostEffects {
     pub params: Vec4,
+    /// x: clarity (0 none, [`CLARITY`]); y: local contrast ([`LOCAL_CONTRAST`]); z: bump
+    /// detail ([`BUMP_DETAIL`]); w: the red test tint (`NVF_POST_DEBUG_TINT`).
+    pub extra: Vec4,
+    /// The picture's grade before the bloom is added: x intensity, y saturation (1, 1:
+    /// none); z, w unused. Set by NVR's Bloom Legacy (`nvr_look.rs`).
+    pub grade: Vec4,
+    /// The rework look's other passes (Nuclear Sunset fork): x ambient light
+    /// ([`AMBIENT_LIGHT`]), y the second, wider clarity ([`CLARITY_WIDE`]), z depth cues
+    /// ([`DEPTH_CUES`]); 0 none; w unused.
+    pub look: Vec4,
+    /// The player's own colour grade ([`ColourGrade`]), last in the composite: x saturation,
+    /// y contrast, z brightness (1: as the picture is), w warmth (0: none).
+    pub colour: Vec4,
 }
 
 /// Unscaled base [`PostEffects`] parameters from Graphics settings (`graphics.rs`), kept
@@ -74,7 +121,140 @@ impl PostEffects {
         } else {
             (BLOOM_THRESHOLD, BLOOM_KNEE, BLOOM_INTENSITY)
         };
-        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }) }
+        PostEffects {
+            params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }),
+            extra: Vec4::ZERO,
+            grade: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            look: Vec4::ZERO,
+            colour: ColourGrade::default().uniform(),
+        }
+    }
+
+    /// With the player's colour grade ([`ColourGrade`]).
+    pub fn with_colour(mut self, grade: &ColourGrade) -> Self {
+        self.colour = grade.uniform();
+        self
+    }
+
+    /// With the clarity pass on or off.
+    pub fn with_clarity(mut self, on: bool) -> Self {
+        self.extra.x = if on { CLARITY } else { 0.0 };
+        self
+    }
+
+    /// With the local contrast and bump detail passes on or off.
+    pub fn with_detail(mut self, local_contrast: bool, bump: bool) -> Self {
+        self.extra.y = if local_contrast { LOCAL_CONTRAST } else { 0.0 };
+        self.extra.z = if bump { BUMP_DETAIL } else { 0.0 };
+        // Test aid: NVF_POST_DEBUG_TINT=1 tints the composite's output red, to see that the
+        // pass reaches the screen.
+        self.extra.w = if std::env::var_os("NVF_POST_DEBUG_TINT").is_some() { 1.0 } else { 0.0 };
+        self
+    }
+
+    /// With the ambient light, the wider clarity and the depth cues on or off.
+    pub fn with_look(mut self, ambient: bool, clarity_wide: bool, depth_cues: bool) -> Self {
+        self.look = Vec4::new(if ambient { AMBIENT_LIGHT } else { 0.0 }, if clarity_wide { CLARITY_WIDE } else { 0.0 }, if depth_cues { DEPTH_CUES } else { 0.0 }, 0.0);
+        self
+    }
+
+    /// Whether the player's colour grade changes the picture.
+    pub fn colour_active(&self) -> bool {
+        self.colour != ColourGrade::default().uniform()
+    }
+
+    /// Whether any pass of the composite's own is on.
+    pub fn any_look(&self) -> bool {
+        self.extra.x > 0.0 || self.extra.y > 0.0 || self.extra.z > 0.0 || self.extra.w > 0.0 || self.look.x > 0.0 || self.look.y > 0.0 || self.look.z > 0.0 || self.colour_active()
+    }
+}
+
+/// The player's own colour grade (Nuclear Sunset fork; the Display page's Colour Grading rows,
+/// settings.rs): saturation, contrast and brightness as factors on the picture (1: as it is),
+/// warmth from -1 (cooler) to 1 (warmer) with 0 none. The default changes nothing, so the rows
+/// cost nothing until moved. Applied last in the composite (post.wesl `composite`), so the glow
+/// is graded with the rest [design: Light 2026-12-06, "some options for color grading like
+/// saturation"].
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct ColourGrade {
+    pub saturation: f32,
+    pub contrast: f32,
+    pub brightness: f32,
+    pub warmth: f32,
+}
+
+impl Default for ColourGrade {
+    fn default() -> Self {
+        ColourGrade { saturation: 1.0, contrast: 1.0, brightness: 1.0, warmth: 0.0 }
+    }
+}
+
+impl ColourGrade {
+    /// Saturation runs from none (black and white) to twice the picture's.
+    pub const SATURATION_RANGE: (f32, f32) = (0.0, 2.0);
+    /// Contrast and brightness run from half to one and a half times.
+    pub const FACTOR_RANGE: (f32, f32) = (0.5, 1.5);
+    /// Warmth runs from -1 (cooler) to 1 (warmer).
+    pub const WARMTH_RANGE: (f32, f32) = (-1.0, 1.0);
+
+    /// This grade as the composite's uniform: x saturation, y contrast, z brightness, w warmth,
+    /// each held to its range.
+    pub fn uniform(&self) -> Vec4 {
+        Vec4::new(
+            self.saturation.clamp(Self::SATURATION_RANGE.0, Self::SATURATION_RANGE.1),
+            self.contrast.clamp(Self::FACTOR_RANGE.0, Self::FACTOR_RANGE.1),
+            self.brightness.clamp(Self::FACTOR_RANGE.0, Self::FACTOR_RANGE.1),
+            self.warmth.clamp(Self::WARMTH_RANGE.0, Self::WARMTH_RANGE.1),
+        )
+    }
+
+    /// Whether the grade changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        self.uniform() == Self::default().uniform()
+    }
+}
+
+/// The player's strengths of the enhanced post passes, each a factor on the engine's own
+/// strength (1: as built, 0: none, up to [`STRENGTH_MAX`]): the strength sliders
+/// (settings.rs) and the live tune file (hot_tune.rs) set them; `graphics.rs` builds
+/// [`PostEffects`] with them and `nvr_look.rs` scales NVR's bloom and sharpening by them
+/// [design: Nuclear Sunset fork, Light 2026-11-29].
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct PostStrength {
+    pub bloom: f32,
+    pub sharpen: f32,
+    pub clarity: f32,
+    pub local_contrast: f32,
+    pub bump_detail: f32,
+    pub ambient_light: f32,
+    pub clarity_wide: f32,
+    pub depth_cues: f32,
+}
+
+impl Default for PostStrength {
+    fn default() -> Self {
+        PostStrength { bloom: 1.0, sharpen: 1.0, clarity: 1.0, local_contrast: 1.0, bump_detail: 1.0, ambient_light: 1.0, clarity_wide: 1.0, depth_cues: 1.0 }
+    }
+}
+
+/// The top of a strength factor.
+pub const STRENGTH_MAX: f32 = 2.0;
+
+impl PostEffects {
+    /// These effects at the player's strengths: bloom, sharpening (at most 1, as the
+    /// composite takes it), clarity, local contrast and bump detail scaled; a pass that is
+    /// off stays off.
+    pub fn scaled(mut self, s: &PostStrength) -> Self {
+        let f = |v: f32| v.clamp(0.0, STRENGTH_MAX);
+        self.params.z *= f(s.bloom);
+        self.params.w = (self.params.w * f(s.sharpen)).min(1.0);
+        self.extra.x *= f(s.clarity);
+        self.extra.y *= f(s.local_contrast);
+        self.extra.z *= f(s.bump_detail);
+        self.look.x *= f(s.ambient_light);
+        self.look.y *= f(s.clarity_wide);
+        self.look.z *= f(s.depth_cues);
+        self
     }
 
     /// Apply a visual preset's `[bloom]` and `[post]` sharpening controls onto `base`
@@ -82,12 +262,12 @@ impl PostEffects {
     /// `base` bit-identically; off switches (`z == 0` or `w == 0`) stay off.
     pub fn with_preset(base: Vec4, bloom: crate::tone_presets::BloomPreset, post: crate::tone_presets::PostPreset) -> Self {
         if bloom.is_default() && post.sharpening == 1.0 {
-            return PostEffects { params: base };
+            return PostEffects { params: base, ..PostEffects::new_with_hdr_glow(false, false, false) };
         }
         let threshold = if base.z > 0.0 { (base.x + bloom.threshold).clamp(0.1, 2.0) } else { base.x };
         let intensity = if base.z > 0.0 { (base.z * bloom.intensity).clamp(0.0, 3.0) } else { 0.0 };
         let sharpen = if base.w > 0.0 { (base.w * post.sharpening).clamp(0.0, 1.0) } else { 0.0 };
-        PostEffects { params: Vec4::new(threshold, base.y, intensity, sharpen) }
+        PostEffects { params: Vec4::new(threshold, base.y, intensity, sharpen), ..PostEffects::new_with_hdr_glow(false, false, false) }
     }
 }
 
@@ -257,11 +437,22 @@ pub fn bright_pass(scale: f32) -> f32 {
 #[extract_app(bevy::render::RenderApp)]
 pub struct BrightPass {
     pub params: Vec4,
+    /// Unused here; the same layout as [`PostEffects`] (no clarity, no grade, no look, no colour).
+    pub extra: Vec4,
+    pub grade: Vec4,
+    pub look: Vec4,
+    pub colour: Vec4,
 }
 
 impl Default for BrightPass {
     fn default() -> Self {
-        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP) }
+        BrightPass {
+            params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP),
+            extra: Vec4::ZERO,
+            grade: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            look: Vec4::ZERO,
+            colour: ColourGrade::default().uniform(),
+        }
     }
 }
 
@@ -309,7 +500,7 @@ pub fn modified_bright_pass(scale: f32, scale_ratio: f32, clamp_ratio: f32) -> P
 
 /// Set the light glow's strength on [`ImageSpaceGlow`] cameras from the image space now,
 /// and the bright pass ([`bright_pass`]) that goes with a high "Bright Scale".
-fn image_space_glow(
+pub(crate) fn image_space_glow(
     sky: Option<Res<crate::sky::SkyState>>,
     screen: Option<Res<crate::imagespace::ScreenModifiers>>,
     presets: Option<Res<crate::tone_presets::TonePresets>>,
@@ -399,6 +590,8 @@ impl Plugin for PostPlugin {
             ExtractComponentPlugin::<BrightPass>::default(),
             UniformComponentPlugin::<BrightPass>::default(),
         ))
+        .init_resource::<PostStrength>()
+        .init_resource::<ColourGrade>()
         .add_systems(PostUpdate, (image_space_glow, sync_post_effects_preset));
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
@@ -590,7 +783,13 @@ fn glow_and_composite<C>(
     label: &'static str,
     bg_cache: &mut PostBindGroupCache,
 ) {
-    let Some(composite) = cache.get_render_pipeline(pv.composite) else { return };
+    let Some(composite) = cache.get_render_pipeline(pv.composite) else {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            info!("post pass: the composite pipeline is not ready ({label})");
+        }
+        return;
+    };
     let ids = if hdr { &pipelines.glow_hdr } else { &pipelines.glow };
     let glow: Option<Vec<_>> = ids.iter().map(|id| cache.get_render_pipeline(*id)).collect();
     let Some(glow) = glow else { return };
@@ -632,8 +831,18 @@ pub(crate) fn post_pass(
     mut bg_cache: Local<PostBindGroupCache>,
 ) {
     let (target, index, effects, pv) = view.into_inner();
-    let (bloom, sharpen) = (effects.params.z > 0.0, effects.params.w > 0.0);
-    if (!bloom && !sharpen) || !crate::ssao::format_matches(target, pv.format) {
+    let (bloom, sharpen, clarity) = (effects.params.z > 0.0, effects.params.w > 0.0, effects.any_look() || effects.grade.x != 1.0 || effects.grade.y != 1.0);
+    // Once a run: what the pass met (a test aid for the Nuclear Sunset fork's look passes).
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        info!(
+            "post pass: first call: bloom {bloom}, sharpen {sharpen}, look passes {clarity}, view format {:?}, pass format {:?}, uniform bound {}",
+            target.main_texture_format(),
+            pv.format,
+            uniforms.uniforms().binding().is_some()
+        );
+    }
+    if (!bloom && !sharpen && !clarity) || !crate::ssao::format_matches(target, pv.format) {
         return;
     }
     let (Some(binding), Some(buf)) = (uniforms.uniforms().binding(), uniforms.uniforms().buffer()) else { return };
@@ -660,6 +869,21 @@ pub(crate) fn bright_pass_hdr(
 
 #[cfg(test)]
 mod tests {
+    /// post.wesl parses and validates (a WGSL error, such as a reserved word for a name,
+    /// makes Bevy drop the whole post pipeline at run time and no unit test sees it: the
+    /// Nuclear Sunset fork's first clarity pass named a value `target` and every post
+    /// effect, bloom and sharpening too, silently went missing).
+    #[test]
+    fn the_post_shader_compiles() {
+        use wgpu::naga;
+        let src = include_str!("post.wesl");
+        let stand_in = "struct FullscreenVertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }";
+        let source = src.replace("import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;", stand_in);
+        assert_ne!(source, src, "post.wesl's import line");
+        let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
+    }
+
     use super::*;
     use fnv_world::imagespace::{Hdr, HDR_BRIGHT_SCALE};
 
@@ -706,6 +930,35 @@ mod tests {
         assert_eq!(effective_glow_intensity(0.10, true, false), 0.10);
         assert_eq!(effective_glow_intensity(0.10, false, true), 0.10);
     }
+
+    /// The player's colour grade is no pass until it is moved, runs the composite alone when
+    /// it is, and is held to its ranges.
+    #[test]
+    fn the_colour_grade_is_no_pass_until_moved_and_is_held_to_its_ranges() {
+        let neutral = ColourGrade::default();
+        assert!(neutral.is_neutral());
+        let bare = PostEffects::new_with_hdr_glow(false, false, false);
+        assert!(!bare.colour_active() && !bare.any_look(), "a fresh picture has no pass of its own");
+        assert!(!bare.with_colour(&neutral).any_look(), "the neutral grade is none either");
+        for moved in [
+            ColourGrade { saturation: 0.0, ..neutral },
+            ColourGrade { contrast: 1.2, ..neutral },
+            ColourGrade { brightness: 0.8, ..neutral },
+            ColourGrade { warmth: -0.1, ..neutral },
+        ] {
+            let fx = bare.with_colour(&moved);
+            assert!(!moved.is_neutral() && fx.colour_active() && fx.any_look(), "{moved:?} runs the composite on its own");
+        }
+        assert_eq!(bare.with_colour(&ColourGrade { warmth: 0.25, ..neutral }).colour, Vec4::new(1.0, 1.0, 1.0, 0.25));
+        // A value out of its range is held to the range's end.
+        let wild = ColourGrade { saturation: 9.0, contrast: 0.0, brightness: 3.0, warmth: -4.0 };
+        assert_eq!(wild.uniform(), Vec4::new(2.0, 0.5, 1.5, -1.0));
+        assert_eq!(BrightPass::default().colour, neutral.uniform(), "the bright pass shares the layout and grades nothing");
+        // The look strengths scale the look passes only: the grade is not a strength.
+        let graded = bare.with_colour(&ColourGrade { saturation: 1.5, ..neutral }).scaled(&PostStrength { bloom: 0.0, ..PostStrength::default() });
+        assert_eq!(graded.colour.x, 1.5);
+    }
+
     #[test]
     fn physical_bloom_uses_hdr_prefilter_and_keeps_vanilla_bit_identical() {
         use bevy::post_process::bloom::{Bloom, BloomCompositeMode};

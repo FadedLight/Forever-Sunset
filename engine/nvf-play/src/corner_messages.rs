@@ -83,6 +83,11 @@ pub struct CornerMessages {
     /// Another message was put on screen out of turn ([`CornerMessages::show_now`],
     /// [`CornerMessages::withdraw`]): the next [`CornerMessages::step`] draws it.
     swapped: bool,
+    /// Messages NVForever itself put here that ShowOff's corner-message handlers have not
+    /// been told of (those of `ScriptEffect::Notify` have, `Note::already_queued`): a mod
+    /// showing the messages in tiles of its own must get every one, as it moves the
+    /// original's area off the screen ([`tell_handlers`]).
+    untold: Vec<Note>,
 }
 
 impl CornerMessages {
@@ -94,8 +99,15 @@ impl CornerMessages {
         if last == Some(&note) || self.waiting.len() >= MAX_WAITING {
             return false;
         }
+        self.tell(&note);
         self.waiting.push_back(note);
         true
+    }
+
+    fn tell(&mut self, note: &Note) {
+        if !note.already_queued && self.untold.len() < MAX_WAITING {
+            self.untold.push(note.clone());
+        }
     }
 
     /// Show `note` at once, before those waiting: the answer to the player's own key (a save
@@ -108,6 +120,7 @@ impl CornerMessages {
         if let Some((was, _)) = self.showing.take().filter(|(was, _)| *was != note) {
             self.waiting.push_front(was);
         }
+        self.tell(&note);
         self.showing = Some((note, 0.0));
         self.swapped = true;
     }
@@ -133,6 +146,7 @@ impl CornerMessages {
         let had_showing = self.showing.take().is_some();
         let dropped = self.waiting.len() + usize::from(had_showing);
         self.waiting.clear();
+        self.untold.clear();
         self.despawn_needed |= had_showing;
         dropped
     }
@@ -237,10 +251,29 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
         info!("note notice: {text}");
         corner.push(Note::from(text));
     }
+    tell_handlers(&mut rt.game, &mut corner);
     let total = corner.total();
     if rt.game.events.is_empty() && (rt.game.hud.corner_queue != total || !rt.game.hud.corner_queue_synced) {
         rt.game.hud.sync_corner_queue(total);
     }
+}
+
+/// NVForever's own messages (challenges, "Game saved") to ShowOff's corner-message handlers
+/// (`Game::notify_corner_message`), which run on the next frame.
+fn tell_handlers(g: &mut fnv_game::Game, corner: &mut ResMut<CornerMessages>) {
+    if corner.untold.is_empty() {
+        return;
+    }
+    for n in std::mem::take(&mut corner.untold) {
+        g.notify_corner_message(&n.text, n.icon.as_deref().unwrap_or(""), f64::from(seconds(&n)));
+    }
+}
+
+/// Whether a script moved the original's message area off the screen (`Messages` far above
+/// or left of it, a mod showing the messages itself): the hand-built area is hidden then
+/// too, its clock running [design: 1000 units, well past any place on the screen].
+fn moved_away(g: &fnv_game::Game) -> bool {
+    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| v < -1000.0))
 }
 
 // The area's root; the marker lives with the tile HUD's, which hides it while the HUD is
@@ -341,9 +374,10 @@ fn draw(
     // rest of the HUD (`crate::photo_mode`; its "Photo saved" is its own).
     let photo = photo.is_some_and(|p| p.on);
     let held = held(panel.view.is_some(), state.map(|s| *s.get()), driven.is_some_and(|d| d.0), cut || photo);
+    let away = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| moved_away(&rt.game));
     if !despawned {
         for (_, mut v) in &mut roots {
-            v.set_if_neq(if held { Visibility::Hidden } else { Visibility::Inherited });
+            v.set_if_neq(if held || away { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let sync_count = |script: &mut Option<ResMut<crate::script::ScriptState>>, total: usize| {
@@ -372,11 +406,12 @@ fn draw(
             let bc = bc_supported(formats.as_deref());
             let kit = kit.get_or_insert_with(|| Kit::load(data.as_deref(), &mut images, bc));
             info!(
-                "corner message: \"{}\" for {} s, icon {} ({} waiting)",
+                "corner message: \"{}\" for {} s, icon {} ({} waiting){}",
                 note.text.replace('\n', " / "),
                 seconds(note),
                 note.icon.as_deref().map_or("default".into(), file_name),
-                corner.waiting()
+                corner.waiting(),
+                note.log_tag()
             );
             spawn_area(&mut commands, note, kit, data.as_deref(), &mut images, bc, strength);
         }
@@ -428,8 +463,8 @@ mod tests {
 
     #[test]
     fn the_screenshots_text_is_set_as_measured() {
-        // Too wide for one line: broken after "Well", as on the screenshot.
-        let l = layout("You are now Well Rested!", &font());
+        // Too wide for one line: broken after the fourth word, as on the screenshot (a line of our own, its words as long as that one's).
+        let l = layout("You can now rest easier!", &font());
         assert_eq!(l.len(), 2);
         assert_eq!((l[0].line.glyphs.len(), l[0].line.width), (13, 260.0));
         assert_eq!((l[0].x, l[0].base), (130.0, 30.0));

@@ -1,4 +1,6 @@
-# NVForever
+# Forever Sunset
+
+*Built on NVForever.*
 
 An open-source, clean-room reimplementation of the **Fallout: New Vegas** engine, in the
 spirit of OpenMW. It runs on the data files of *your own copy* of the game; it ships no
@@ -7,13 +9,81 @@ Bethesda content and contains no Bethesda or Gamebryo code.
 NVForever is not affiliated with or endorsed by Bethesda Softworks, ZeniMax Media,
 Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 
+> **Please do not bug the Nuclear Sunset developers about this.** This is an unofficial
+> solo project: I am one developer helping Nuclear Sunset run on NVForever. The Nuclear
+> Sunset team did not make it and does not support it.
+>
+> **Found a bug? [Leave a report here on GitHub](https://github.com/FadedLight/Forever-Sunset/issues).** For questions and chat, join the
+> [NVForever Discord](https://discord.gg/ECAY3KHFq) and say you are using Forever Sunset.
+>
+> **This is experimental.** It is open season right now, so things will probably change between updates.
+>
+> **Updates:** because of usage limits, updates generally come on weekends. Lighter updates and
+> hotfixes may come during the week when I have usage left.
+>
+> **Coming from `ns-2026.12.07` or older?** Its launcher cannot find this repository's new
+> address, so download the newest zip from the
+> [releases page](https://github.com/FadedLight/Forever-Sunset/releases) by hand once.
+
+> **This fork (branch `nuclear-sunset`)** is NVForever with fixes for the **Nuclear Sunset**
+> modlist (Fallout: New Vegas + Tale of Two Wastelands, Mod Organizer 2). How to install and
+> play it, and every change with how it was tested: [NUCLEAR-SUNSET.md](NUCLEAR-SUNSET.md).
+> Builds: [this fork's releases](https://github.com/FadedLight/Forever-Sunset/releases).
+
+## Status
+
+Rough percentages by the author, updated as work lands. "Done" means seen working in game.
+
+**Done (100%)**: launcher with a Fallout look, MO2 profile and path setup and its own updater; load time cut from 98 s to 6 s; Pip-Boy off-screen fix, Pip-Boy map key, HUD date fix; New Vegas Reloaded-style shaders (bloom, sharpen, height fog, Cinema, Water Lens, Cartographer); collision and parking-lot fixes, ground anti-tiling, Honest Hearts white trees, Lucky 38 towers, sky seam, tumbleweeds; stuck fog fixes and a fog Off option; Simms/Burke AI fix; blood moon fix; AI self-fixes and save-block/Pip-Boy self-heal; distant mountains textured to the horizon; 372 upstream changes merged; PS4 pad over Bluetooth; HP/AP bars in place; holstered melee no longer clipping.
+
+**Built, waiting for an in-game check**: slow-motion fight fix (90%: the hitstop script restored the wrong speed when one swing hit two people; fixed and tested); achievement pop-ups placed by your Smooth Notifications mod (85%: every pop-up now goes through it and stacks in rows); in-game HUD Layout editor (85%); Modern Minimap moves as one piece and MAPMO's clock steps left of it (75%); MAPMO's clock shows the weekday (85%); mod scripts without source now run from their compiled bytes (80%: let, while, foreach, lambdas); upstream's memory fixes (80%); instant-travel doors on by default (60%); weapon and armor condition icons (85%).
+
+**In the source, not yet in a build**: nothing waiting; texture sharing by content (engram step 2, off by default, 25%) is in this build but has no switch yet.
+
+**In progress**: DX12 renderer (30%: the switch is greyed out and Vulkan is used; DX12 and DLSS on it are not started, never run in game); engram cache for less RAM and faster loads (15%: texture sharing written, on-disk cache is design only); seamless doors (55%: instant-travel doors work and are on by default; the walk-through doors branch exists but does not merge cleanly yet); MAPMO's HUD set-up in the real start menu (60%: works in the test runner, not yet in the game); character creation flicker (20%: suspects found, cause not proven); clock overlapping the minimap's compass letter (60%); FPS toward 120 at 1080p High (40%: about 40-50, CPU-bound); DLSS motion artifacts (10%: native AA is the workaround).
+
+**Planned, not started (0-10%)**: ray-traced audio, live RT and baked lighting, power armor and settlements, whole-world simulation, open cities, bug hunter sweep (needs in-game test runs).
+
+Overall: about 60% of a stable, fully playable Nuclear Sunset, about 35% of the whole vision.
+
 ## Getting started
 
-1. Own and install *Fallout: New Vegas* (base game; DLC optional).
-2. Download a build from the [releases page](https://github.com/LootJunkieAzza/NVForever/releases)
-   and unpack it **outside** the game folder.
-3. Run `nvforever.exe` (or `./nvforever.sh` on Linux) and point it at your game folder
-   when asked.
+**If you don't have Nuclear Sunset installed, you are not ready to run this.**
+
+### Step 1: install Nuclear Sunset
+
+Follow the [Nuclear Sunset setup instructions](https://nuclearsunset.com/docs/main/setup/)
+([what Nuclear Sunset is](https://nuclearsunset.com/docs/main/intro)) and make sure it starts.
+
+### Step 2: set up Forever Sunset
+
+1. Download the newest `NVForever-ns-*.zip` from the [releases page](https://github.com/FadedLight/Forever-Sunset/releases).
+2. Unzip it to a folder of its own, for example `C:\Games\ForeverSunset`. **Not** inside the game
+   or the Nuclear Sunset folder.
+3. Run `nvforever-launcher.exe` and open the **Game folder** page.
+4. Click **Find my modlists** and pick yours. Not listed? Click **Browse…** and pick the folder that
+   holds `ModOrganizer.exe`.
+5. Pick your **profile** (the same names Mod Organizer 2 shows top left).
+6. Set **New game start** to **TTW on**.
+7. Click **Use this modlist**, then **Play**. Mod Organizer 2 does not need to be open.
+
+### Updating Nuclear Sunset
+
+1. Read the changelog first, in case that update needs extra steps
+   ([Nuclear Sunset's updating page](https://nuclearsunset.com/docs/main/updating)).
+2. **Protect your own mods.** An update resets any changes you made to the list. In Mod Organizer 2,
+   rename each mod you added so it starts with `[NoDelete]`, for example `[NoDelete] My Mod`. Back up
+   your own settings and profiles too, because that prefix only protects the mod folders.
+3. Close Mod Organizer 2 and the game.
+4. Open Wabbajack, go to **Browse Lists**, tick **Non-featured**, search **Nuclear Sunset** and click
+   **Download & Install**.
+5. Pick the **same install folder and downloads folder** as before, so it only fetches what changed.
+6. Check your added mods are still turned on, then play. Forever Sunset needs nothing extra.
+
+Nuclear Sunset says updates are save safe unless the changelog says otherwise. Backing up your saves
+first is still a good idea.
+
+More options and help: [the full guide](NUCLEAR-SUNSET.md#install-and-play).
 
 NVForever never writes into the game folder. Its settings, saves and logs live in
 `Documents\My Games\NVForever`.
@@ -127,9 +197,9 @@ Chat, questions and playtesting: [Discord](https://discord.gg/ECAY3KHFq).
 
 ## Bugs
 
-Report bugs and differences from the original with the
-[issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Crash
-reports are written to `Documents\My Games\NVForever\logs`. Never attach game files.
+[Leave a report on this GitHub](https://github.com/FadedLight/Forever-Sunset/issues), not on the original NVForever or with the Nuclear
+Sunset developers. Say what happened and where. Crash logs are in
+`Documents\My Games\NVForever\logs`. Never attach game files.
 
 ## Contributing
 

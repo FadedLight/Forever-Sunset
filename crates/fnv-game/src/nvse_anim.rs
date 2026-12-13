@@ -127,6 +127,12 @@ impl Game<'_> {
     /// initialize freshly started `PlayAnimationPath` sequences on their first tick, and
     /// stop one-shot sequences that reached their end [observed: `w4e_08_knvse_legacy_anim_time`, #3803].
     pub(crate) fn script_sequences_tick(&mut self) {
+        // With no sequences there is nothing to integrate or stop, and with no clocks
+        // either the last step below (dropping the clocks of sequences gone) has nothing
+        // to drop: the whole tick does nothing.
+        if self.anim_paths.sequences.is_empty() && self.anim_paths.sequence_clocks.is_empty() {
+            return;
+        }
         let updates: Vec<_> = self
             .anim_paths
             .sequences
@@ -242,7 +248,7 @@ impl Game<'_> {
         let key = path.replace('/', "\\").to_ascii_lowercase();
         let seq_key = (actor, first, key.clone());
         if let Some(sequence) = self.anim_paths.sequences.get(&seq_key) {
-            if let Some(sc) = self.anim_paths.sequence_clocks.get(&seq_key) {
+            let t = if let Some(sc) = self.anim_paths.sequence_clocks.get(&seq_key) {
                 if !sc.initialized {
                     return f64::from(-f32::MAX);
                 }
@@ -252,6 +258,15 @@ impl Game<'_> {
                 sc.current_time + dg * freq
             } else {
                 self.script_sequence_clock(actor, first) + sequence.clock_offset
+            };
+            // A clamped (play-once) clip holds its last frame, and its time stays at the
+            // clip's end: Realtime Pip-Boy Map lowers the Pip-Boy when `GetAnimCurrentTime
+            // "RealtimePipBoy\Check.kf" == 2` (the clip is 2.0 s); with the clock running on
+            // past it, the map never went down and the Pip-Boy key stayed disabled
+            // [observed: Nuclear Sunset, 2026-12-03; documented: Gamebryo CLAMP cycle].
+            match self.knvse.sequences.get(&key) {
+                Some(info) if info.cycle == 2 && t.is_finite() && info.frequency > 0.0 && info.end > info.begin => t.min((info.end - info.begin) / info.frequency),
+                _ => t,
             }
         } else if let Some(pose) = self.knvse.pipboy_sequence.as_ref()
             .filter(|pose| actor == FormId::PLAYER_REF && first && pose.path == key)

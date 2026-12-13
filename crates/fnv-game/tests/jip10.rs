@@ -29,6 +29,7 @@ const FACT: u32 = 0x928;
 const ASCRIPT: u32 = 0x929;
 const ACTI: u32 = 0x92A;
 const ACTI_REF: u32 = 0x92B;
+const FSCRIPT: u32 = 0x92C;
 
 fn f32b(v: f32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -60,6 +61,7 @@ fn plugin_bytes() -> Vec<u8> {
     let fact = record(b"FACT", 0, FACT, &[sub(b"EDID", z("TestFaction"))]);
     let perks = [perk(PERK, "TestPerk", 0), perk(HIDDEN_PERK, "TestHiddenPerk", 1)].concat();
     let scripts = [
+        source_script(FSCRIPT, "TestHotkeyFunction", "string_var sText\nbegin function {}\nSetFunctionValue 5\nend\n"),
         source_script(QSCRIPT, "TestQuestScript", "float fOwn\nstring_var sText\nbegin GameMode\nend\n"),
         source_script(ASCRIPT, "TestActiScript", "short iHits\nstring_var sText\nbegin OnHit\nset iHits to iHits + 1\nend\nbegin OnLoad\nset iHits to iHits + 10\nend\nbegin OnTriggerEnter\nMarkRef.SetRefExtraData 2 -903.5\nMarkRef.SetRefExtraData 6 TestStatic\nMarkRef.SetRefExtraData 19 \"Girly\"\nMarkRef.SetRefExtraData 18 7\nend\nbegin OnTriggerLeave\nMarkRef.SetRefExtraData\nend\n"),
     ]
@@ -306,6 +308,12 @@ fn scripts_and_event_blocks_switched_off() {
     q(&mut g, "SetScriptDisabled TestActiScript 0");
     g.ref_event(FormId(ACTI_REF), fnv_game::game::event::ON_HIT, None, None);
     assert_eq!(hits(&mut g), 4.0);
+    // A function script switched off does not run when called either.
+    assert_eq!(n(&mut g, "Call TestHotkeyFunction"), 5.0);
+    q(&mut g, "SetScriptDisabled TestHotkeyFunction 1");
+    assert_eq!(n(&mut g, "Call TestHotkeyFunction"), 0.0);
+    q(&mut g, "SetScriptDisabled TestHotkeyFunction 0");
+    assert_eq!(n(&mut g, "Call TestHotkeyFunction"), 5.0);
 }
 
 #[test]

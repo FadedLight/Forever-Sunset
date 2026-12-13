@@ -2035,9 +2035,7 @@ fn ysi_get_and_set_trait_match_observed_yui140_string_metadata_fallback_and_worl
         XVal::Str(String::new())
     );
 
-    // Honest yUI version gate remains unadvertised until full yUI 140 parity.
-    assert_eq!(success(&mut g, "SetFunctionValue (IsPluginInstalled \"yUI\")"), XVal::Num(0.0));
-    assert_eq!(success(&mut g, "SetFunctionValue (GetPluginVersion \"yUI\")"), XVal::Num(-1.0));
+    // yUI is reported at 140 only where its files are installed (tests/yui_plugin_version.rs).
 }
 
 #[test]

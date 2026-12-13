@@ -158,6 +158,10 @@ pub enum ExtCmd {
         /// and MCM functions), as `script run --config`. Writes stay in memory.
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Run the start menu's frames (MenuMode 4 and 1013 blocks, as the engine runs them
+        /// before a game) before the first step.
+        #[arg(long)]
+        start_menu: bool,
     },
     /// Compile the JIP Script Runner files (`Data\NVSE\plugins\scripts\*.txt`,
     /// fnv_game::script_runner) against the load order, and with `--run` run the game
@@ -198,6 +202,21 @@ pub enum ExtCmd {
     /// directory: each unit's bytes as `<n>.scda`, and `units.json` with its plugin, owner,
     /// header, variables, references and whether its bytes call extender opcodes. Keep the
     /// directory private: it holds a plugin's compiled scripts.
+    /// Line up each unit's compiled bytes with its source: the decoder's reading of the
+    /// script extender's byte forms against NVForever's compile of the same source
+    /// (docs/spec-notes/ext-bytecode.md). Reads the plugins only. Counts by default;
+    /// `--detail` adds each unit's key, reasons and first difference (which can quote a
+    /// mod's strings: keep that output private).
+    Lineup {
+        #[command(flatten)]
+        lo: LoadOrderArgs,
+        #[arg(long)]
+        schema: PathBuf,
+        #[arg(long)]
+        functions: Option<PathBuf>,
+        #[arg(long)]
+        detail: bool,
+    },
     Units {
         #[command(flatten)]
         lo: LoadOrderArgs,
@@ -333,7 +352,7 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             Ok(doc)
         }
         ExtCmd::ScriptRunner { lo, schema, functions, roots, run, detail, no_data_files, udf } => script_runner(&lo, &schema, functions, roots, run, detail, no_data_files, udf),
-        ExtCmd::Queries { lo, schema, functions, steps, start_cell, save, trace, ini, config } => {
+        ExtCmd::Queries { lo, schema, functions, steps, start_cell, save, trace, ini, config, start_menu } => {
             // Mods' files as `script run` sees them: the Data folder (and its archives)
             // read-only, `--config` for Data\Config; nothing is written to disk.
             let vfs = std::sync::Arc::new(fnv_vfs::Vfs::open_for_plugins(&lo.data_dir, &lo.plugins).ok());
@@ -365,6 +384,14 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             };
             let placed = fos.as_ref().and_then(|f| f.player().ok()).is_some_and(|p| p.place.is_some());
             let (set, mut input) = query_input(&job, if placed { None } else { start_cell.as_deref() })?;
+            if start_menu {
+                // As the engine: the start-game-enabled quests run (a new game's state)
+                // when the start menu's frames run, before any save is read.
+                input["new_game"] = json!(true);
+                if let Some(actions) = input["actions"].as_array_mut() {
+                    actions.insert(0, json!({"op": "start_menu_frames", "frames": 60}));
+                }
+            }
             let ftext = std::fs::read_to_string(&fp).with_context(|| fp.display().to_string())?;
             let fjson: Value = serde_json::from_str(&ftext).with_context(|| fp.display().to_string())?;
             let table = FunctionTable::load(&fp).with_context(|| fp.display().to_string())?;
@@ -397,6 +424,16 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             }
             Ok(doc)
         }
+        ExtCmd::Lineup { lo, schema, functions, detail } => {
+            let fp = functions.unwrap_or_else(|| schema.join("..").join("script").join("functions.json"));
+            let table = FunctionTable::load(&fp).with_context(|| fp.display().to_string())?;
+            let plugins = open_load_order(&lo)?;
+            let order = LoadOrder::new(&plugins)?;
+            let schema = Schema::load_dir(&schema)?;
+            let (units, _) = read_load_order(&order, &schema);
+            let rows = fnv_game::source_compile::lineup(&order, &schema, &table, &units);
+            Ok(lineup_report(&rows, detail))
+        }
         ExtCmd::Units { lo, schema, functions, dump, plugin, all } => {
             let fp = functions.unwrap_or_else(|| schema.join("..").join("script").join("functions.json"));
             let table = FunctionTable::load(&fp).with_context(|| fp.display().to_string())?;
@@ -407,6 +444,69 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             dump_units(&units, &table, plugin.as_deref(), all, &dump)
         }
     }
+}
+
+/// `ext lineup`'s document: totals, per plugin, the differences by kind, the unread
+/// pieces by reason (an unrecorded operator byte by its value), and with `detail` a row
+/// per unit that is not a clean match.
+pub(crate) fn lineup_report(rows: &[fnv_game::source_compile::LineUp], detail: bool) -> Value {
+    let mut per: BTreeMap<&str, [usize; 4]> = BTreeMap::new();
+    let mut diffs: BTreeMap<String, usize> = BTreeMap::new();
+    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    let mut bytes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut units = Vec::new();
+    let (mut matched, mut differ, mut unread, mut no_compile) = (0, 0, 0, 0);
+    for r in rows {
+        let slot = per.entry(r.plugin.as_str()).or_default();
+        let clean = r.unread == 0 && r.diff.is_none() && r.source_error.is_none();
+        if r.source_error.is_some() {
+            no_compile += 1;
+            slot[3] += 1;
+        } else if r.diff.is_some() {
+            differ += 1;
+            slot[1] += 1;
+        } else if r.unread == 0 {
+            matched += 1;
+            slot[0] += 1;
+        }
+        if r.unread > 0 {
+            unread += 1;
+            slot[2] += 1;
+        }
+        if let Some(d) = &r.diff {
+            *diffs.entry(d.kind()).or_default() += 1;
+        }
+        for why in &r.reasons {
+            match fnv_script::lineup::unread_byte(why) {
+                Some(b) => *bytes.entry(format!("0x{b:02X}")).or_default() += 1,
+                None => {
+                    // The reason without its position and bytes, to group by.
+                    let class = why.split(" at byte").next().unwrap_or(why);
+                    let class: String = class.chars().filter(|c| !c.is_ascii_digit()).collect();
+                    *reasons.entry(class).or_default() += 1;
+                }
+            }
+        }
+        if detail && !clean {
+            units.push(json!({
+                "unit": r.key, "nvse": r.nvse, "unread": r.unread, "reasons": r.reasons,
+                "source_error": r.source_error,
+                "diff": r.diff.as_ref().map(|d| json!({"path": d.path, "bytes": d.bytes, "source": d.source})),
+            }));
+        }
+    }
+    let mut doc = json!({
+        "format": "fnv.ext.lineup/1",
+        "summary": {"units": rows.len(), "matched": matched, "differ": differ, "with_unread_pieces": unread, "source_does_not_compile": no_compile},
+        "per_plugin": per.iter().map(|(p, n)| json!({"plugin": p, "matched": n[0], "differ": n[1], "unread": n[2], "source_does_not_compile": n[3]})).collect::<Vec<_>>(),
+        "differences_by_kind": diffs,
+        "unread_operator_bytes": bytes,
+        "unread_reasons": reasons,
+    });
+    if detail {
+        doc["units"] = json!(units);
+    }
+    doc
 }
 
 /// `ext report`'s document from what the game's source compile made of each unit. Error

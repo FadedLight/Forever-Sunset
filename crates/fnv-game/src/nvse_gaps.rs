@@ -48,9 +48,29 @@ pub struct RadioSite {
     pub broadcast: fnv_world::radio::Broadcast,
 }
 
+impl Game<'_> {
+    /// The records' placed references of `base`, in FormID order. Looked up in an index:
+    /// searching every reference took 43 ms a call with a large mod list, and mods ask every
+    /// few seconds [observed: Nuclear Sunset's push-up markers, 2026-12-11].
+    pub(crate) fn placed_of_base(&mut self, base: FormId) -> Vec<FormId> {
+        let placed = self.world.placed;
+        let index = self.gaps.placed_by_base.get_or_insert_with(|| {
+            let mut index: HashMap<FormId, Vec<FormId>> = HashMap::new();
+            for (&r, p) in &placed.refs {
+                index.entry(p.base).or_default().push(r);
+            }
+            index
+        });
+        index.get(&base).cloned().unwrap_or_default()
+    }
+}
+
 /// This file's session state.
 #[derive(Debug, Default)]
 pub struct GapsState {
+    /// [`Game::placed_of_base`]'s index, made on its first use. The records' references do
+    /// not change in a run, so it is never remade.
+    placed_by_base: Option<HashMap<FormId, Vec<FormId>>>,
     /// SetCombatDisabled's actors.
     pub combat_disabled: HashSet<FormId>,
     /// The Pip-Boy light, and when a script turned it off: the light reads off from the
@@ -1252,7 +1272,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let Some(b) = form(args, 0) else { return Some(Ok(zero)) };
             let loaded: Vec<FormId> = g.loaded_cells.iter().copied().collect();
             let mut refs: Vec<FormId> = loaded.iter().flat_map(|&c| g.refs_in_cell(c, false)).filter(|&r| base(g, r) == b).collect();
-            refs.extend(g.world.placed.refs.iter().filter(|&(&r, p)| p.base == b && g.persistent(r)).map(|(&r, _)| r));
+            let placed = g.placed_of_base(b);
+            refs.extend(placed.into_iter().filter(|&r| g.persistent(r)));
             refs.extend(g.other.persistent_overrides.keys().copied().filter(|&r| {
                 g.world.placed.get(r).is_none()
                     && g.world.peek(r).is_some_and(|s| s.base == b && !s.deleted())
@@ -1861,6 +1882,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             if !text.trim().is_empty() {
                 g.count_corner_message();
+                g.note_corner_shown(&text, icon.as_deref().unwrap_or(""), f64::from(seconds));
             }
             g.emit(crate::trace::EventKind::NoteShown { text, icon, seconds });
             zero
@@ -2063,7 +2085,16 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 .map_or(0.0, f64::from),
         ),
         // [observed: gaps3, 1]
-        "getglobaltimemultiplier" => XVal::Num(g.ui.time_multiplier.unwrap_or(1.0)),
+        // In the frame SetGlobalTimeMultiplier set the speed, the speed before the frame's
+        // first call: a hit that two actors take in one frame runs "store the speed, slow
+        // down, restore it later" twice, and the second run stored the first's slow speed as
+        // the one to come back to; the world stayed at 10 % (NS "Melee - Hitstop Effects",
+        // the owner's log of 2026-12-13) [hypothesis: the speed a script reads is the one
+        // the frame began with; observed: gaps3, 1 outside a set].
+        "getglobaltimemultiplier" => {
+            let now = if g.ui.time_multiplier_frame == Some(g.frame) { g.ui.time_multiplier_before } else { g.ui.time_multiplier };
+            XVal::Num(now.unwrap_or(1.0))
+        }
         // Activation-range object water, through the same effective ACTI/WNAM
         // accessor as GetActivatorWaterType. This does not detect open surfaces.
         "getcrosshairwater" => {

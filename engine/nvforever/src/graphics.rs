@@ -193,6 +193,15 @@ pub struct Graphics {
     /// Strip's neon at night, `post.rs` `BrightPass`; on in vanilla).
     pub neon_glow: bool,
     pub sharpen: bool,
+    /// Clarity (Nuclear Sunset fork, `post.rs` [`crate::post::CLARITY`]).
+    pub clarity: bool,
+    /// Local contrast and bump detail (Nuclear Sunset fork, `post.rs`).
+    pub local_contrast: bool,
+    pub bump_detail: bool,
+    /// Ambient light, the wider clarity and depth cues (Nuclear Sunset fork, `post.rs`).
+    pub ambient_light: bool,
+    pub clarity_wide: bool,
+    pub depth_cues: bool,
     pub anisotropic: bool,
     pub screen_aa: ScreenAa,
     /// The requested temporal upscaler (`upscaler.rs`), the one setting for FSR and DLSS. What
@@ -283,6 +292,13 @@ pub struct Graphics {
     /// The sun's light in the air (medium_air_demand.rs; a prototype, off in every preset)
     /// [design, #3032 stage 3].
     pub volumetric_light: bool,
+    /// The ray-traced bounce light (rt_settings.rs; off in every preset, fixed at the start)
+    /// [design, #3009].
+    pub rt_bounce_light: bool,
+    /// Its look (Faithful in every preset) [design, #3009].
+    pub rt_bounce_look: crate::rt_settings::Look,
+    /// The ray-traced lamp shadows (off in every preset) [design, #3009].
+    pub rt_lamp_shadows: bool,
 }
 
 /// The settings key of the Authored materials row (#2981).
@@ -292,9 +308,9 @@ pub const AUTHORED_MATERIALS_KEY: &str = "authored-materials";
 pub const AUTHORED_REFLECTIONS_KEY: &str = "authored-reflections";
 
 /// The keys of `--graphics-only`: the settings page's switches and the anti-aliasing,
-/// shadow-filter, full-detail, distant-object and cloud-level choices that are not vanilla's, in the
-/// order of [`Graphics::describe`].
-pub const KEYS: [&str; 35] = [
+/// shadow-filter, full-detail, distant-object, cloud-level and bounce-look choices that are not
+/// vanilla's, in the order of [`Graphics::describe`].
+pub const KEYS: [&str; 39] = [
     "ambient-occlusion",
     "fine-shadows",
     "bloom",
@@ -330,6 +346,10 @@ pub const KEYS: [&str; 35] = [
     "subsurface-scattering",
     "ssgi",
     "distant-lights",
+    "rt-bounce-light",
+    "rt-bounce-look-softer",
+    "rt-bounce-look-pronounced",
+    "rt-lamp-shadows",
 ];
 
 impl Graphics {
@@ -357,6 +377,14 @@ impl Graphics {
             eye_adaptation: true,
             neon_glow: true,
             sharpen: on,
+            // The old, finer Clarity is not part of the enhanced look: Clarity (the wide
+            // one) is [the owner, 2026-12-03].
+            clarity: false,
+            local_contrast: on,
+            bump_detail: on,
+            ambient_light: on,
+            clarity_wide: on,
+            depth_cues: on,
             anisotropic: on,
             // Anti-aliasing after the picture is the other choice to multisampling, not
             // part of the enhanced look: temporal softens textures while the view moves,
@@ -415,6 +443,10 @@ impl Graphics {
             ssgi: false,
             // Off in every preset: a prototype of our own [design, #3032 stage 3].
             volumetric_light: false,
+            // Off in every preset: additions of our own that need ray tracing [design, #3009].
+            rt_bounce_light: false,
+            rt_bounce_look: crate::rt_settings::Look::Faithful,
+            rt_lamp_shadows: false,
         }
     }
 
@@ -429,6 +461,12 @@ impl Graphics {
             "neon-glow" => &mut self.neon_glow,
             "water-mirror" => &mut self.water_mirror,
             "sharpen" => &mut self.sharpen,
+            "clarity" => &mut self.clarity,
+            "local-contrast" => &mut self.local_contrast,
+            "bump-detail" => &mut self.bump_detail,
+            "ambient-light" => &mut self.ambient_light,
+            "clarity-wide" => &mut self.clarity_wide,
+            "depth-cues" => &mut self.depth_cues,
             "anisotropic" => &mut self.anisotropic,
             "light-shafts" => &mut self.light_shafts,
             "water-reflections" => &mut self.water_reflections,
@@ -451,6 +489,8 @@ impl Graphics {
             AUTHORED_REFLECTIONS_KEY => &mut self.authored_reflections,
             "distant-lights" => &mut self.distant_lights,
             "volumetric-light" => &mut self.volumetric_light,
+            crate::rt_settings::BOUNCE_KEY => &mut self.rt_bounce_light,
+            crate::rt_settings::LAMP_SHADOWS_KEY => &mut self.rt_lamp_shadows,
             _ => return None,
         })
     }
@@ -487,6 +527,8 @@ impl Graphics {
                 "no-water-mirror" => g.water_mirror = false,
                 "no-authored-materials" => g.authored_materials = false,
                 "no-authored-reflections" => g.authored_reflections = false,
+                "rt-bounce-look-softer" => g.rt_bounce_look = crate::rt_settings::Look::Softer,
+                "rt-bounce-look-pronounced" => g.rt_bounce_look = crate::rt_settings::Look::Pronounced,
                 _ => match g.switch(k) {
                     Some(on) => *on = true,
                     None => return Err(format!("--graphics-only {k}: expected one of {}, no-glow, no-eye-adaptation, no-neon-glow, no-water-mirror, no-authored-materials, no-authored-reflections", KEYS.join(", "))),
@@ -536,6 +578,10 @@ impl Graphics {
             (self.subsurface_scattering, "subsurface scattering"),
             (self.ssgi, "screen-space global illumination"),
             (self.distant_lights, "distant lights"),
+            (self.rt_bounce_light, "ray-traced bounce light"),
+            // The look and the lamp shadows need the bounce light (rt_settings.rs `Choice::any`).
+            (self.rt_bounce_light && self.rt_bounce_look != crate::rt_settings::Look::Faithful, self.rt_bounce_look.describe()),
+            (self.rt_bounce_light && self.rt_lamp_shadows, "ray-traced lamp shadows"),
         ];
         let mut on: Vec<&str> = names.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if self.fsr().is_some() {
@@ -804,10 +850,12 @@ impl Plugin for GraphicsPlugin {
         app.insert_resource(g)
             .insert_resource(MsaaSetting(self.1))
             .insert_resource(DirectionalLightShadowMap { size: SHADOW_MAP })
-            .add_plugins((crate::ssao::SsaoPlugin, crate::ssgi::SsgiPlugin, crate::post::PostPlugin, crate::taa::TaaPlugin, crate::shafts::ShaftsPlugin, crate::heat_haze::HeatHazePlugin, crate::upscaler::prep::PrepPlugin, crate::fsr::FsrPlugin, crate::dlss::DlssPassPlugin, crate::upscaler::sgsr2::Sgsr2Plugin))
+            .add_plugins((crate::ssao::SsaoPlugin, crate::ssgi::SsgiPlugin, crate::post::PostPlugin, crate::hot_tune::HotTunePlugin, crate::nvr_look::NvrLookPlugin, crate::height_fog::HeightFogPlugin, crate::cinema::CinemaPlugin, crate::taa::TaaPlugin, crate::shafts::ShaftsPlugin, crate::heat_haze::HeatHazePlugin, crate::upscaler::prep::PrepPlugin, crate::fsr::FsrPlugin, crate::dlss::DlssPassPlugin, crate::upscaler::sgsr2::Sgsr2Plugin))
             .add_systems(Startup, |g: Res<Graphics>| info!("graphics: {}", g.describe()))
             .add_systems(Update, (crate::upscaler::follow_request, apply, sun_shadow_key.pipe(sun_shadow_quality).after(crate::sky::update_sky)).chain())
             .add_systems(PostUpdate, log_shadow_map.before(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades));
+        #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+        app.add_plugins(crate::hot_shaders::HotShadersPlugin);
         if let Some(ft) = self.2.clone().filter(|f| f.every > 0.0) {
             // GPU time per render pass (timestamp queries), logged with the frame time.
             ensure_render_diagnostics(app);
@@ -1127,7 +1175,18 @@ fn apply(
     mut done: Local<Option<(Graphics, Msaa, bool, UpscalerChoice, Vec<Entity>, bool, bool)>>,
     work: Option<ResMut<crate::quality_probe::Work>>,
     air: Option<Res<crate::medium_air_demand::AirWanted>>,
+    // The post passes' strengths (post.rs `PostStrength`: the strength sliders and the live
+    // tune file) and the player's colour grade (`ColourGrade`: the Colour Grading sliders); a
+    // change re-applies as a switch does.
+    (strength, mut last_strength, colour, mut last_colour): (
+        Option<Res<crate::post::PostStrength>>,
+        Local<Option<crate::post::PostStrength>>,
+        Option<Res<crate::post::ColourGrade>>,
+        Local<Option<crate::post::ColourGrade>>,
+    ),
 ) {
+    let strength = strength.as_deref().copied().unwrap_or_default();
+    let colour = colour.as_deref().copied().unwrap_or_default();
     let cam_count = cams.iter().count();
     if cam_count == 0 {
         return;
@@ -1156,9 +1215,11 @@ fn apply(
     // counts as off. Track `hdr` so live Display-page HDR switches re-apply `Hdr` (#5065).
     let air = air.is_some_and(|a| a.0);
     let hdr = crate::hdr::on();
-    if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr) {
+    if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr) && *last_strength == Some(strength) && *last_colour == Some(colour) {
         return;
     }
+    *last_strength = Some(strength);
+    *last_colour = Some(colour);
     let first = done.is_none();
     let msaa_changed = done.as_ref().is_some_and(|(previous, saved, _, effective, ..)| {
         let previous_effective = if previous.screen_aa == ScreenAa::Off && *effective == UpscalerChoice::Off { *saved } else { Msaa::Off };
@@ -1182,9 +1243,10 @@ fn apply(
         // has no sharpening of its own here, so the separate pass runs for it as it does natively
         // [design].
         let post_sharpen = g.sharpen && upscaler.fsr().is_none();
-        if g.bloom || post_sharpen {
-            let fx = PostEffects::new_with_hdr_glow(g.bloom, post_sharpen, nvf_assets::authored::physical_pbr() && g.glow);
+        if g.bloom || post_sharpen || g.clarity || g.local_contrast || g.bump_detail || g.ambient_light || g.clarity_wide || g.depth_cues || !colour.is_neutral() {
+            let fx = PostEffects::new_with_hdr_glow(g.bloom, post_sharpen, nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail).with_look(g.ambient_light, g.clarity_wide, g.depth_cues).scaled(&strength).with_colour(&colour);
             e.insert((fx, crate::post::PostEffectsBase(fx.params)));
+            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}, ambient light {}, wide clarity {}, depth cues {}; strengths {strength:?}; colour grade {colour:?}", g.bloom, post_sharpen, g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues);
         } else {
             e.remove::<(PostEffects, crate::post::PostEffectsBase)>();
         }
@@ -1280,6 +1342,9 @@ fn apply(
         } else {
             e.remove::<LightShafts>();
         }
+        // Height fog: strength from the load order's NVR settings (none without them,
+        // height_fog.rs); needs the depth prepass, so nothing is drawn on a camera without one.
+        e.insert(crate::height_fog::HeightFog::default());
         if g.heat_haze {
             e.insert(crate::heat_haze::HeatHaze::default());
         } else {
@@ -1770,8 +1835,9 @@ mod tests {
     fn every_key_is_a_switch_and_enhanced_leaves_taa_off() {
         let all = Graphics::only(&KEYS.map(String::from)).expect("keys");
         // Of the three anti-aliasings, the two shadow filters, the two full-detail sizes, the
-        // two distant-object reaches and the clouds' three levels the last named is on.
-        assert_eq!(all.describe().split(", ").count(), KEYS.len() + 1 - 7);
+        // two distant-object reaches, the clouds' three levels and the bounce light's two looks
+        // the last named is on.
+        assert_eq!(all.describe().split(", ").count(), KEYS.len() + 1 - 8);
         assert_eq!(all.volumetric_clouds_level, crate::volumetric_clouds::CloudLevel::High);
         assert_eq!(all.full_detail, crate::full_detail::FullDetail::Nine);
         assert_eq!(all.distant_objects, crate::distant_objects::DistantObjects::Twelve);

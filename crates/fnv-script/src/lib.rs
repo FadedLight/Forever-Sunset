@@ -20,12 +20,13 @@ pub mod decode;
 pub mod decompile;
 pub mod ir;
 pub mod keys;
+pub mod lineup;
 pub mod resolve;
 pub mod table;
 pub mod unit;
 pub mod vm;
 
-pub use decode::{decode, Decoded, Issue, Report};
+pub use decode::{decode, decode_unit, Decoded, Issue, Report};
 pub use ir::{Arg, Arm, Block, Call, Expr, Marker, Op, Program, RefIndex, Stmt, Token, VarLetter, VarRef, VarSlot};
 pub use table::{FunctionTable, ParamEnc};
 pub use unit::{ScriptKind, ScriptUnit, UnitOwner, VarDecl, VarType};

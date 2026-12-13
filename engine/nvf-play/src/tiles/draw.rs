@@ -1354,6 +1354,8 @@ struct HudCacheKey {
     itr_rev: u64,
     glyphs_key: u64,
     scale_bits: u32,
+    /// The player's HUD layout and its editor (`crate::hud_layout::revision`).
+    layout_rev: u64,
 }
 
 impl HudCacheKey {
@@ -1384,6 +1386,7 @@ impl HudCacheKey {
             itr_rev,
             glyphs_key,
             scale_bits: scale.to_bits(),
+            layout_rev: crate::hud_layout::revision(),
         }
     }
 }
@@ -1825,8 +1828,9 @@ pub fn menu_anchor(dialog: bool) -> Vec2 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: View, mut kit: FontKit, (mut drawn, mut others): (Local<Drawn>, Local<MenusDrawn>), mut nodes: Nodes, mut blur: ResMut<super::menus::TileMenuBlur>, glyphs: Res<crate::pad::PadGlyphs>) {
+pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: View, mut kit: FontKit, (mut drawn, mut others): (Local<Drawn>, Local<MenusDrawn>), mut nodes: Nodes, mut blur: ResMut<super::menus::TileMenuBlur>, glyphs: Res<crate::pad::PadGlyphs>, (mut hunt, time): (Option<ResMut<crate::bug_hunt::BugHunt>>, Option<Res<Time>>)) {
     let scale = view.windows.single().map_or(1.0, |w| w.height() / 960.0);
+    let window = view.windows.single().map_or((1280.0, 960.0), |w| (w.width(), w.height()));
     let heading = view.hud.as_ref().map_or(0.0, |h| h.heading);
     // T15a: the message box and the prompt, when switched on and in the tree (their
     // hand-built drawings are then not spawned, `super::menus`).
@@ -1929,7 +1933,40 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
     // The HUD at the UI scale (#1631): its places are written for a view 960 / scale units
     // high (`fnv_game::ui_hud::write`), a unit `scale` times the size it is in the menus.
     let _hud = crate::interface::hud_units();
-    hud(&mut commands, &script, &view, &mut kit, &mut drawn, &mut nodes, scale * interface::ui_scale(), heading, &glyphs);
+    let hud_scale = scale * interface::ui_scale();
+    let watch = hunt.as_deref_mut().filter(|h| h.ui_watch.is_some()).map(|h| UiWatch { hunt: h, dt: time.as_deref().map_or(0.0, Time::delta_secs), screen: (f64::from(window.0 / hud_scale), f64::from(window.1 / hud_scale)) });
+    hud(&mut commands, &script, &view, &mut kit, &mut drawn, &mut nodes, hud_scale, heading, &glyphs, watch);
+}
+
+/// `bughunt ui` while it watches (`super::ui_hunt`): the HUD's pieces checked as drawn.
+struct UiWatch<'a> {
+    hunt: &'a mut crate::bug_hunt::BugHunt,
+    dt: f32,
+    /// The view in the HUD's interface units.
+    screen: (f64, f64),
+}
+
+impl UiWatch<'_> {
+    /// Adds this frame's pieces; when the time is up, writes the report and stops.
+    fn look(self, ui: Option<&Ui>, pieces: &[Piece]) {
+        let Some(ui) = ui else { return };
+        let boxes = super::ui_hunt::boxes(ui, pieces);
+        if !self.hunt.ui_watch.as_mut().is_some_and(|w| w.frame(&boxes, self.screen, self.dt)) {
+            return;
+        }
+        let Some(w) = self.hunt.ui_watch.take() else { return };
+        let findings = w.findings();
+        let line = format!("bughunt ui: done, {} findings", findings.len());
+        info!("{line}");
+        self.hunt.out.push(line);
+        match super::ui_hunt::write_report(HUD_MENU, self.screen, &w) {
+            Ok(p) => self.hunt.out.push(format!("Report: {}", p.display())),
+            Err(e) => self.hunt.out.push(format!("bughunt ui: report not written: {e}")),
+        }
+        for (_, f) in findings.iter().take(8) {
+            self.hunt.out.push(format!("{:?} {} over {}: {}", f.kind, f.a.path, f.b.as_ref().map_or("-", |b| b.path.as_str()), f.detail));
+        }
+    }
 }
 
 /// How bright the Pip-Boy's pages drawn from their files are painted: the hand-built pages'
@@ -2191,7 +2228,7 @@ pub(super) fn archived_names<'a>(ui: &Ui, menu: TileId, files: &dyn fnv_ui::Sour
 /// The HUD's pieces (T5's mods' tiles, or with `[UI] TileMenus=HUDMainMenu` the whole menu)
 /// drawn ([`paint`]).
 #[allow(clippy::too_many_arguments)]
-fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut FontKit, drawn: &mut Drawn, nodes: &mut Nodes, scale: f32, heading: f32, glyphs: &crate::pad::PadGlyphs) {
+fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut FontKit, drawn: &mut Drawn, nodes: &mut Nodes, scale: f32, heading: f32, glyphs: &crate::pad::PadGlyphs, watch: Option<UiWatch>) {
     let whole = view.menus.as_ref().is_some_and(|m| m.hud);
     let t15 = view.menus.as_deref().copied().is_some_and(super::interface_screen);
     let files = script.rt.as_ref().and_then(|rt| rt.game.ui_files.as_deref());
@@ -2202,7 +2239,31 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
     let hud_key = menu.map(|(ui, m)| {
         HudCacheKey::build(ui, m, whole, t15, itr_rev, kit.fonts.faces.len(), crate::cjk_font::revision(), kit.runtime.as_deref(), glyphs_key, scale)
     });
-    if hud_key.is_some() && !drawn.tex_waiting && drawn.hud_cache == hud_key {
+    // The HUD Layout editor lays the menu out whole every frame, hidden pop-ups included,
+    // for its boxes (`crate::hud_layout::boxes`).
+    let editing = crate::hud_layout::editing();
+    if editing {
+        if let Some((ui, m)) = menu {
+            kit.ensure_xfonts();
+            let mut stack = vec![m];
+            while let Some(t) = stack.pop() {
+                let tile = ui.tile(t);
+                if tile.kind == "text" {
+                    kit.load(tile.get("font").map_or(0.0, Value::num));
+                }
+                stack.extend(tile.children.iter().copied());
+            }
+            let measured = |font: f64, text: &str, wrap: Option<f64>| kit.face(font).map_or((0.0, 0.0), |face| measure(&face.font, kit.font_number(font), text, wrap));
+            let items = if whole {
+                layout::layout(ui, m, &measured, t15)
+            } else {
+                ui.mod_added_tiles(m).into_iter().flat_map(|r| layout::layout_hud_overlay_all(ui, r, &measured, t15)).collect()
+            };
+            crate::hud_layout::publish_boxes(crate::hud_layout::boxes(ui, m, &items, &crate::hud_layout::current()));
+        }
+    }
+    // While `bughunt ui` watches, the pieces are made every frame to be checked.
+    if watch.is_none() && hud_key.is_some() && !drawn.tex_waiting && drawn.hud_cache == hud_key {
         return;
     }
     // With the tile HUD off and no mod tiles in the HUD (the default game), nothing to
@@ -2249,6 +2310,14 @@ fn hud(commands: &mut Commands, script: &ScriptState, view: &View, kit: &mut Fon
             info!("tiles: {HUD_MENU}: {} mod tiles drawn ({} items)", counts.0, counts.1);
         }
         drawn.counts = counts;
+    }
+    // The player's own places and sizes for the pieces (`crate::hud_layout`).
+    let mut pieces = pieces;
+    if let Some((ui, m)) = menu {
+        crate::hud_layout::apply(&mut pieces, ui, m, &crate::hud_layout::current());
+    }
+    if let Some(w) = watch {
+        w.look(ui, &pieces);
     }
     // The HUD keeps the view's own frame: its places are written for the scaled view.
     paint(commands, drawn, pieces, Target::window(scale, TILES_Z), Brightness::File, heading, ui, kit, nodes, glyphs);

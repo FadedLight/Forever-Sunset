@@ -510,6 +510,9 @@ impl Settings {
     /// value is kept intact and is still read/written by the settings file.
     pub fn disabled_status(&self, world: &World, i: usize) -> Option<&'static str> {
         let key = self.0.get(i)?.key;
+        if let Some(why) = crate::settings_layout::coming_later(key) {
+            return Some(why);
+        }
         if let Some(status) = self.2.iter().find(|(k, _)| *k == key).and_then(|(_, f)| f(world)) {
             return Some(status);
         }
@@ -1206,13 +1209,10 @@ pub fn fix_ui_scale(menu: Option<Res<crate::menu_scale::MenuScale>>, split: Opti
     }
 }
 
-/// `1`/`0` (also true/false, on/off, yes/no, any case).
+/// `1`/`0` (also true/false, on/off, yes/no, any case): the parser the launcher reads a switch by
+/// too (`nvf_settings_layout::parse_switch`).
 pub fn parse_switch(v: &str) -> Option<bool> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "on" | "yes" => Some(true),
-        "0" | "false" | "off" | "no" => Some(false),
-        _ => None,
-    }
+    nvf_settings_layout::parse_switch(v)
 }
 
 /// `text` (an INI, or empty) with every row's state, as kept there, in `[Settings]`.

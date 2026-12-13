@@ -168,9 +168,9 @@ fn setup_reflection(mut commands: Commands, mut images: ResMut<Assets<Image>>, w
         Hdr,
         Tonemapping::Linear,
         Msaa::Off,
-        // Depth prepass eliminates PBR fragment overdraw behind terrain/buildings
-        // in the planar water mirror [design].
-        bevy::core_pipeline::prepass::DepthPrepass,
+        // No depth prepass (Nuclear Sunset fork): with one the mirror drew the sky but no land,
+        // so rivers and lakes reflected a bright empty sky and looked milky gray (the Potomac
+        // under Arefu's bridge) [observed 2026-12-03, NVForever 0.9.0, RTX 4060 Ti].
         Projection::Perspective(PerspectiveProjection::default()),
         crate::sky::initial_fog(),
         // The world without the water, and the player's seen body. Not the first-person

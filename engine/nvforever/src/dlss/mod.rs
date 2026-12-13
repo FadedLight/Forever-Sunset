@@ -1073,8 +1073,13 @@ pub fn render_plugin(benchmarking: bool) -> bevy::render::RenderPlugin {
     // Benchmark diagnostics need timestamps. Pipeline-statistics queries can be left
     // open by the exterior prepass when its draw list is still being built.
     let disabled_features = benchmarking.then_some(wgpu::Features::PIPELINE_STATISTICS_QUERY);
+    let mut settings = bevy::render::settings::WgpuSettings { adapter_name, memory_hints, disabled_features, ..default() };
+    // DX12's compiler: the DXC beside the program when the working folder has none (renderer_choice.rs).
+    if let Some(compiler) = crate::renderer_choice::dx12_compiler() {
+        settings.dx12_shader_compiler = compiler;
+    }
     bevy::render::RenderPlugin {
-        render_creation: bevy::render::settings::WgpuSettings { adapter_name, memory_hints, disabled_features, ..default() }.into(),
+        render_creation: settings.into(),
         ..default()
     }
 }

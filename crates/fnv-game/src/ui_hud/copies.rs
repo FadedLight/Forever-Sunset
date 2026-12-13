@@ -54,6 +54,8 @@ pub struct Frame {
     pub health: f64,
     pub action_points: f64,
     pub condition: Option<f64>,
+    /// The body armour's condition for the Armor Condition tweak's row, 0 to 1 [design].
+    pub armor: Option<f64>,
     pub ammo: String,
     pub radiation: f64,
     pub prompt: Option<Prompt>,
@@ -77,6 +79,7 @@ impl Default for Frame {
             health: 1.0,
             action_points: 1.0,
             condition: None,
+            armor: None,
             ammo: String::new(),
             radiation: 0.0,
             prompt: None,
@@ -103,6 +106,9 @@ fn code_copy(ui: &mut Ui, at: &str, template: &str, name: &str) -> Option<TileId
     Some(tile)
 }
 
+/// How far the Armor Condition row stands under the weapon's [design: hud.rs ARMOR_DROP].
+pub const ARMOR_DROP: f64 = 26.0;
+
 fn num(ui: &mut Ui, tile: TileId, name: &str, value: f64) {
     ui.set_trait(tile, name, Value::Num(value));
 }
@@ -126,12 +132,52 @@ pub(super) fn find_under(ui: &Ui, parent: TileId, path: &str) -> Option<TileId> 
 /// Uncaptured copy names retain template names [hypothesis: hud.md §14.6];
 /// template identifiers/names [documented: menus/prefabs/hudtemplates.xml].
 pub fn build(ui: &mut Ui) {
-    // Seed engine-owned `x`/`y` layout traits on `Info`, `InfoWrap`, and `ReticleCenter`
+    build_with(ui, false);
+}
+
+/// The trait naming what an `ActionPoints` copy is for ([`role`]): its `name:N` index
+/// moves when the Armor Condition row is built, its role does not [design].
+pub const ROLE: &str = "_NVFHudRole";
+
+/// The `ActionPoints` copies' roles ([`ROLE`]) [design].
+pub mod roles {
+    pub const AP: &str = "ap";
+    pub const CONDITION: &str = "condition";
+    pub const CONDITION_GROUND: &str = "condition_ground";
+    pub const CND_LABEL: &str = "cnd_label";
+    pub const AMMO: &str = "ammo";
+    pub const AP_LABEL: &str = "ap_label";
+    pub const BRACKET: &str = "bracket";
+    pub const ARMOR: &str = "armor";
+    pub const ARMOR_GROUND: &str = "armor_ground";
+    pub const ARMOR_LABEL: &str = "armor_label";
+}
+
+/// The `ActionPoints` copy with `role` ([`roles`]) [design].
+pub fn role(ui: &Ui, role: &str) -> Option<TileId> {
+    let piece = ui.find_child_path(ui.find_tile("HUDMainMenu")?, "ActionPoints")?;
+    role_under(ui, piece, role)
+}
+
+fn role_under(ui: &Ui, piece: TileId, role: &str) -> Option<TileId> {
+    ui.tile(piece).children.iter().copied().find(|&id| matches!(ui.tile(id).get(ROLE), Some(Value::Str(r)) if r.as_str() == role))
+}
+
+/// [`build`], with the Armor Condition tweak's row as copies of their own when
+/// `armor_row` (Stewie's Tweaks' `bArmorConditionLabel`) [design]. Its bar, ground and
+/// label are made after the weapon's, so they are `meter:0`, `MeterBackground:0` and
+/// `justify_right_text:0`, the weapon's condition `meter:1` and "CND" `justify_right_text:1`:
+/// the paths HUD mods reading that tweak write to [observed: Condition Meter Icons'
+/// `gr_ConditionMeterIcons` puts the armour icon in `ActionPoints/Meter:0` and the weapon's
+/// in `Meter:1`, and empties `justify_right_text:0` and `:1`, with the tweak on, the owner's
+/// modlist files, 2026-12-13]. Without the row the paths stay the original's.
+pub fn build_with(ui: &mut Ui, armor_row: bool) {
+    // Seed engine-owned `x`/`y` layout traits on `Info`, `InfoWrap`, `ReticleCenter`, `Messages`
     // when omitted from `hud_main_menu.xml`, so startup scripts
     // (`SetUIFloatMultiple "HUDMainMenu/Info" "x" -5000`) running before the first HUD
     // write find and override them cleanly [design].
     if let Some(root) = ui.find_tile("HUDMainMenu") {
-        for name in ["Info", "InfoWrap", "ReticleCenter"] {
+        for name in ["Info", "InfoWrap", "ReticleCenter", "Messages"] {
             if let Some(tile) = ui.find_child_path(root, name) {
                 ui.seed_code_trait(tile, "x", Value::Num(0.0));
                 ui.seed_code_trait(tile, "y", Value::Num(0.0));
@@ -146,13 +192,6 @@ pub fn build(ui: &mut Ui) {
         ("HitPoints", "template_meter", "meter"),
         ("HitPoints", "template_justify_left_text", "justify_left_text"),
         ("HitPoints", "template_compass_window", "compass_window"),
-        ("ActionPoints", "template_right_bracket", "right_bracket"),
-        ("ActionPoints", "template_meter", "meter"),
-        ("ActionPoints", "template_justify_right_text", "justify_right_text"),
-        ("ActionPoints", "template_justify_right_text", "justify_right_text"),
-        ("ActionPoints", "template_justify_right_text", "justify_right_text"),
-        ("ActionPoints", "template_meter", "meter"),
-        ("ActionPoints", "template_meter_background", "MeterBackground"),
         ("ReticleCenter", "template_reticle_center", "reticle_center"),
         ("Info", "template_justify_center_text", "justify_center_text"),
         ("Info", "template_justify_center_text", "justify_center_text"),
@@ -167,6 +206,29 @@ pub fn build(ui: &mut Ui) {
         ("EnemyHealth", "template_justify_center_text", "justify_center_text"),
     ] {
         code_copy(ui, &format!("HUDMainMenu/{parent}"), template, name);
+    }
+    // The right piece's copies in the order above, each with its role; same-name
+    // indices run backwards, so the first meter made is `meter:1` [observed: hud.md §14].
+    let mut right = vec![
+        ("template_right_bracket", "right_bracket", roles::BRACKET),
+        ("template_meter", "meter", roles::AP),
+        ("template_justify_right_text", "justify_right_text", roles::AP_LABEL),
+        ("template_justify_right_text", "justify_right_text", roles::AMMO),
+        ("template_justify_right_text", "justify_right_text", roles::CND_LABEL),
+        ("template_meter", "meter", roles::CONDITION),
+        ("template_meter_background", "MeterBackground", roles::CONDITION_GROUND),
+    ];
+    if armor_row {
+        right.extend([
+            ("template_justify_right_text", "justify_right_text", roles::ARMOR_LABEL),
+            ("template_meter", "meter", roles::ARMOR),
+            ("template_meter_background", "MeterBackground", roles::ARMOR_GROUND),
+        ]);
+    }
+    for (template, name, role) in right {
+        if let Some(tile) = code_copy(ui, "HUDMainMenu/ActionPoints", template, name) {
+            ui.set_trait(tile, ROLE, Value::Str(role.into()));
+        }
     }
     let window = "HUDMainMenu/HitPoints/compass_window";
     for _ in 0..2 {
@@ -188,27 +250,33 @@ pub fn build(ui: &mut Ui) {
     }
     // Only captured code overrides; all other traits come from loaded templates
     // [design]. Coordinates, strings and widths [observed: hud.md §14–§14.4].
-    for (path, x, y) in [
-        ("HitPoints/meter", 20.0, 41.0),
-        ("ActionPoints/meter:0", 90.0, 83.0),
-        ("ActionPoints/MeterBackground", 90.0, 83.0),
-        ("ActionPoints/meter:1", 30.0, 41.0),
+    if let Some(tile) = find(ui, "HitPoints/meter") {
+        num(ui, tile, "x", 20.0);
+        num(ui, tile, "y", 41.0);
+    }
+    // The armour row stands `ARMOR_DROP` under the weapon's [design: hud.rs ARMOR_DROP].
+    for (role_name, x, y) in [
+        (roles::CONDITION, 90.0, 83.0),
+        (roles::CONDITION_GROUND, 90.0, 83.0),
+        (roles::AP, 30.0, 41.0),
+        (roles::ARMOR, 90.0, 83.0 + ARMOR_DROP),
+        (roles::ARMOR_GROUND, 90.0, 83.0 + ARMOR_DROP),
     ] {
-        if let Some(tile) = find(ui, path) {
+        if let Some(tile) = role(ui, role_name) {
             num(ui, tile, "x", x);
             num(ui, tile, "y", y);
         }
     }
-    if let Some(tile) = find(ui, "ActionPoints/meter:0") {
-        ui.set_trait(tile, "filename", Value::Str("Interface\\VATS\\vats_bar.dds".into()));
+    for role_name in [roles::CONDITION, roles::ARMOR] {
+        if let Some(tile) = role(ui, role_name) {
+            ui.set_trait(tile, "filename", Value::Str("Interface\\VATS\\vats_bar.dds".into()));
+        }
     }
     if let Some(tile) = find(ui, "ReticleCenter/reticle_center") {
         num(ui, tile, "depth", 1.0);
     }
     for (path, text) in [
         ("HitPoints/justify_left_text", "HP"),
-        ("ActionPoints/justify_right_text:0", "CND"),
-        ("ActionPoints/justify_right_text:2", "AP"),
         ("Info/justify_left_text:0", "VAL"),
         ("Info/justify_right_text:0", "--"),
         ("Info/justify_left_text:1", "WG"),
@@ -220,7 +288,13 @@ pub fn build(ui: &mut Ui) {
             string(ui, tile, text);
         }
     }
-    if let Some(tile) = find(ui, "ActionPoints/justify_right_text:1") {
+    // "ARM" is our own word beside the game's "CND" [design: hud.rs ARM].
+    for (role_name, text) in [(roles::CND_LABEL, "CND"), (roles::AP_LABEL, "AP"), (roles::ARMOR_LABEL, "ARM")] {
+        if let Some(tile) = role(ui, role_name) {
+            string(ui, tile, text);
+        }
+    }
+    if let Some(tile) = role(ui, roles::AMMO) {
         // [design] Materialize the local alpha already used by the renderer when this
         // engine-created ammo copy omits it. Hover UI consumers read this trait before
         // forwarding it to their own text; an absent trait otherwise reads -999.
@@ -284,17 +358,25 @@ fn share(value: f64) -> f64 {
 pub(super) fn write_under(ui: &mut Ui, root: TileId, shown: Shown, texts: &Texts) {
     let input = &texts.frame;
     // Whole ticks, AP right anchored; condition nearest unit [observed: hud.md §14.3].
-    for (path, value, right) in [("HitPoints/meter", input.health, false), ("ActionPoints/meter:1", input.action_points, true)] {
-        if let Some(tile) = find_under(ui, root, path) {
+    let piece = ui.find_child_path(root, "ActionPoints");
+    let right_tile = |ui: &Ui, name: &str| piece.and_then(|p| role_under(ui, p, name));
+    for (tile, value, right) in [
+        (find_under(ui, root, "HitPoints/meter"), input.health, false),
+        (right_tile(ui, roles::AP), input.action_points, true),
+    ] {
+        if let Some(tile) = tile {
             let width = (share(value) * 37.0).floor() * 8.0;
             num(ui, tile, "width", width);
             num(ui, tile, "x", if right { 30.0 + 296.0 - width } else { 20.0 });
         }
     }
-    if let Some(tile) = find_under(ui, root, "ActionPoints/meter:0") {
+    if let Some(tile) = right_tile(ui, roles::CONDITION) {
         num(ui, tile, "width", (59.0 * share(input.condition.unwrap_or(0.0))).round());
     }
-    if let Some(tile) = find_under(ui, root, "ActionPoints/justify_right_text:1") {
+    if let Some(tile) = right_tile(ui, roles::ARMOR) {
+        num(ui, tile, "width", (59.0 * share(input.armor.unwrap_or(0.0))).round());
+    }
+    if let Some(tile) = right_tile(ui, roles::AMMO) {
         string(ui, tile, &input.ammo);
     }
     if let Some(tile) = find_under(ui, root, "ReticleCenter/reticle_center") {

@@ -1026,12 +1026,16 @@ fn script_moved_info_and_reticle_positions_persist_until_screen_or_scale_changes
     // One-shot script relocation (e.g. moving HUDMainMenu/Info offscreen to replace the prompt).
     assert!(ui.set_float("HUDMainMenu/Info/x", -5000.0));
     assert!(ui.set_float("HUDMainMenu/ReticleCenter/x", -5000.0));
+    // A mod that shows the corner messages itself moves the original's off the screen once.
+    assert!(ui.set_float("HUDMainMenu/Messages/y", -2000.0));
     for _ in 0..3 {
         ui_hud::write(&mut ui, all_shown(), &texts());
         ui.update();
     }
     assert_eq!(ui.get_float("HUDMainMenu/Info/x"), Some(-5000.0));
     assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/x"), Some(-5000.0));
+    assert_eq!(ui.get_float("HUDMainMenu/Messages/y"), Some(-2000.0));
+    assert_eq!(ui.get_float("HUDMainMenu/Messages/x"), Some(25.0));
     // A screen-size change recomputes the layout and updates the coordinates.
     screen(&mut ui, 1920.0, 1080.0);
     ui_hud::write(&mut ui, all_shown(), &texts());
@@ -1050,4 +1054,59 @@ fn script_moved_info_and_reticle_positions_persist_until_screen_or_scale_changes
         built.update();
     }
     assert_eq!(built.get_float("HUDMainMenu/Info/x"), Some(-5000.0));
+}
+
+/// With Stewie's armour condition row on, its copies come last, so the paths a HUD mod
+/// reading that tweak writes to (Condition Meter Icons: the armour icon in
+/// `ActionPoints/Meter:0`, the weapon's in `Meter:1`) land by the armour and weapon bars,
+/// and the AP bar keeps its place and width [design; observed: the mod's script].
+#[test]
+fn armor_row_copies_put_the_icon_mods_meters_on_armor_and_weapon_bars() {
+    use ui_hud::roles;
+    let files = copy_files(&[]);
+    let mut ui = Ui::new();
+    ui.load_menu(&files, "menus/hud.xml").unwrap();
+    ui_hud::build_with(&mut ui, true);
+    ui.update();
+    let path = |p: &str| ui.find_tile(&format!("HUDMainMenu/ActionPoints/{p}"));
+    for (p, role) in [
+        ("meter:0", roles::ARMOR),
+        ("meter:1", roles::CONDITION),
+        ("meter:2", roles::AP),
+        ("MeterBackground:0", roles::ARMOR_GROUND),
+        ("MeterBackground:1", roles::CONDITION_GROUND),
+        ("justify_right_text:0", roles::ARMOR_LABEL),
+        ("justify_right_text:1", roles::CND_LABEL),
+        ("justify_right_text:2", roles::AMMO),
+        ("justify_right_text:3", roles::AP_LABEL),
+    ] {
+        assert!(path(p).is_some(), "{p}");
+        assert_eq!(path(p), ui_hud::role(&ui, role), "{p}");
+    }
+    // The mod's injections under Meter:0 and Meter:1 [observed: gr_ConditionMeterIcons].
+    for (p, icon) in [("Meter:0", "armor_icon"), ("Meter:1", "weapon_icon")] {
+        ui.inject_text(&MemSource::default(), &format!("HUDMainMenu/ActionPoints/{p}"), &format!(r#"<image name="{icon}"/>"#));
+    }
+    let under = |ui: &Ui, role: &str, icon: &str| {
+        let parent = ui_hud::role(ui, role).unwrap();
+        ui.tile(parent).children.iter().any(|&c| ui.tile(c).name == icon)
+    };
+    assert!(under(&ui, roles::ARMOR, "armor_icon"));
+    assert!(under(&ui, roles::CONDITION, "weapon_icon"));
+    assert!(!under(&ui, roles::AP, "armor_icon") && !under(&ui, roles::AP, "weapon_icon"));
+    let mut input = texts();
+    input.frame.action_points = 0.5;
+    input.frame.condition = Some(1.0);
+    input.frame.armor = Some(0.5);
+    ui_hud::write(&mut ui, all_shown(), &input);
+    ui.update();
+    let f = |role: &str, name: &str| ui_hud::role(&ui, role).and_then(|t| ui.tile(t).get(name).map(Value::num));
+    assert_eq!(f(roles::AP, "width"), Some(144.0));
+    assert_eq!(f(roles::AP, "x"), Some(326.0 - 144.0));
+    assert_eq!(f(roles::AP, "y"), Some(41.0));
+    assert_eq!(f(roles::CONDITION, "width"), Some(59.0));
+    assert_eq!(f(roles::ARMOR, "width"), Some(30.0));
+    assert_eq!((f(roles::CONDITION, "y"), f(roles::ARMOR, "y")), (Some(83.0), Some(83.0 + ui_hud::ARMOR_DROP)));
+    assert_eq!(ui.get_string("HUDMainMenu/ActionPoints/justify_right_text:0/string").as_deref(), Some("ARM"));
+    assert_eq!(ui.get_string("HUDMainMenu/ActionPoints/justify_right_text:1/string").as_deref(), Some("CND"));
 }

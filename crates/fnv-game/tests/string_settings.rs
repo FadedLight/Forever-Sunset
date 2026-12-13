@@ -119,6 +119,10 @@ fn value(g: &mut Game, expression: &str) -> XVal {
 fn level_abbreviation_has_a_string_default_and_accepts_overrides() {
     let mut f = fixture();
     assert_eq!(value(&mut game(&f), "GetStringSetting \"sLevelAbbrev\""), XVal::Str("Level".into()));
+    // The day names MAPMO's HUD clock asks for (it wrote ", 19.08.2277" without them).
+    for day in ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] {
+        assert_eq!(value(&mut game(&f), &format!("GetStringSetting \"sDay{day}\"")), XVal::Str(day.into()));
+    }
     f.forms.settings.insert("slevelabbrev".into(), Setting::Str("Lvl.".into()));
     let mut g = game(&f);
     assert_eq!(value(&mut g, "GetStringSetting \"SLEVELABBREV\""), XVal::Str("Lvl.".into()));
@@ -357,4 +361,19 @@ fn explicit_empty_receiver_stops_without_inheriting_caller_or_mutating_settings(
             XVal::Str("nonempty".into())
         );
     }
+}
+
+#[test]
+fn a_prompt_reads_yes_and_no_when_no_plugin_defines_them() {
+    let f = fixture();
+    let mut g = game(&f);
+    for (name, label) in [("sNo", "No"), ("SYES", "Yes"), ("sBack", "Back"), ("sMissingSetting", "")] {
+        assert_eq!(value(&mut g, &format!("GetStringSetting \"{name}\"")), XVal::Str(label.into()), "{name}");
+    }
+    query(&mut g, "MessageBoxExAlt (Begin Function {int b}\nSetModLocalData \"strings.pressed\" b\nEnd) \"^T^Save %z?|%z|%z\" \"x\" (GetStringSetting \"sNo\") (GetStringSetting \"sYes\")").unwrap();
+    let buttons = g.events.iter().find_map(|e| match &e.kind {
+        fnv_game::trace::EventKind::MessageShown { buttons, .. } => Some(buttons.clone()),
+        _ => None,
+    });
+    assert_eq!(buttons, Some(vec!["No".to_string(), "Yes".to_string()]));
 }

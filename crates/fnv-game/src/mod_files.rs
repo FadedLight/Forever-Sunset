@@ -1017,9 +1017,21 @@ fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
 /// The text of the INI file SUP's readers name (argument 0, from the game's folder,
 /// [`ModFiles::read_root`]), its UTF-8 byte order mark taken off (read as three
 /// characters, `read_root` keeping each byte).
+/// The file a SUP INI reader names, by a path from the game's folder: a `Data\…` path
+/// reads the Data a mod manager merges too, its parts in any case ([`ModFiles::read_root_utf8`])
+/// [observed: Condition Meter Icons' `ConditionIconsInit.gek` reads
+/// `data/nvse/plugins/nvse_stewie_tweaks.ini`, which a Mod Organizer 2 list keeps in a mod's
+/// folder; read from the game's folder alone it gave 0 and the mod put its icons on the
+/// wrong meters, the owner's play test 2026-12-13].
+/// Whether a path from the game's folder names Stewie's Tweaks' own INI,
+/// `Data\NVSE\Plugins\nvse_stewie_tweaks.ini` (`/` or `\`, any case).
+fn is_stewie_base_ini(path: &str) -> bool {
+    let p = path.trim().replace('/', "\\").to_ascii_lowercase();
+    p.strip_prefix("data\\").is_some_and(|rest| rest.eq_ignore_ascii_case(crate::stewie_inis::BASE_INI_PATH))
+}
+
 fn sup_ini(g: &Game, args: &[XVal]) -> Option<String> {
-    let t = g.mod_files.read_root(text(args, 0)?.trim())?;
-    Some(t.strip_prefix("\u{ef}\u{bb}\u{bf}").map(str::to_string).unwrap_or(t))
+    g.mod_files.read_root_utf8(text(args, 0)?.trim())
 }
 
 /// Read an INI file into ShowOff's cache when it is not there yet (or again, with
@@ -1607,7 +1619,20 @@ pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVa
         // that leaves the game folder is not read [decision: mod_files::on_disk, the
         // charter; the original read one, sup3 ini.float.outside].
         "readinifloatfromfile" | "readinifloatfromfilealt" | "readinistringfromfile" => {
-            let found = sup_ini(g, args).and_then(|t| ini_get(&t, &text(args, 1).unwrap_or_default().trim().to_ascii_lowercase(), text(args, 2).unwrap_or_default().trim()));
+            let (section, key) = (text(args, 1).unwrap_or_default(), text(args, 2).unwrap_or_default());
+            // Stewie's Tweaks' own INI, for a tweak NVForever runs itself: the value the engine
+            // runs (its setting), not the file's, so a mod choosing by it agrees with what the
+            // engine draws [observed: Condition Meter Icons reads `bArmorConditionLabel` there
+            // to pick the meters for its icons; the file said 1 while the owner's
+            // `tweak-armor-condition` was 0, so no armor row was drawn and the weapon icon went
+            // on the AP bar, the owner's play test 2026-12-13].
+            let engine = is_stewie_base_ini(text(args, 0).as_deref().unwrap_or_default())
+                .then(|| g.loaded_stewie_inventory_value(key.trim(), section.trim()))
+                .flatten();
+            let found = match engine {
+                Some(v) => Some(format!("{v}")),
+                None => sup_ini(g, args).and_then(|t| ini_get(&t, &section.trim().to_ascii_lowercase(), key.trim())),
+            };
             match (name, found) {
                 ("readinistringfromfile", v) => XVal::Str(v.unwrap_or_default()),
                 (_, Some(v)) => XVal::Num(num_of(&v)),
