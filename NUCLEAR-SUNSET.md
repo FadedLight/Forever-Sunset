@@ -147,6 +147,20 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
 
 ## Changelog
 
+**2026-12-13, `ns-2026.12.13`**
+- **Fight slow motion fixed.** One swing that hit two people ran the melee hit-stop script twice, and the
+  second run "restored" the already-slowed speed, so the game stayed slow. Fixed and tested; waiting for a
+  fight in the game.
+- **Achievement pop-ups** go through your Smooth Notifications mod (every pop-up, stacked in rows) instead of
+  the engine's own pop-up in the wrong place. **HUD Layout editor**: Modern Minimap is moved as one piece,
+  and MAPMO's clock steps left of it when the two overlap. The clock shows the weekday again.
+- **More mod scripts run.** Scripts without source text run from their compiled bytes (let, while, foreach,
+  lambdas and the extender's call forms); anything still unread is named in `nvforever.log`.
+- **Instant-travel doors are on by default** (NVF Features > World Interaction > Seamless doors); switch it
+  off to get the loading screens back.
+- **DirectX 12** is greyed out for now; Vulkan is used.
+- Upstream's memory fixes; texture sharing by content (off by default, no switch yet).
+
 **2026-12-12, `ns-2026.12.12`**
 - **Up to date with NVForever's main branch** as of 2026-12-11 (about 370 more upstream commits).
 - **Download it by hand once.** The launcher in `ns-2026.12.07` and older cannot find this
