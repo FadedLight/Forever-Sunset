@@ -9,7 +9,7 @@ use fnv_esm::decode::{decode_sub, DecodeCtx};
 use fnv_esm::schema::TypeDef;
 use fnv_esm::{LoadOrder, Record, Schema};
 use fnv_script::unit::{read_record, ReadIssues, ScriptUnit, UnitOwner, VarType};
-use fnv_script::{decode, FunctionTable, Program};
+use fnv_script::{decode_unit, FunctionTable, Program};
 use fnv_sim::extract::Issues;
 use fnv_sim::{FormId, RefTable};
 use rayon::prelude::*;
@@ -2338,7 +2338,7 @@ impl GameData {
         let compiled: Vec<Compiled> = all_units
             .into_par_iter()
             .map(|unit| {
-                let dec = decode(&unit.bytes, &d.table);
+                let dec = decode_unit(&unit.bytes, &d.table, &unit.variables);
                 let raw = dec.report.raw_total();
                 Compiled::new(unit, dec.program, raw)
             })
@@ -2680,6 +2680,7 @@ impl GameData {
         d.table = table;
         d.source_units.extend(crate::source_compile::apply(&mut units, recompiled, &mut d.issues));
         d.units = units;
+        crate::source_compile::log_unread(&d.units, &d.table);
         clock.lap("source compile results put in");
         for stages in d.need_stages.values_mut() {
             stages.sort_by_key(|s| (s.threshold, s.stage));

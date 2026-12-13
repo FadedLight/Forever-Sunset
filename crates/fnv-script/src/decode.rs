@@ -7,6 +7,8 @@ use crate::table::{FunctionTable, ParamEnc, TrailerEnc};
 use serde::Serialize;
 use std::collections::HashSet;
 
+pub mod xnvse;
+
 /// Statement opcodes below 0x1000 (docs/spec-notes/scripts.md §2.2).
 pub mod op {
     pub const BEGIN: u16 = 0x10;
@@ -65,6 +67,10 @@ pub struct Report {
     pub raw_tokens: usize,
     /// `Stmt::Raw` statements.
     pub raw_statements: usize,
+    /// Pieces read from the script extender's own byte forms ([`xnvse`]): statements,
+    /// call statements and call tokens.
+    #[serde(default)]
+    pub nvse: usize,
     pub issues: Vec<Issue>,
 }
 
@@ -198,6 +204,8 @@ enum Piece {
     ForEach(XForEach),
     Loop,
     Stmt(Stmt),
+    /// A statement that does nothing when run (the extender's compiler-override markers).
+    Nop,
 }
 
 /// An open loop while nesting is rebuilt: its head, the `If` frames open outside it, and
@@ -223,9 +231,28 @@ struct Ctx<'t> {
     from_source: bool,
     report: Report,
     stmt: usize,
+    /// The unit's variable list (the extender's variable tokens carry no letter).
+    vars: &'t [crate::unit::VarDecl],
+    /// Lambdas met so far in the unit, nested ones included.
+    lambdas: u32,
 }
 
+/// What [`Ctx::rewind`] puts back: the report's counts and issue list length.
+struct Mark(usize, usize, usize, usize, usize, usize);
+
 impl Ctx<'_> {
+    fn mark(&self) -> Mark {
+        let r = &self.report;
+        Mark(r.calls, r.raw_args, r.raw_tokens, r.raw_statements, r.issues.len(), self.lambdas as usize)
+    }
+    /// Forget what a reading that was replaced by another one counted.
+    fn rewind(&mut self, m: &Mark) {
+        let r = &mut self.report;
+        (r.calls, r.raw_args, r.raw_tokens, r.raw_statements) = (m.0, m.1, m.2, m.3);
+        r.issues.truncate(m.4);
+        self.lambdas = m.5 as u32;
+    }
+
     fn issue(&mut self, kind: &'static str, detail: String) {
         let statement = self.stmt;
         self.report.issues.push(Issue { kind, statement, detail });
@@ -462,7 +489,25 @@ fn expr(c: &mut Ctx<'_>, bytes: &[u8]) -> Expr {
                     let opcode = r.u16()?;
                     let len = r.u16()?;
                     let blob = r.take(len as usize)?;
-                    Token::Call { call: call(c, on, opcode, blob) }
+                    let m = c.mark();
+                    let classic = call(c, on, opcode, blob);
+                    if c.from_source || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
+                        Token::Call { call: classic }
+                    } else {
+                        // Bytes the classic reading leaves raw: the extender's argument
+                        // block or inline expressions (xnvse).
+                        c.rewind(&m);
+                        c.report.calls += 1;
+                        match xnvse::call_token(c, on, opcode, blob) {
+                            Ok(t) => t,
+                            Err(why) => {
+                                c.rewind(&m);
+                                let classic = call(c, on, opcode, blob);
+                                c.issue("nvse_unread", format!("call 0x{opcode:04X} in an expression: {why}"));
+                                Token::Call { call: classic }
+                            }
+                        }
+                    }
                 }
                 _ if on.is_none() => {
                     let s = r.i;
@@ -531,7 +576,35 @@ fn piece(c: &mut Ctx<'_>, f: &Flat<'_>) -> Piece {
         Piece::Stmt(Stmt::Raw { opcode: f.opcode, body: f.body.to_vec() })
     };
     if f.opcode >= op::FIRST_FUNCTION && f.opcode != 0xFFFF {
-        return Piece::Stmt(Stmt::Call { call: call(c, f.on, f.opcode, f.body) });
+        if !c.from_source && f.on.is_none() {
+            match xnvse::statement(c, f.opcode, f.body) {
+                Some(Ok(p)) => return p,
+                Some(Err(why)) => {
+                    c.report.raw_statements += 1;
+                    c.issue("nvse_unread", format!("statement 0x{:04X}: {why}", f.opcode));
+                    return Piece::Stmt(Stmt::Raw { opcode: f.opcode, body: f.body.to_vec() });
+                }
+                None => {}
+            }
+        }
+        let m = c.mark();
+        let classic = call(c, f.on, f.opcode, f.body);
+        if c.from_source || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
+            return Piece::Stmt(Stmt::Call { call: classic });
+        }
+        // The classic reading left bytes raw: try the extender's argument block or inline
+        // expressions (xnvse); when that fails too, the classic reading stands, with why.
+        c.rewind(&m);
+        c.report.calls += 1;
+        return match xnvse::call_statement(c, f.on, f.opcode, f.body) {
+            Ok(s) => Piece::Stmt(s),
+            Err(why) => {
+                c.rewind(&m);
+                let classic = call(c, f.on, f.opcode, f.body);
+                c.issue("nvse_unread", format!("call 0x{:04X}: {why}", f.opcode));
+                Piece::Stmt(Stmt::Call { call: classic })
+            }
+        };
     }
     // A set with a calling-reference prefix (`Ref.Set x to v` in the source, #2335) is a
     // set of its target [observed: the target names the script's own variable list;
@@ -545,6 +618,13 @@ fn piece(c: &mut Ctx<'_>, f: &Flat<'_>) -> Piece {
         op::BEGIN => {
             let (Some(event), Some(len)) = (r.u16(), r.u32()) else { return raw(c, "short Begin") };
             let rest = r.rest();
+            // `Begin Function {…}` as the GECK with the extender writes it (xnvse).
+            if !c.from_source && event == xnvse::op::FUNCTION_EVENT {
+                if let Some(p) = xnvse::function_params(c, rest) {
+                    c.report.nvse += 1;
+                    return Piece::Begin { event: FUNCTION_BLOCK, len, params: Some(p) };
+                }
+            }
             let params = params(c, rest, None);
             Piece::Begin { event, len, params }
         }
@@ -626,18 +706,29 @@ impl Frame {
     }
 }
 
-/// Decode compiled script bytes.
+/// Decode compiled script bytes. The extender's variable tokens carry no letter: with
+/// no variable list they read as float; [`decode_unit`] gives them the unit's.
 pub fn decode(bytes: &[u8], table: &FunctionTable) -> Decoded {
-    decode_bytes(bytes, table, false)
+    decode_bytes(bytes, table, false, &[], &mut 0)
+}
+
+/// Decode a plugin unit's compiled bytes with its variable list.
+pub fn decode_unit(bytes: &[u8], table: &FunctionTable, vars: &[crate::unit::VarDecl]) -> Decoded {
+    decode_bytes(bytes, table, false, vars, &mut 0)
 }
 
 pub(crate) fn decode_source(bytes: &[u8], table: &FunctionTable) -> Decoded {
-    decode_bytes(bytes, table, true)
+    decode_bytes(bytes, table, true, &[], &mut 0)
 }
 
-fn decode_bytes(bytes: &[u8], table: &FunctionTable, from_source: bool) -> Decoded {
+/// A lambda's embedded script, numbering its lambdas after the enclosing unit's.
+fn decode_in(bytes: &[u8], table: &FunctionTable, vars: &[crate::unit::VarDecl], lambdas: &mut u32) -> Decoded {
+    decode_bytes(bytes, table, false, vars, lambdas)
+}
+
+fn decode_bytes(bytes: &[u8], table: &FunctionTable, from_source: bool, vars: &[crate::unit::VarDecl], lambdas: &mut u32) -> Decoded {
     let flats = split(bytes);
-    let mut c = Ctx { table, from_source, report: Report::default(), stmt: 0 };
+    let mut c = Ctx { table, from_source, report: Report::default(), stmt: 0, vars, lambdas: *lambdas };
     let mut prog = Program::default();
     let mut block: Option<(Block, usize, u32, usize)> = None; // block, start stmt, stored len, byte offset after Begin
     let mut stack: Vec<Frame> = Vec::new();
@@ -815,6 +906,7 @@ fn decode_bytes(bytes: &[u8], table: &FunctionTable, from_source: bool) -> Decod
                 }
             },
             Piece::Stmt(s) => push(&mut stack, &mut loops, &mut block, &mut prog.top, s),
+            Piece::Nop => {}
         }
     }
     c.stmt = flats.len();
@@ -837,5 +929,6 @@ fn decode_bytes(bytes: &[u8], table: &FunctionTable, from_source: bool) -> Decod
         }
     }
     c.report.statements = flats.len();
+    *lambdas = c.lambdas;
     Decoded { program: prog, report: c.report }
 }
