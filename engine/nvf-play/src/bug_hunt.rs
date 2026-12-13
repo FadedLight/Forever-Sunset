@@ -64,6 +64,9 @@ pub const PENETRATION: f32 = 3.0;
 /// A model smaller than this on its longest side is not checked for missing collision
 /// (small clutter often has none) [design].
 pub const SOLID_MIN_SIZE: f32 = 48.0;
+/// Seconds `bughunt ui` watches the HUD by default [design: time to close the console and
+/// set off a pop-up].
+pub const UI_WATCH: f32 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, PartialOrd, Ord)]
 pub enum Kind {
@@ -353,6 +356,9 @@ pub enum Ask {
     Show(bool),
     /// One reference's drawn and collision boxes, and whether physics lists it.
     Ref(u32),
+    /// The HUD's tiles as drawn, watched for this many seconds: texts over texts and
+    /// pieces off the screen (`crate::tiles::ui_hunt`).
+    Ui(f32),
 }
 
 impl Ask {
@@ -365,6 +371,7 @@ impl Ask {
         match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
             None => Ok(Ask::Around(None)),
             Some("notes") => radius(w.get(1), Some(NOTE_RADIUS)).map(|r| Ask::Notes(r.unwrap_or(NOTE_RADIUS))),
+            Some("ui") => radius(w.get(1), Some(UI_WATCH)).map(|r| Ask::Ui(r.unwrap_or(UI_WATCH))),
             Some("show") => Ok(Ask::Show(true)),
             Some("off") => Ok(Ask::Show(false)),
             Some("ref") => w.get(1).and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).map(Ask::Ref).ok_or_else(|| "bughunt ref <FormID in hex>".to_string()),
@@ -381,6 +388,10 @@ pub struct BugHunt {
     pub show: bool,
     /// Lines for the console, taken by it.
     pub out: Vec<String>,
+    /// `bughunt ui`: seconds left to watch the HUD's pieces; the tile drawing checks every
+    /// frame and writes a report at the first frame with a finding, or when the time is up
+    /// (`crate::tiles::ui_hunt`).
+    pub ui_watch: f32,
 }
 
 pub struct BugHuntPlugin;
@@ -408,6 +419,11 @@ fn hunt(
         Ask::Show(on) => {
             h.show = on;
             h.out.push(format!("Bug hunt boxes {}", if on { "shown" } else { "hidden" }));
+            return;
+        }
+        Ask::Ui(secs) => {
+            h.ui_watch = secs;
+            h.out.push(format!("bughunt ui: watching the HUD for {secs:.0} s; close the console and make the pop-up show. A report is written at the first overlap, or when the time is up."));
             return;
         }
         Ask::Ref(id) => {
@@ -679,6 +695,8 @@ mod tests {
         assert_eq!(Ask::parse("NOTES 300"), Ok(Ask::Notes(300.0)));
         assert_eq!(Ask::parse("off"), Ok(Ask::Show(false)));
         assert_eq!(Ask::parse("ref 0017748C"), Ok(Ask::Ref(0x0017748C)));
+        assert_eq!(Ask::parse("UI"), Ok(Ask::Ui(UI_WATCH)));
+        assert_eq!(Ask::parse("ui 60"), Ok(Ask::Ui(60.0)));
         assert!(Ask::parse("ref").is_err());
         assert!(Ask::parse("far").is_err());
     }

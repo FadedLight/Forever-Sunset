@@ -49,6 +49,7 @@ pub mod modern_minimap;
 mod item_menu;
 pub mod dialog_menu;
 pub mod draw;
+pub mod ui_hunt;
 mod global_image_metrics;
 pub mod input;
 pub mod inventory_menu;

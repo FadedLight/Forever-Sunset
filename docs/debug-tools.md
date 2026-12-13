@@ -53,6 +53,7 @@ Open the console (the key under Esc) and type:
 | `bughunt <radius>` | only within that many game units of the player (e.g. `bughunt 2000`) |
 | `bughunt notes [radius]` | round each **open** Bug Log note in the current worldspace or interior (default 768 units); notes elsewhere are counted so you can go there |
 | `bughunt show` / `bughunt off` | show or hide the last findings as coloured boxes in the world (shown after every hunt) |
+| `bughunt ui [seconds]` | watch the HUD as it is drawn (default 30 s): close the console and make the pop-up show. At the first frame where two different texts are drawn over each other (a quarter of the smaller one covered) or a piece reaches past the screen's edge, or when the time is up, it writes `<home>\bug-hunt\ui-<unix>.md` and `.json`: the findings with each tile's path, and every shown text's place from the top of the screen down. Source: `engine/nvf-play/src/tiles/ui_hunt.rs`. |
 
 The console prints a one-line summary, the report's path and the first 8 findings.
 
