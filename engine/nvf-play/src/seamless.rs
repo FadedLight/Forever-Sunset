@@ -13,7 +13,7 @@
 //! loading screen at every load door.
 //!
 //! This module holds the types every part shares (the contract):
-//! - [`SeamlessSettings`]: the `seamless-doors` settings row (NVF Features, off).
+//! - [`SeamlessSettings`]: the `seamless-doors` settings row (NVF Features, on by default).
 //! - [`Staged`]: whether doors go through with no loading screen now, the staged place (its
 //!   door link and phase) and a crossing under way. Written by [`stage`] (the row, the
 //!   selection, readiness), activation (`activate.rs`: [`Staged::cross`]), [`fade`] and
@@ -62,10 +62,17 @@ use fnv_world::doorway::DoorFrame;
 use crate::settings::{add_setting, Setting};
 use crate::Location;
 
-/// The settings row (`seamless-doors`, NVF Features › World Interaction), off by default.
-#[derive(Resource, Default, Debug, Clone, Copy)]
+/// The settings row (`seamless-doors`, NVF Features › World Interaction), ON by default
+/// [owner 2026-12-13: the doors go through without a loading screen unless switched off].
+#[derive(Resource, Debug, Clone, Copy)]
 pub struct SeamlessSettings {
     pub on: bool,
+}
+
+impl Default for SeamlessSettings {
+    fn default() -> Self {
+        Self { on: true }
+    }
 }
 
 /// A door whose far side can be staged, and the place it leads to, from the current place's
@@ -440,8 +447,8 @@ impl Plugin for SeamlessPlugin {
         stage::build(app);
         fade::build(app);
         swap::build(app);
-        // NVF Features › World Interaction, off by default [owner 2026-12-04, #5771; confirmed
-        // owner 2026-12-06, #6118].
+        // NVF Features › World Interaction, on by default [owner 2026-12-13; it was off from
+        // owner 2026-12-04, #5771, confirmed 2026-12-06, #6118].
         add_setting(
             app,
             Setting {

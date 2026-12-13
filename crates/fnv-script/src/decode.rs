@@ -426,11 +426,11 @@ fn params(c: &mut Ctx<'_>, blob: &[u8], opcode: Option<u16>) -> Option<Vec<Arg>>
     Some(out)
 }
 
-/// A function whose native argument layout is not known (`native_decode_deferred`): its bytes
-/// stay one raw argument, the marker of the deferral, whatever the extender's argument block
-/// would make of them.
-fn native_deferred(c: &Ctx<'_>, opcode: u16) -> bool {
-    c.table.get(opcode).is_some_and(|f| f.native_decode_deferred)
+/// Whether the classic reading of a call stands even with bytes left raw: the function's
+/// native layout is deferred, or it is SpawnTempParticle (0x40DE), whose authored bytes stay one
+/// opaque argument [decoder rule 0006, 2026-12-13; `itr_spawn_temp_particle`].
+fn keeps_classic(c: &Ctx<'_>, opcode: u16) -> bool {
+    opcode == 0x40DE || c.table.get(opcode).is_some_and(|f| f.native_decode_deferred)
 }
 
 fn opcode_of(call: &Call) -> u16 {
@@ -502,7 +502,7 @@ fn expr(c: &mut Ctx<'_>, bytes: &[u8]) -> Expr {
                     let blob = r.take(len as usize)?;
                     let m = c.mark();
                     let classic = call(c, on, opcode, blob);
-                    if c.from_source || native_deferred(c, opcode_of(&classic)) || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
+                    if c.from_source || keeps_classic(c, opcode_of(&classic)) || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
                         Token::Call { call: classic }
                     } else {
                         // Bytes the classic reading leaves raw: the extender's argument
@@ -600,7 +600,7 @@ fn piece(c: &mut Ctx<'_>, f: &Flat<'_>) -> Piece {
         }
         let m = c.mark();
         let classic = call(c, f.on, f.opcode, f.body);
-        if c.from_source || native_deferred(c, opcode_of(&classic)) || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
+        if c.from_source || keeps_classic(c, opcode_of(&classic)) || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
             return Piece::Stmt(Stmt::Call { call: classic });
         }
         // The classic reading left bytes raw: try the extender's argument block or inline
