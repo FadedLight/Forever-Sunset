@@ -576,17 +576,22 @@ pub struct GenState {
     /// Chunks handed to the baker whose results have not been taken.
     pending: HashSet<Grid>,
     ready: HashMap<Grid, GenChunk>,
-    /// Chunks without LAND or whose bake failed: the game's chunk is drawn.
+    /// Chunks without LAND, whose bake failed or that a mod ships its own ground for: the
+    /// game's (or the mod's) chunk is drawn.
     skip: HashSet<Grid>,
+    /// Whether a chunk has been left to a mod's ground (logged once).
+    told_of_mod: bool,
     /// Chunks baked this run, and read from the cache.
     pub baked: usize,
     pub cached: usize,
+    /// Whether chunks were waiting since the last "settled" log line (`poll_generated`).
+    busy: bool,
 }
 
 impl GenState {
     pub fn new(job: GenJob, radius: i32) -> GenState {
         let baker = Baker::new(job.clone(), BAKE_THREADS);
-        GenState { job, radius, baker, pending: HashSet::new(), ready: HashMap::new(), skip: HashSet::new(), baked: 0, cached: 0 }
+        GenState { job, radius, baker, pending: HashSet::new(), ready: HashMap::new(), skip: HashSet::new(), told_of_mod: false, baked: 0, cached: 0, busy: false }
     }
 
     pub fn pending(&self) -> usize {
@@ -1216,20 +1221,27 @@ fn apply_lod_matte_surface(mat: &mut NifMaterial, physical: bool) {
 }
 
 /// Whether a game-shipped LOD terrain chunk's material still needs its terrain overrides
-/// (`depth_bias`, model-space normal Y orientation, and matte roughness/reflectance under
-/// Physical lighting, #6158).
+/// (`depth_bias`, model-space normal Y orientation and, under Physical lighting, the
+/// LOD-terrain mark for the macro/strata breakup (#6176) and matte roughness/reflectance,
+/// #6158).
 fn lod_terrain_material_needs_setup(mat: &NifMaterial, physical: bool) -> bool {
     mat.base.depth_bias == 0.0
         || mat.base.flip_normal_map_y
+        || (physical && !mat.extension.lod_terrain)
         || lod_surface_needs_matte(mat, physical)
 }
 
 /// Apply the terrain surface overrides to a game-shipped LOD terrain chunk material (#6158).
 /// Leaves display-value lighting untouched (`physical == false`) and respects specular-masked
-/// or authored PBR materials.
+/// or authored PBR materials. The LOD-terrain mark is part of the pipeline key
+/// (`NifSurfaceKey`), so it is set under Physical lighting only, the one mode that reads it:
+/// under display-value lighting a chunk keeps the pipeline of any other surface like it.
 fn apply_lod_terrain_surface(mat: &mut NifMaterial, physical: bool) {
     mat.base.depth_bias = -50.0;
     mat.base.flip_normal_map_y = false;
+    if physical {
+        mat.extension.lod_terrain = true;
+    }
     apply_lod_matte_surface(mat, physical);
 }
 
@@ -1290,7 +1302,8 @@ fn spawn_terrain(
         // in model space (green = north, module docs), so it must not get the
         // green flip that tangent-space NIF normal maps need. Under Physical lighting,
         // align unflagged terrain chunks with loaded and generated terrain roughness
-        // and reflectance (#6158).
+        // and reflectance (#6158), and mark it as LOD terrain for the Physical
+        // macro/strata breakup (#6176).
         let physical = nvf_assets::authored::physical_pbr();
         if models.materials.get(&s.material).is_some_and(|m| lod_terrain_material_needs_setup(m, physical)) {
             if let Some(mut mat) = models.materials.get_mut(&s.material) {
@@ -1500,6 +1513,14 @@ fn schedule_generated(lod: &mut LodState, centre_chunk: Grid, want: &[Grid]) {
         (x - centre_chunk.0).abs().max((y - centre_chunk.1).abs())
     };
     gen.ready.retain(|ch, _| dist(ch) <= gr + 2);
+    for &ch in want {
+        if !gen.skip.contains(&ch) && gen.job.left_to_mod(ch) {
+            gen.skip.insert(ch);
+            if !std::mem::replace(&mut gen.told_of_mod, true) {
+                info!("generated LOD: a mod ships its own distant ground here; drawing that (--lodgen-over-mods generates ours instead)");
+            }
+        }
+    }
     let mut order: Vec<(i32, Grid)> = want
         .iter()
         .map(|&ch| {
@@ -1522,6 +1543,14 @@ fn schedule_generated(lod: &mut LodState, centre_chunk: Grid, want: &[Grid]) {
 /// meshes (`update_lod` redraws their chunks, whose keys change).
 fn poll_generated(lod: &mut LodState, models: &mut ModelCtx) {
     let Some(gen) = lod.gen.as_mut() else { return };
+    // One line each time the bakes around the camera are all in, for an area queue
+    // (`results\scratch\area_queue.ps1`) to know an area's generation is done [design:
+    // owner 2026-11-20, "go to one area, do gen, go to next"].
+    if !gen.pending.is_empty() {
+        gen.busy = true;
+    } else if std::mem::take(&mut gen.busy) {
+        info!("generated LOD: settled, {} chunks ready ({} baked this run, {} from the cache), {} skipped", gen.ready.len(), gen.baked, gen.cached, gen.skip.len());
+    }
     let done: Vec<_> = std::iter::from_fn(|| gen.baker.try_recv()).take(BAKES_PER_FRAME).collect();
     for (chunk, _) in &done {
         gen.pending.remove(chunk);
@@ -1561,14 +1590,17 @@ fn poll_generated(lod: &mut LodState, models: &mut ModelCtx) {
             gen.skip.insert(chunk);
             continue;
         };
-        let material = models.materials.add(nif_material(StandardMaterial {
+        let mut terrain_mat = nif_material(StandardMaterial {
             base_color_texture: Some(models.images.add(d)),
             normal_map_texture: Some(models.images.add(n)),
             // As the loaded terrain's materials (terrain.rs).
             perceptual_roughness: LOD_TERRAIN_ROUGHNESS,
             reflectance: LOD_TERRAIN_REFLECTANCE,
             ..default()
-        }));
+        });
+        // The mark is read under Physical lighting only (see `apply_lod_terrain_surface`).
+        terrain_mat.extension.lod_terrain = nvf_assets::authored::physical_pbr();
+        let material = models.materials.add(terrain_mat);
         let hs: Vec<Option<&[f32]>> = baked.heights.iter().map(|h| h.as_deref()).collect();
         let full = lodgen::chunk_mesh(&hs, &[true; 16], gen.job.params.step).map(|m| models.meshes.add(m));
         if baked.baked {
@@ -2087,6 +2119,7 @@ mod tests {
         assert!(!phys.base.flip_normal_map_y);
         assert_eq!(phys.base.perceptual_roughness, LOD_TERRAIN_ROUGHNESS);
         assert_eq!(phys.base.reflectance, LOD_TERRAIN_REFLECTANCE);
+        assert!(phys.extension.lod_terrain, "marked for the Physical macro/strata breakup (#6176)");
         assert!(!lod_terrain_material_needs_setup(&phys, true));
 
         // Display-value mode keeps its matte 0.0 reflectance and original roughness.
@@ -2099,6 +2132,10 @@ mod tests {
         apply_lod_terrain_surface(&mut disp, false);
         assert_eq!(disp.base.perceptual_roughness, 0.72);
         assert_eq!(disp.base.reflectance, 0.0);
+        // The mark is set under Physical lighting only: it is part of the pipeline key, and
+        // only Physical turns it into NVF_TERRAIN_MACRO (nif_material.rs specialize), so a
+        // Display chunk keeps the pipeline it had and is not set up again for the mark.
+        assert!(!disp.extension.lod_terrain);
         assert!(!lod_terrain_material_needs_setup(&disp, false));
 
         // Authored PBR or specular-masked materials are left alone.
@@ -2112,6 +2149,9 @@ mod tests {
         apply_lod_terrain_surface(&mut authored, true);
         assert_eq!(authored.base.perceptual_roughness, 0.60);
         assert_eq!(authored.base.reflectance, 0.5);
+        // They are still marked for the macro breakup, and not set up again.
+        assert!(authored.extension.lod_terrain);
+        assert!(!lod_terrain_material_needs_setup(&authored, true));
 
         let mut masked = nif_material(StandardMaterial {
             perceptual_roughness: 0.65,

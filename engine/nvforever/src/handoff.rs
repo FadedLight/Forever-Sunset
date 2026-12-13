@@ -357,11 +357,12 @@ pub fn new_run_args(keep: &[String], what: Option<&LoadRequest>, placement: Opti
 }
 
 /// A successor keeps its profile and measuring aids, but does not repeat the
-/// script clock or driving aids from the run that requested the handoff.
+/// script clock or driving aids from the run that requested the handoff, nor the
+/// launcher's Open test room: a load asks for that save, not the room again.
 #[cfg(any(not(target_os = "android"), test))]
 fn remove_driving_aids(command: &mut std::process::Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
     for key in keys {
-        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || (nvf_play::drives_run(key) && key != EXIT_AID && key != HOLD_AID)) {
+        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || key == nvf_play::test_room::ENV || (nvf_play::drives_run(key) && key != EXIT_AID && key != HOLD_AID)) {
             command.env_remove(&key);
         }
     }
@@ -599,10 +600,14 @@ fn end_now(world: &mut World) {
         // Before Streamline's shutdown, as in `main`: no Vulkan call alongside it.
         crate::gpu_poll::stop();
         crate::dlss::end_now(world, "the run hands over to a new one");
-        // Android's private restart activity owns termination and relaunch ordering.
         // The log lines still queued (log_queue.rs): the writer threads end with the process.
         crate::crash::flush_logs();
+        // Not `std::process::exit`: that runs the driver's teardown, which faults on NVIDIA
+        // and leaves this run's window up with its audio stream (#3065, #1825).
         #[cfg(not(target_os = "android"))]
+        crate::crash::exit_now(AppExit::Success);
+        // Android's private restart activity owns termination and relaunch ordering.
+        #[cfg(target_os = "android")]
         std::process::exit(0);
     }
 }

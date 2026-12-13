@@ -273,8 +273,8 @@ It needs:
 
 When it cannot run, the DLSS choice is greyed out with the reason: "The DLSS Frame Generation
 files are missing", "Needs an NVIDIA RTX 40 series or newer", "Needs hardware-accelerated GPU
-scheduling", "Needs a newer NVIDIA driver", "Not on this GPU", "Needs an upscaler" or "Needs
-vsync off". Latency reduction turns on with it, through NVIDIA's Reflex. The HUD and menus are
+scheduling", "Needs a newer NVIDIA driver", "Not on this GPU", "Needs an upscaler", "Not with
+HDR" (HDR output: not supported yet) or "Needs vsync off". Latency reduction turns on with it, through NVIDIA's Reflex. The HUD and menus are
 not generated; menus and loading screens show real frames only. The performance overlay's frame
 rate shows the frames shown and, in brackets, the real ones. The log's `DLSS-G:` lines say what
 happened.

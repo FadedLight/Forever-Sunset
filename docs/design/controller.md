@@ -33,6 +33,24 @@ bytes). Players can override or add mappings without rebuilding by placing a
 `gamecontrollerdb.txt` < `SDL_GAMECONTROLLERCONFIG_FILE` < `SDL_GAMECONTROLLERCONFIG`;
 user overrides win across all 3 tiers).
 
+### 1b. A DualShock 4 on Windows, read directly (sony pads)
+
+[design] On Windows a DualShock 4 (`054C`: `05C4`, `09CC`, `0BA0`) is read from its own HID
+input reports (`engine/nvforever/src/sony_pad.rs`), USB and Bluetooth, short and extended
+report alike ([spec notes](../spec-notes/dualshock4-input.md)), so it works with no
+DS4Windows and no Steam Input. Each pad is a `Gamepad` of its own named
+`PS4 Controller (DualShock 4)` (PlayStation names on Auto). While it is open its
+Windows.Gaming.Input copy is hidden in gilrs (`gilrs::nvf_hidden`) and a copy already
+connected is set back to rest: that copy got no input, or a stale D-pad, from a pad Steam or
+DS4Windows had switched to its extended report, and its held D-pad scrolled menus by
+itself [observed: the owner's logs and report, 2026-12-04 and 2026-12-12]. Input arrives
+only while a game window has the focus. A pad DS4Windows holds for itself (Hide DS4,
+HidHide) is not seen (one log line says so); its virtual Xbox pad works as before. With
+DS4Windows or Steam Input showing a virtual pad too, both pads send the same presses, which
+the menus and controls read once (any pad's press is the press). `NVF_DS4_NATIVE=0` turns
+the reader off. Log: `controller: PS4 Controller (DualShock 4) read directly (USB|Bluetooth,
+054C:09CC)`.
+
 [design, #2200] **Automatic Input Switching**, immediately after Input Device on the
 Controls tab, defaults to ON (`bindings::AUTOMATIC_INPUT_SWITCHING`). It is saved as
 `Automatic Input Switching=1` in `[Controls]`; `0` keeps device selection manual. Old
@@ -263,7 +281,7 @@ one by the gesture made), `bindings.rs` (`SPLITS`, `overlaps`).
 | Built in | `With Menu Mode` | a split hold still in its original control (below) |
 
 Stick directions are presses only. Start is refused as a part of any kind. The Hold time
-(0.25-0.8 s, 0.4 by default), Double-tap window (0.2-0.5 s, 0.3 by default) and Combo
+(0.15-0.6 s, 0.4 by default), Double-tap window (0.2-0.5 s, 0.3 by default) and Combo
 window (50-200 ms, 100 by default) are rows under Controls › Input with a controller, kept
 as `Hold Time`, `Double Tap Window` and `Combo Window` in `[Controller]`.
 

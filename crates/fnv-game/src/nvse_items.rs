@@ -221,6 +221,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Num(0.0),
             }
         }
+        // `invRef.EquipMe [noUnequip] [hideMessage]` and `UnequipMe [noEquip]
+        // [hideMessage]`: no lock unless the script asks for one [observed: NS
+        // QuickSelect calls `EquipMe 0 1`, BATH a bare `EquipMe`, and both swap again].
         "equipme" | "unequipme" => {
             let Some((c, item)) = subject.and_then(|r| g.temp_item(r)) else { return Some(Ok(XVal::Num(0.0))) };
             // Both take no parameters, so they set no NoUnequip / NoEquip lock

@@ -10,6 +10,12 @@
 //!   it every frame, emitting its particle systems there; it falls once the change to the
 //!   weather has passed its "precipitation begin fade in" byte (of 255) and, on a change
 //!   away, until the change passes its "end fade out" byte [hypothesis from the names].
+//! - **Rain, with or without a model** ([`rain_falls`]; Nuclear Sunset fork): a weather with
+//!   the Rainy flag or class rains by the same fade bytes whether it names a precipitation
+//!   model or not. The weather mods' storms have the flag and a rain sound but no model (the
+//!   original draws no rain for them either: Honest Hearts' rain is a script's, and NVR's
+//!   Precipitations draws the rest), so [`WeatherFx::falling`], which NVR's lens rain
+//!   (`cinema.rs`) and Wet World (`nvr_look.rs`) follow, stands on this and not on the model.
 //! - **Lightning** in a weather with a lightning frequency that is Rainy or has a
 //!   Thunder sound (`fnv_world::sky::Weather::lightning`), between its lightning fade
 //!   bytes as above: flashes at random intervals set by the frequency, each lighting the
@@ -64,6 +70,23 @@ pub fn fade_share_on(fades: (u8, u8), role: Role) -> bool {
         Role::Incoming(p) => p >= fades.0 as f32 / 255.0,
         Role::Outgoing(p) => p < fades.1 as f32 / 255.0,
     }
+}
+
+/// WTHR DATA classification bit 4: Rainy [documented: docs/spec-notes/world.md §6].
+const RAINY: u8 = 4;
+
+/// Whether a weather is a rainy one: the Rainy flag or the Rainy class (a mod may set either).
+pub fn rains(w: &Weather) -> bool {
+    w.rainy || w.classification & RAINY != 0
+}
+
+/// Whether rain falls from the weathers shown, each with its place in a change: a Rainy one
+/// past its begin-fade-in byte (a change to it) or before its end-fade-out byte (a change
+/// away from it), a steady one at once; its precipitation model, if it has one, does not
+/// matter [design: the weather mods' storms have none, and NVR's lens rain and Wet World
+/// still follow them].
+pub fn rain_falls(shown: &[(&Weather, Role)]) -> bool {
+    shown.iter().any(|(w, role)| rains(w) && fade_share_on(w.precipitation_fade, *role))
 }
 
 /// The wait to the next flash at lightning frequency `freq`, from a uniform draw `u`.
@@ -123,6 +146,17 @@ pub struct WeatherFx {
     rng: SplitMix,
     aid: Aid,
     pub flashes: u32,
+    /// Rain falls from a Rainy weather shown, outdoors ([`rain_falls`]), model or not.
+    rain: bool,
+}
+
+impl WeatherFx {
+    /// Whether the weather's precipitation is falling now (outdoors; Nuclear Sunset fork,
+    /// for NVR's Precipitations on the lens, `cinema.rs`, and Wet World, `nvr_look.rs`): its
+    /// model is drawn, or a Rainy weather rains without one ([`rain_falls`]).
+    pub fn falling(&self) -> bool {
+        self.precip.is_some() || self.rain
+    }
 }
 
 /// The holder of the precipitation model.
@@ -142,8 +176,16 @@ impl Plugin for WeatherFxPlugin {
             rng: SplitMix(0x7e47_4e3d_9b1f_0c25),
             aid: Aid::from_env(),
             flashes: 0,
+            rain: false,
         })
-        .add_systems(Update, weather_fx.before(crate::sky::update_sky).before(nvf_play::sfx::SfxSet).run_if(nvf_play::photo_mode::view_live));
+        .add_systems(
+            Update,
+            weather_fx
+                .after(crate::codemod_weather::sync_and_fold)
+                .before(crate::sky::update_sky)
+                .before(nvf_play::sfx::SfxSet)
+                .run_if(nvf_play::photo_mode::view_live),
+        );
     }
 }
 
@@ -226,6 +268,13 @@ fn weather_fx(
         }
     }
 
+    // Rain with or without a model: what NVR's lens rain and Wet World follow.
+    let rain = outdoors && rain_falls(&shown);
+    if fx.rain != rain {
+        fx.rain = rain;
+        info!("weather fx: rain {} ({})", if rain { "falls" } else { "stops" }, name(&current));
+    }
+
     // Sounds.
     let stop: Vec<u32> = fx.loops.iter().copied().filter(|id| !want_loops.iter().any(|l| l.0 == *id)).collect();
     for id in stop {
@@ -239,6 +288,12 @@ fn weather_fx(
             info!("weather fx: {} ({kind:?}) loops for {w}", sound_name(sfx, *id));
             fx.loops.push(*id);
         }
+    }
+
+    // A Code Mods 0.2 weather layer specifying precipitation (including explicit `none`)
+    // owns precipitation in place of the vanilla WTHR model; `None` (absent) keeps vanilla.
+    if sky.codemod_override.as_deref().and_then(|o| o.precipitation).is_some() {
+        want_precip = None;
     }
 
     // Precipitation: (re)placed when the model changes or its holder went with the world.
@@ -338,7 +393,7 @@ fn weather_fx(
         plays.write(PlaySound { sound: FormId(id), at: None });
         info!("weather fx: thunder {} after the flash", sound_name(sfx, id));
     }
-    let light = match &mut fx.flash {
+    let mut light = match &mut fx.flash {
         Some((t, colour)) if outdoors => {
             let s = flash_strength(*t) * FLASH_PEAK;
             *t += dt;
@@ -348,6 +403,13 @@ fn weather_fx(
     };
     if fx.flash.is_some_and(|(t, _)| t >= FLASH_SECONDS) || !outdoors {
         fx.flash = None;
+    }
+    if outdoors {
+        if let Some(ov) = sky.codemod_override.as_deref() {
+            light[0] += ov.lightning_flash[0];
+            light[1] += ov.lightning_flash[1];
+            light[2] += ov.lightning_flash[2];
+        }
     }
     sky.set_flash(light);
 }
@@ -386,5 +448,39 @@ mod tests {
         assert!((flash_strength(0.22) - 0.6).abs() < 1e-5);
         assert_eq!(flash_strength(FLASH_SECONDS), 0.0);
         assert_eq!(flash_strength(-0.1), 0.0);
+    }
+
+    #[test]
+    fn a_rainy_weather_rains_with_or_without_a_model() {
+        // The weather mods' storms (Desert Natural Weathers' TTWCloudyWeather2: Rainy, fades
+        // 128 / 128, a rain sound, no model).
+        let storm = Weather { rainy: true, classification: 4, precipitation_fade: (128, 128), ..Weather::default() };
+        let by_class = Weather { classification: 4, ..Weather::default() };
+        let by_flag = Weather { rainy: true, ..Weather::default() };
+        let clear = Weather { classification: 1, ..Weather::default() };
+        let model_only = Weather { precipitation_model: Some("a\\rain.nif".into()), ..Weather::default() };
+        assert!(rains(&storm) && rains(&by_class) && rains(&by_flag));
+        assert!(!rains(&clear) && !rains(&model_only));
+        // Steady: at once; a change to it: from its begin-fade-in byte; away from it: until
+        // its end-fade-out byte (128 of 255 is just over half the change).
+        assert!(rain_falls(&[(&storm, Role::Steady)]));
+        assert!(!rain_falls(&[(&storm, Role::Incoming(0.2))]));
+        assert!(rain_falls(&[(&storm, Role::Incoming(0.6)), (&clear, Role::Outgoing(0.6))]));
+        assert!(rain_falls(&[(&clear, Role::Incoming(0.3)), (&storm, Role::Outgoing(0.3))]));
+        assert!(!rain_falls(&[(&clear, Role::Incoming(0.7)), (&storm, Role::Outgoing(0.7))]));
+        assert!(!rain_falls(&[(&clear, Role::Steady)]));
+        // A model alone is not this rule's rain: the model's own drawing makes it fall.
+        assert!(!rain_falls(&[(&model_only, Role::Steady)]));
+    }
+
+    #[test]
+    fn precipitation_falls_by_its_model_or_by_the_rain() {
+        let mut fx = WeatherFx { loops: Vec::new(), precip: None, next_flash: None, flash: None, thunder: Vec::new(), rng: SplitMix(1), aid: Aid::default(), flashes: 0, rain: false };
+        assert!(!fx.falling());
+        fx.rain = true;
+        assert!(fx.falling());
+        fx.rain = false;
+        fx.precip = Some(("a\\rain.nif".into(), Entity::PLACEHOLDER));
+        assert!(fx.falling());
     }
 }

@@ -184,7 +184,7 @@ pub const SECTIONS: &[Section] = &[
     // 2026-12-08, #6536].
     // The vanity camera on a key after the holstered camera spot, its three sliders right
     // after it [owner 2026-12-07, #6536].
-    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "first-person-body", "weapon-lower", "gore-shake", "field-of-view", "viewmodel-field-of-view"]),
+    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "aim-down-sights", "first-person-body", "weapon-lower", "gore-shake", "field-of-view", "viewmodel-field-of-view"]),
     section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-look", "dialogue-recentre", "menu-pause", "dialogue-goodbye-hint", "lip-sync"]),
     section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
     section("Gameplay", Some("Combat"), &["localized-dt-dr"]),
@@ -193,10 +193,13 @@ pub const SECTIONS: &[Section] = &[
     // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only
     // a co-op game uses: the name tags (their switch first, its two distances right after),
     // (the host's lobby choices are rows of the Lobby menu, not here).
-    section("Gameplay", Some("Co-op"), &["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far"]),
+    section("Gameplay", Some("Co-op"), &["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume"]),
     section("Display", Some("Screen"), &["monitor", "resolution", "hdr-output", "borderless", "split-layout"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate"]),
-    section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen"]),
+    section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength", "ambient-light", "ambient-light-strength", "clarity-wide", "clarity-wide-strength", "depth-cues", "depth-cues-strength", "whole-rework-look"]),
+    // The player's own colour grade (Nuclear Sunset fork; engine post.rs `ColourGrade`), each
+    // neutral at its middle [design: Light 2026-12-06].
+    section("Display", Some("Colour Grading"), &["colour-saturation", "colour-contrast", "colour-brightness", "colour-warmth"]),
     section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction", "deferred-present"]),
     section("Display", Some("Interface"), &["language", "menu-font", "sneak-gauges", "caravan-tips", "location-load-screens", "ui-scale", "menu-scale"]),
     // The crosshair's own category (#6663): the switch first, the style right after it;
@@ -249,7 +252,7 @@ pub const SECTIONS: &[Section] = &[
         ],
     ),
     section("Audio", Some("Volume"), &["volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio"]),
-    section("Audio", Some("Sound"), &["music", "voice", "reverb", "voice-reverb", "sound-occlusion"]),
+    section("Audio", Some("Sound"), &["music", "voice", "reverb", "voice-reverb", "sound-distance", "sound-occlusion"]),
     // Hold time, Double-tap window and Combo window: the controller's binding kinds
     // (controller.md §2a).
     section("Controls", Some("Input"), &["controls:device", "button-style", "controls:automatic-input", "controls:rumble", "controls:hold-time", "controls:double-tap", "controls:combo-window"]),
@@ -346,6 +349,7 @@ pub const SECTIONS: &[Section] = &[
             "controls:bind:Skip Radio Song",
             "controls:bind:Ping",
             "controls:bind:Emote",
+            "controls:bind:Voice: Push to Talk",
             "controls:bind:Accept",
             "controls:bind:Decline",
             "controls:bind:Toggle Visual Preset",
@@ -358,9 +362,9 @@ pub const SECTIONS: &[Section] = &[
     // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
     // line) (#2843).
     section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "cloud-shadows", "terrain-shadows", "light-shadows"]),
-    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "tonemap-preset", "bloom", "grade", "glow", "eye-adaptation", "neon-glow"]),
+    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "rt-bounce-light", "rt-bounce-look", "rt-lamp-shadows", "tonemap-preset", "bloom", "bloom-strength", "grade", "glow", "eye-adaptation", "neon-glow"]),
     section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
-    section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "anisotropic", "authored-materials", "authored-reflections", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "mesh-terrain-blend", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
+    section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "anisotropic", "authored-materials", "authored-reflections", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "terrain-parallax-depth", "mesh-terrain-blend", "texture-size-limit", "gpu-memory", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
     // NPC diagonal movement beside the other actors' animation rows (#6536).
     section("Graphics", Some("World and Animation"), &["head-tracking", "foot-ik", "npc-diagonal-movement", "sky-clock"]),
     // The owner's own layout of the movement work (tech/movement-inertia, 2026-11-15).
@@ -766,6 +770,9 @@ pub const SECTIONS: &[Section] = &[
             "tweak-no-chem-wore-off",
             "tweak-no-explosion-blur",
             "tweak-no-interior-fog",
+            // NVForever's own, after its interior one [design: owner 2026-11-20, "there is just
+            // too much fog"].
+            "tweak-outdoor-fog-distance",
             "tweak-scale-explosion-shake",
             "tweak-explosion-shake",
             "tweak-shift-screenshot-hides",
@@ -1022,7 +1029,9 @@ pub const SECTIONS: &[Section] = &[
     group_section(
         "Cheats",
         "Travel, Rest and Skills",
-        &["tweak-console-homes", "tweak-fast-travel-enemies", "tweak-god-mode-free-crafting", "tweak-reallocate-skill-points", "tweak-sleep-in-owned-beds", "tweak-wait-anywhere"],
+        // No Invisible Walls is NVForever's own [design: owner 2026-11-20, "remove any barriers
+        // in the games"].
+        &["tweak-console-homes", "tweak-fast-travel-enemies", "tweak-god-mode-free-crafting", "tweak-reallocate-skill-points", "tweak-sleep-in-owned-beds", "tweak-wait-anywhere", "tweak-no-invisible-walls"],
     ),
     // Tweaks > Misc.
     group_section(
@@ -1124,7 +1133,8 @@ pub const SECTIONS: &[Section] = &[
             "tweak-region-borders-message-only",
         ],
     ),
-    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "scope-3d"]),
+    // Show collision: the console's tcg as a row [design: owner 2026-11-20].
+    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "collision-view", "scope-3d", "test-room-holotape"]),
 ];
 
 /// Rows that cannot apply while another row is off: (the row, the row it needs, why), the
@@ -1143,6 +1153,13 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("name-tag-near", "name-tags", "Needs Player name tags."),
     ("name-tag-far", "name-tags", "Needs Player name tags."),
     ("split-layout", "coop", "Needs Co-op."),
+    // Voice chat (#5224): the switch needs a co-op game, its rows need the switch.
+    ("coop-voice", "coop", "Needs Co-op."),
+    ("coop-voice-input", "coop-voice", "Needs Voice chat."),
+    ("coop-voice-mode", "coop-voice", "Needs Voice chat."),
+    ("coop-voice-threshold", "coop-voice", "Needs Voice chat."),
+    ("coop-voice-mic", "coop-voice", "Needs Voice chat."),
+    ("coop-voice-volume", "coop-voice", "Needs Voice chat."),
     ("volume-music", "music", "Needs Play Music."),
     ("volume-voice", "voice", "Needs Dialogue Voice."),
     ("crosshair-style", "dynamic-crosshair", "Needs Dynamic Crosshair."),
@@ -1176,14 +1193,32 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("eye-adaptation", "glow", "Needs Light Glow (HDR)."),
     ("neon-glow", "glow", "Needs Light Glow (HDR)."),
     ("volumetric-light-strength", "volumetric-light", "Needs Volumetric Light."),
+    // The post passes' strengths (Nuclear Sunset fork): each with its switch.
+    ("bloom-strength", "bloom", "Needs Bloom."),
+    ("sharpen-strength", "sharpen", "Needs Sharpening."),
+    ("clarity-strength", "clarity", "Needs Clarity (old)."),
+    ("local-contrast-strength", "local-contrast", "Needs Local Contrast."),
+    ("bump-detail-strength", "bump-detail", "Needs Bump Detail."),
+    ("ambient-light-strength", "ambient-light", "Needs Ambient Light."),
+    ("clarity-wide-strength", "clarity-wide", "Needs Clarity."),
+    ("depth-cues-strength", "depth-cues", "Needs Depth Cues."),
     ("grass-distance", "grass", "Needs Grass."),
     // #3322: the terrain parallax draws the authored height maps.
     ("terrain-parallax", "authored-materials", "Needs Authored Materials."),
+    // #7342: the depth of the terrain parallax applies only where the parallax draws, so it
+    // greys as that row does (the game's page also by its own rule, nvforever settings.rs
+    // `parallax_depth_status`).
+    ("terrain-parallax-depth", "authored-materials", "Needs Authored Materials."),
+    ("terrain-parallax-depth", "terrain-parallax", "Needs Terrain Parallax."),
     // #3014: the distant objects stand where the distant LOD's blocks leave gaps.
     ("distant-objects", "distant-lod", "Needs Distant terrain and objects."),
     ("tree-distance", "distant-lod", "Needs Distant terrain and objects."),
     // #2981: the reflections act only on authored materials, so the row greys while they are off.
     ("authored-reflections", "authored-materials", "Needs Authored materials."),
+    // #3009: the ray-traced rows act only with the bounce light (the lamp shadows trace the room
+    // its live updates keep).
+    ("rt-bounce-look", "rt-bounce-light", "Needs Ray-traced bounce light."),
+    ("rt-lamp-shadows", "rt-bounce-light", "Needs Ray-traced bounce light."),
     ("fps-counter-fps", "fps-counter", "Needs the Frame Rate Counter."),
     ("fps-counter-graph", "fps-counter", "Needs the Frame Rate Counter."),
     ("fps-counter-split", "fps-counter", "Needs the Frame Rate Counter."),
@@ -1289,6 +1324,8 @@ pub const SHOWN_WITH: &[(&str, &str, &[&str])] = &[
     ("fsr-library", "upscaler", &["FSR 3.1"]),
     ("anti-aliasing", "upscaler", &["Off"]),
     ("frame-generation-frames", "frame-generation", &["DLSS"]),
+    // Open Mic's threshold only means something in Open Mic (#5224).
+    ("coop-voice-threshold", "coop-voice-mode", &["Open Mic"]),
 ];
 
 /// The Colour list's choices the Red, Green and Blue sliders do not apply under Pip-Boy:
@@ -1319,6 +1356,9 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     ("difficulty-player-damage", "difficulty", &["Custom"], "Custom difficulty only."),
     ("difficulty-npc-damage", "difficulty", &["Custom"], "Custom difficulty only."),
     ("difficulty-kill-xp", "difficulty", &["Custom"], "Custom difficulty only."),
+    // #3009: the lamp shadows do not act under Physical lighting yet (its light loop has no
+    // hook of theirs). The look acts in both: under Physical lighting it sets the bounce's gain.
+    ("rt-lamp-shadows", "physical-pbr", &["Off"], "Not with Physical lighting yet."),
     ("dialogue-speaker-side", "dialogue-theme-v1", &["Field Notes", "Retro Console", "Wrist Terminal"], "Available with Field Notes, Retro Console and Wrist Terminal."),
     ("dialogue-device-side-v1", "dialogue-theme-v1", &["Retro Console", "Wrist Terminal"], "Available with Retro Console and Wrist Terminal."),
     ("dialogue-background-opacity-v1", "dialogue-theme-v1", &["Field Notes"], "Available with the Field Notes theme."),
@@ -1331,6 +1371,7 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // `TerrainLayersKey`), so the row greys while it is on (the game's page also says so by
     // its own rule, nvforever settings.rs `parallax_status`).
     ("terrain-parallax", "terrain-anti-tiling", &["Off"], "Not with Terrain anti-tiling."),
+    ("terrain-parallax-depth", "terrain-anti-tiling", &["Off"], "Not with Terrain anti-tiling."),
     // The presenter cannot run with frame generation (its presenter owns the stand-ins) or
     // latency reduction (whose markers describe the render thread's own present);
     // deferred_present.rs keeps both off whatever the row says. "Off" here is the parent's
@@ -1357,6 +1398,18 @@ pub fn shown_with(key: &str) -> Option<Rule> {
         return Some(Rule { parent: DEVICE_ROW, choices: &[CONTROLLER_DEVICE], why: "" });
     }
     SHOWN_WITH.iter().find(|(k, _, _)| *k == key).map(|(_, parent, choices)| Rule { parent, choices, why: "" })
+}
+
+/// A switch's value as the INI may hold it: `1`/`0`, also true/false, on/off, yes/no, any case,
+/// spaces around it ignored; `None` for anything else. The game (`nvf_play::settings::parse_switch`)
+/// and the launcher (its rules on a switch, [`NEEDS_CHOICE`]) read a switch by it, so a row
+/// written by hand as `true` or `on` is the same switch on both sides.
+pub fn parse_switch(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
 }
 
 /// The rules that grey row `key` while one does not hold, in the page's order ([`NEEDS`],
@@ -1460,4 +1513,20 @@ pub fn check(sections: &[Section]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_switch_reads_as_the_ini_may_hold_it() {
+        for v in ["1", "true", "On", " YES "] {
+            assert_eq!(super::parse_switch(v), Some(true), "{v:?}");
+        }
+        for v in ["0", "False", " off", "no"] {
+            assert_eq!(super::parse_switch(v), Some(false), "{v:?}");
+        }
+        for v in ["", "2", "Quality", "onn"] {
+            assert_eq!(super::parse_switch(v), None, "{v:?}");
+        }
+    }
 }

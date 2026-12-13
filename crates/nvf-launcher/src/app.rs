@@ -11,6 +11,7 @@ use crate::theme;
 use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
 
+mod pictures;
 mod themes;
 use nvf_settings_layout::menu;
 use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
@@ -155,7 +156,7 @@ const BIN: &str = if cfg!(windows) { "the Recycle Bin" } else { "the Trash" };
 fn version() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
-        std::env::var("NVF_LAUNCHER_VERSION").ok().filter(|v| update::test_aids() && update::safe_component(v)).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+        std::env::var("NVF_LAUNCHER_VERSION").ok().filter(|v| update::test_aids() && update::safe_component(v)).unwrap_or_else(|| crate::fork::BUILD.to_string())
     })
 }
 
@@ -181,6 +182,46 @@ struct NewestSave {
     shot: Option<Arc<[u8]>>,
 }
 
+mod dash;
+
+/// Which controller drives the launcher.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PadPick {
+    Any,
+    /// XInput's slot, 0 to 3.
+    Slot(u32),
+    /// Mouse and keyboard only.
+    Off,
+}
+
+impl PadPick {
+    fn read(s: &str) -> PadPick {
+        match s.trim() {
+            "off" => PadPick::Off,
+            n => n.parse::<u32>().ok().filter(|n| (1..=4).contains(n)).map_or(PadPick::Any, |n| PadPick::Slot(n - 1)),
+        }
+    }
+
+    fn stored(self) -> String {
+        match self {
+            PadPick::Any => "auto".into(),
+            PadPick::Slot(s) => (s + 1).to_string(),
+            PadPick::Off => "off".into(),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            PadPick::Any => "Any controller".into(),
+            PadPick::Slot(s) => format!("Controller {}", s + 1),
+            PadPick::Off => "Mouse and keyboard only".into(),
+        }
+    }
+}
+
+/// A row of the Settings page, and why it is greyed if it is.
+type Tile = (Row, Option<String>);
+
 pub struct App {
     page: Page,
     code_mods: crate::codemods::view::Browser,
@@ -193,6 +234,8 @@ pub struct App {
     tabs: Vec<String>,
     tab_labels: Vec<String>,
     tab: usize,
+    /// The Settings page's search box: rows of every tab that hold it. Empty: the open tab.
+    find: String,
     /// The Game folder page's NVForever.ini keys as edited ([`IniForm`]).
     ini: IniForm,
     /// `[Launcher] Scanlines`: the terminal themes' scanlines (docs/design/launcher-themes.md).
@@ -202,18 +245,43 @@ pub struct App {
     theme_applied: u64,
     /// The player's themes, the dropdown's state and the theme editor (src/app/themes.rs).
     themes: themes::Themes,
+    pictures: pictures::Pictures,
     words: HashMap<&'static str, &'static [&'static str]>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     stored: BTreeMap<String, String>,
     edits: BTreeMap<String, String>,
     // Game folder.
     game_edit: String,
+    /// The Game folder page's Mod Organizer 2 instance box and profile (`[Launcher]` `Mo2Instance`, `Mo2Profile`).
+    mo2_edit: String,
+    mo2_profile: String,
+    /// "Find my modlists": the search running, and what the last one found.
+    mo2_scan: Option<std::sync::mpsc::Receiver<Vec<launch::Mo2Check>>>,
+    mo2_found: Option<Vec<launch::Mo2Check>>,
+    /// The controller (src/pad.rs): whether one is connected, and when to look again.
+    pad: crate::pad::Pad,
+    pad_on: bool,
+    pad_look: f64,
+    /// The controller warning the player closed (its text), not shown again.
+    pad_warning_closed: Option<String>,
+    /// Full screen (F11, the top bar's button, the pad's View), kept as `[Launcher]` `FullScreen`.
+    full: bool,
+    /// The kept choice, applied on the first frame.
+    full_at_start: bool,
+    /// The controller chosen in the top bar, kept as `[Launcher]` `Input`. The mouse and
+    /// keyboard work whatever it is.
+    input_pick: PadPick,
+    dash: dash::Dash,
     /// The start card's Custom… window, open while `Some`: the quest and film as typed there,
     /// put into the NVForever.ini card's start by its OK (#4288, #4313).
     start_custom: Option<crate::start::Fields>,
     // Mods.
     mods: Option<plugins::PluginList>,
     mods_dirty: bool,
+    /// The Mods page's Mod Organizer 2 view: the search text and whether it lists plugins (else mods).
+    mo2_filter: String,
+    mo2_plugins: bool,
+    /// The row being dragged on the Mods page.
     /// The row being dragged in the load order.
     mods_drag: Option<usize>,
     /// How many load-order backups to keep. The cap, not how many exist now.
@@ -500,6 +568,8 @@ pub struct App {
     /// Test aid: `NVF_LAUNCHER_SHOT=<file.png>[;page]` saves the window once the news has
     /// settled and closes (`NVF_LAUNCHER_PAGE`: home, settings, mods, game, coop, benchmark).
     shot: Option<(PathBuf, u32)>,
+    /// Frames the shot waited for a background picture.
+    shot_wait: u32,
 }
 
 /// One press of the Benchmark page's Run: what every run of it starts with, its runs and the
@@ -894,18 +964,34 @@ impl App {
             tab_labels: menu.tabs.iter().map(|(_, l)| l.clone()).collect(),
             rows: menu.rows,
             tab: 0,
+            find: String::new(),
             ini: IniForm::default(),
             scanlines: theme::Scanlines::Strong,
             theme_applied: u64::MAX,
             themes: themes::Themes::default(),
+            pictures: pictures::Pictures::default(),
             words: catalog::step_words(),
             lists: catalog::list_choices(),
             stored: BTreeMap::new(),
             edits: BTreeMap::new(),
             game_edit: String::new(),
+            mo2_edit: String::new(),
+            mo2_profile: String::new(),
+            mo2_scan: None,
+            mo2_found: None,
+            pad: Default::default(),
+            pad_on: false,
+            pad_look: 0.0,
+            pad_warning_closed: None,
+            full: false,
+            full_at_start: false,
+            input_pick: PadPick::Any,
+            dash: Default::default(),
             start_custom: None,
             mods: None,
             mods_dirty: false,
+            mo2_filter: String::new(),
+            mo2_plugins: false,
             mods_drag: None,
             backup_max,
             backup_cut: None,
@@ -1055,6 +1141,7 @@ impl App {
             bench_upload: false,
             bench_uploads: HashMap::new(),
             shot: std::env::var_os("NVF_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
+            shot_wait: 0,
         };
         app.page = match std::env::var("NVF_LAUNCHER_PAGE").as_deref() {
             Ok("settings") => Page::Settings,
@@ -1078,6 +1165,11 @@ impl App {
                 app.tab = app.tabs.iter().position(|t| t == "Graphics").unwrap_or(0);
                 Page::Settings
             }
+            // Test aid: `dash:<blade>`: the dashboard, in a window.
+            Ok(p) if p.starts_with("dash:") => {
+                app.dash.open_at(&p["dash:".len()..]);
+                Page::Home
+            }
             // `settings:<tab>`: that tab of the Settings page.
             Ok(p) if p.starts_with("settings:") => {
                 let tab = &p["settings:".len()..];
@@ -1088,6 +1180,8 @@ impl App {
         };
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
+        app.input_pick = ini_get(&app.ini_text, LAUNCHER, "Input").map_or(PadPick::Any, |s| PadPick::read(&s));
+        app.full_at_start = ini_get(&app.ini_text, LAUNCHER, "FullScreen").is_some_and(|s| s == "1");
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
         app.recover_installs();
@@ -1192,6 +1286,8 @@ impl App {
         self.tab = on.and_then(|on| self.tabs.iter().position(|t| *t == on)).unwrap_or(0);
         self.game_edit = Config::from_ini(&self.ini_text).game_dir.map(|p| p.display().to_string()).unwrap_or_default();
         self.ini = IniForm::read(&self.ini_text);
+        self.mo2_edit = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").unwrap_or_default();
+        self.mo2_profile = ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").unwrap_or_default();
         self.resolve_theme();
         self.scanlines = theme::Scanlines::from_ini(ini_get(&self.ini_text, LAUNCHER, "Scanlines").as_deref());
         // None set: the box starts on Steam's usual folder when the game is there; it is
@@ -1220,9 +1316,107 @@ impl App {
         launch::game_from_ini(&self.ini_text)
     }
 
-    /// Whether the game would find its folder when started now ([`launch::folder_known`]).
+    /// Whether the game would find its folder when started now ([`launch::folder_known`]),
+    /// or plays through a saved Mod Organizer 2 instance that checks out.
     fn folder_known(&self) -> bool {
-        launch::folder_known(self.game().is_some(), fnv_install::mo2::usvfs_loaded(), std::env::var_os("NVFOREVER_DATA").as_deref())
+        self.saved_mo2().is_some() || launch::folder_known(self.game().is_some(), fnv_install::mo2::usvfs_loaded(), std::env::var_os("NVFOREVER_DATA").as_deref())
+    }
+
+    /// The saved Mod Organizer 2 instance and its check, when one is saved and checks out.
+    fn saved_mo2(&self) -> Option<(PathBuf, launch::Mo2Check)> {
+        let dir = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").filter(|s| !s.trim().is_empty())?;
+        let profile = ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").unwrap_or_default();
+        let dir = PathBuf::from(dir.trim());
+        launch::check_mo2(&dir, &profile).ok().map(|c| (dir, c))
+    }
+
+    /// The Game folder page's Mod Organizer 2 card: pick the instance folder (browse, or find
+    /// the one this PC uses), choose a profile from its list, see in plain words what NVForever
+    /// will use, and save or clear it. Saved, Play starts the game through that profile.
+    fn mo2_card(&mut self, ui: &mut egui::Ui) {
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Playing a modlist (Nuclear Sunset, Tale of Two Wastelands, …)? Do these three steps; you do not need to start MO2, and NVForever only reads it.").small().color(theme::p().weak));
+            ui.add_space(4.0);
+            if let Some(found) = self.mo2_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                self.mo2_scan = None;
+                self.mo2_found = Some(found);
+            }
+            ui.label(RichText::new("1. Pick your modlist").strong());
+            ui.horizontal(|ui| {
+                if self.mo2_scan.is_some() {
+                    ui.add(egui::Spinner::new());
+                    ui.label("Looking on your drives…");
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                } else if ui.add(gold_button("Find my modlists", self.mo2_edit.trim().is_empty())).clicked() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(launch::find_modlists());
+                    });
+                    self.mo2_scan = Some(rx);
+                }
+                ui.label(RichText::new("or pick the folder yourself (the one with ModOrganizer.exe):").small().color(theme::p().weak));
+            });
+            if let Some(found) = self.mo2_found.clone() {
+                if found.is_empty() {
+                    ui.label(RichText::new("None found. Use Browse… and pick the folder that holds ModOrganizer.exe.").color(theme::p().bad));
+                }
+                for c in found {
+                    let name = c.instance.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let on = c.instance.display().to_string() == self.mo2_edit.trim();
+                    if ui.selectable_label(on, format!("{name}   ({})", c.instance.display())).clicked() {
+                        self.mo2_edit = c.instance.display().to_string();
+                        self.mo2_profile = c.profile.clone();
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("Mod Organizer 2 folder").desired_width(ui.available_width() - 260.0));
+                if cfg!(windows) && ui.button("Browse…").clicked() {
+                    if let Some(d) = pick_folder("Your Mod Organizer 2 folder (the one holding ModOrganizer.exe)") {
+                        self.mo2_edit = d.display().to_string();
+                    }
+                }
+            });
+            let dir = self.mo2_edit.trim().to_string();
+            if dir.is_empty() {
+                ui.label(RichText::new("Not set: Play uses the game folder above.").small().color(theme::p().weak));
+                return;
+            }
+            match launch::check_mo2(std::path::Path::new(&dir), &self.mo2_profile) {
+                Ok(c) => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("2. Choose the profile you play").strong());
+                        egui::ComboBox::from_id_salt("mo2-profile").selected_text(c.profile.clone()).show_ui(ui, |ui| {
+                            for p in &c.profiles {
+                                if ui.selectable_label(*p == c.profile, p).clicked() {
+                                    self.mo2_profile = p.clone();
+                                }
+                            }
+                        });
+                    });
+                    ui.label(RichText::new(format!("{} plugins enabled; the game itself from {}.", c.plugins, c.game.display())).color(theme::p().good));
+                    ui.horizontal(|ui| {
+                        let saved = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").is_some_and(|s| s == dir) && ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").is_some_and(|s| s == c.profile);
+                        ui.label(RichText::new("3.").strong());
+                        if saved {
+                            ui.label(RichText::new("Done: Play uses this modlist.").color(theme::p().good));
+                        } else if ui.add(gold_button("Use this modlist", true)).clicked() {
+                            let (dir, profile) = (dir.clone(), c.profile.clone());
+                            let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", &dir), LAUNCHER, "Mo2Profile", &profile));
+                            self.after_write(r, Some("Saved: Play starts the game through this Mod Organizer 2 profile."));
+                        }
+                        if ui.button("Clear").on_hover_text("Play the game folder above again, without Mod Organizer 2.").clicked() {
+                            let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", ""), LAUNCHER, "Mo2Profile", ""));
+                            self.after_write(r, Some("Mod Organizer 2 cleared."));
+                        }
+                    });
+                }
+                Err(e) => {
+                    ui.label(RichText::new(e).color(theme::p().bad));
+                }
+            }
+        });
     }
 
     fn write_ini(&self, edit: impl FnOnce(String) -> String) -> Result<(), String> {
@@ -1416,9 +1610,13 @@ impl App {
             return;
         }
         let Some(exe) = self.ready_to_start(false) else { return };
+        // Nuclear Sunset fork: a saved Mod Organizer 2 profile plays through MO2's own mods;
+        // the launcher's mods folder is for play without it.
+        let extra = self.saved_mo2().map(|(dir, c)| launch::mo2_args(&dir, &c)).unwrap_or_default();
         // Last, once the game folder and program are known and the lists are stored: ask
-        // before a start the game would make without some plugins (their masters).
-        if !std::mem::take(&mut self.masters_waved) {
+        // before a start the game would make without some plugins (their masters). MO2's own
+        // order is not this launcher's list, so it is not asked about then.
+        if !std::mem::take(&mut self.masters_waved) && extra.is_empty() {
             if self.mod_rows.is_empty() && self.data_plugins.is_empty() {
                 self.master_checks_from_disk();
             } else {
@@ -1429,10 +1627,15 @@ impl App {
                 return;
             }
         }
-        let layers = self.home.as_ref().map(|h| plugins::mod_content_layers(&h.mods())).unwrap_or_default();
-        match launch::spawn(&exe, &start, &layers) {
+        let layers = if extra.is_empty() { self.home.as_ref().map(|h| plugins::mod_content_layers(&h.mods())).unwrap_or_default() } else { Vec::new() };
+        match launch::spawn_with(&exe, &start, &extra, &layers) {
             Ok(c) => {
                 self.child = Some(c);
+                // The game started: a picture decode cut short from here on is not the picture's
+                // fault (docs/design/install-layout.md, picture-loading).
+                if let Some(h) = &self.home {
+                    crate::picture_loader::clear_marker(&h.root);
+                }
                 self.message = Some((STARTING.into(), false));
                 if self.launcher_flag("CloseOnPlay", false) {
                     self.close_self(ctx, "The game started, and \"Close the launcher when the game starts\" is on.", false);
@@ -1766,13 +1969,52 @@ fn bench_scenes_line(ttw: bool) -> String {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.read_pad(ctx, input);
+    }
+
+    /// A decode cut short by closing is not a crash: the background picture's marker goes.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(h) = &self.home {
+            crate::picture_loader::clear_marker(&h.root);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // A controller problem the player can fix (Light, 2026-12-12), until closed.
+        let now = ui.ctx().input(|i| i.time);
+        let warning = if crate::pad::hidden_by_ds4windows() {
+            Some("PS4 pad hidden by DS4Windows: close DS4Windows or turn off Hide DS4 Controller (or whitelist the launcher and nvforever.exe in HidHide)".to_string())
+        } else {
+            self.pad.stuck(now).map(|b| format!("Controller input looks stuck: {} held with no change for {:.0} s", crate::pad::names(b), crate::pad::STUCK_AFTER))
+        };
+        if let Some(text) = warning.filter(|t| self.pad_warning_closed.as_ref() != Some(t)) {
+            egui::Panel::bottom("pad-warning").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.small_button("×").on_hover_text("Close").clicked() {
+                        self.pad_warning_closed = Some(text.clone());
+                    }
+                    ui.label(RichText::new(&text).small().color(theme::p().weak));
+                });
+            });
+        }
+        if self.pad_on && !((self.full && !self.dash.off) || self.dash.forced) {
+            egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
+                ui.label(RichText::new("Controller: press any button for the controller dashboard").small().color(theme::p().weak));
+            });
+        }
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
-            _ => "NVForever Launcher".into(),
+            _ => crate::fork::NAME.into(),
         };
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         let ctx = &ui.ctx().clone();
+        if std::mem::take(&mut self.full_at_start) {
+            self.set_full(ctx, true);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.set_full(ctx, !self.full);
+        }
         if self.theme_applied != theme::revision() {
             theme::apply(ctx);
             self.theme_applied = theme::revision();
@@ -1780,6 +2022,7 @@ impl eframe::App for App {
         if theme::p().scanlines {
             theme::scanlines(ctx, self.scanlines);
         }
+        self.background_picture(ctx);
         self.poll_news();
         self.poll_keeps(ctx);
         self.poll_install(ctx);
@@ -1811,6 +2054,11 @@ impl eframe::App for App {
         } else if running {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        if (self.full && !self.dash.off) || self.dash.forced {
+            self.dashboard(ui, running);
+            self.test_shot(ctx);
+            return;
+        }
         self.top_bar(ui);
         self.bottom_bar(ui, ctx, running);
         self.nav(ui);
@@ -1825,7 +2073,7 @@ impl eframe::App for App {
         self.theme_editor_window(ctx);
         self.theme_popup_window(ctx);
         self.take_dropped(ctx);
-        egui::CentralPanel::default().frame(Frame::new().fill(theme::p().bg).inner_margin(Margin::symmetric(16, 8))).show(ui, |ui| match self.page {
+        egui::CentralPanel::default().frame(Frame::new().fill(theme::clear(theme::p().bg)).inner_margin(Margin::symmetric(16, 8))).show(ui, |ui| theme::backed(ui, theme::p().bg, |ui| match self.page {
             Page::Home => self.home_page(ui),
             Page::Settings => self.settings_page(ui),
             Page::Mods => self.mods_page(ui),
@@ -1845,7 +2093,7 @@ impl eframe::App for App {
                     self.benchmark_page(ui);
                 });
             }
-        });
+        }));
         self.separator_window(ctx);
         self.quick_window(ctx);
         self.manual_window(ctx);
@@ -1922,8 +2170,16 @@ fn take_links(ctx: &egui::Context) -> Vec<String> {
 
 impl App {
     fn test_shot(&mut self, ctx: &egui::Context) {
+        let loading = self.pictures.loading();
         let Some((path, frames)) = &mut self.shot else { return };
-        if self.news_rx.is_none() {
+        // A background picture must be drawn before the shot; one that never loads fails it.
+        if loading {
+            self.shot_wait += 1;
+            if self.shot_wait > 1200 {
+                eprintln!("launcher: screenshot {}: the background picture did not load", path.display());
+                std::process::exit(3);
+            }
+        } else if self.news_rx.is_none() {
             *frames += 1;
         }
         if *frames == 20 {
@@ -1947,12 +2203,12 @@ impl App {
 
 impl App {
     fn top_bar(&mut self, root: &mut egui::Ui) {
-        egui::Panel::top("top").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(16, 8)).stroke(Stroke::new(1.0, theme::p().line))).show(root, |ui| {
+        egui::Panel::top("top").frame(Frame::new().fill(theme::clear(theme::p().panel)).inner_margin(Margin::symmetric(16, 8)).stroke(Stroke::new(1.0, theme::p().line))).show(root, |ui| theme::backed(ui, theme::p().panel, |ui| {
             ui.horizontal(|ui| {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(44.0)));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(theme::p().accent_text));
+                    ui.label(RichText::new(crate::fork::NAME).font(crate::fonts::title(22.0)).color(theme::p().accent_text));
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Launcher").small().color(theme::p().weak));
                         self.theme_picker(ui);
@@ -1965,6 +2221,26 @@ impl App {
                             launch::open_folder(&h.root);
                         }
                     }
+                    let mut pick = self.input_pick;
+                    egui::ComboBox::from_id_salt("input-device").selected_text(pick.label()).show_ui(ui, |ui| {
+                        // Looked up only while the list is open.
+                        let was = pick;
+                        let slots = (0..4).filter(move |s| crate::pad::read(Some(*s)).is_some() || was == PadPick::Slot(*s)).map(PadPick::Slot);
+                        for p in std::iter::once(PadPick::Any).chain(slots).chain([PadPick::Off]) {
+                            ui.selectable_value(&mut pick, p, p.label());
+                        }
+                    });
+                    ui.label(RichText::new("Input").small().color(theme::p().weak)).on_hover_text("The mouse and keyboard always work.");
+                    if pick != self.input_pick {
+                        self.input_pick = pick;
+                        self.pad_on = false;
+                        self.pad_look = 0.0;
+                        self.set_launcher_key("Input", &pick.stored());
+                    }
+                    if ui.button(if self.full { "Exit full screen" } else { "Full screen" }).on_hover_text("F11, or View on a controller").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.set_full(&ctx, !self.full);
+                    }
                     if let Some(l) = &self.latest {
                         let b = egui::Button::new(RichText::new(format!("Update to v{}", l.version)).strong().color(theme::p().on_gold)).fill(theme::p().gold);
                         if ui.add(b).on_hover_text(format!("v{} is out (this is v{})", l.version, version())).clicked() {
@@ -1973,7 +2249,7 @@ impl App {
                     }
                 });
             });
-        });
+        }));
     }
 
     /// Writes one theme key without [`App::after_write`]'s reload, which would drop the
@@ -2011,8 +2287,67 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
 
+    /// Fill the screen, drawn larger so it reads from further off; or go back to the window.
+    fn set_full(&mut self, ctx: &egui::Context, on: bool) {
+        let height = ctx.input(|i| i.viewport().monitor_size).map_or(0.0, |s| s.y * ctx.zoom_factor());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        ctx.set_zoom_factor(if on { (height / 760.0).clamp(1.0, 1.8) } else { 1.0 });
+        // Full screen chosen again shows the dashboard again.
+        self.dash.off = false;
+        if self.full != on {
+            self.full = on;
+            self.set_launcher_key("FullScreen", if on { "1" } else { "0" });
+        }
+    }
+
+    /// The controller as keys, only while this window has the focus and no game runs from it
+    /// (a pad playing the game must not click here).
+    fn read_pad(&mut self, ctx: &egui::Context, input: &egui::RawInput) {
+        use crate::pad;
+        let now = ctx.input(|i| i.time);
+        let slot = match self.input_pick {
+            PadPick::Off => {
+                self.pad_on = false;
+                return;
+            }
+            PadPick::Any => None,
+            PadPick::Slot(s) => Some(s),
+        };
+        // With no pad, look once a second: asking an empty XInput slot is slow.
+        if !self.pad_on && now < self.pad_look {
+            return;
+        }
+        let down = pad::read(slot);
+        self.pad_on = down.is_some();
+        let Some(down) = down else {
+            self.pad_look = now + 1.0;
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            return;
+        };
+        if !input.focused || self.running() {
+            self.pad.hold(down);
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        let hit = self.pad.pressed(down, now);
+        if hit == 0 {
+            return;
+        }
+        if hit & pad::VIEW != 0 {
+            self.dash.forced = false;
+            self.set_full(ctx, !self.full);
+        } else if (self.full && !self.dash.off) || self.dash.forced {
+            self.dash.hits |= hit;
+        } else {
+            // The first press on the desktop pages opens the dashboard.
+            self.dash.off = false;
+            self.dash.forced = true;
+        }
+    }
+
     fn nav(&mut self, root: &mut egui::Ui) {
-        egui::Panel::left("nav").exact_size(210.0).resizable(false).frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::same(12))).show(root, |ui| {
+        egui::Panel::left("nav").exact_size(210.0).resizable(false).frame(Frame::new().fill(theme::clear(theme::p().panel)).inner_margin(Margin::same(12))).show(root, |ui| theme::backed(ui, theme::p().panel, |ui| {
             egui::ScrollArea::vertical().id_salt("nav").auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(4.0);
             for (page, name) in nav_pages(code_mods_tab_enabled()) {
@@ -2042,13 +2377,13 @@ impl App {
                 launch::open_url(REPO);
             }
             });
-        });
+        }));
     }
 
     fn bottom_bar(&mut self, root: &mut egui::Ui, ctx: &egui::Context, running: bool) {
         let pad_y: i8 = 4;
         let h = self.bar_h.clamp(48.0, 160.0);
-        egui::Panel::bottom("bottom").exact_size(h).resizable(false).frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, pad_y)).stroke(Stroke::new(1.0, theme::p().line))).show(root, |ui| {
+        egui::Panel::bottom("bottom").exact_size(h).resizable(false).frame(Frame::new().fill(theme::clear(theme::p().panel)).inner_margin(Margin::symmetric(12, pad_y)).stroke(Stroke::new(1.0, theme::p().line))).show(root, |ui| theme::backed(ui, theme::p().panel, |ui| {
             // The top edge resizes the bar. There is no drawn grip; the buttons fill the rest.
             let (grip, grip_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::drag());
             if grip_resp.hovered() || grip_resp.dragged() {
@@ -2082,6 +2417,18 @@ impl App {
                             if ui.button("Explorer (free camera)").clicked() {
                                 self.start(ctx, Start::Explorer);
                                 ui.close();
+                            }
+                            // The test room (nvf-play `test_room`): the newest save, then the
+                            // church with the load order's items [design: Light, 2026-12-04].
+                            if let Some(s) = self.newest.clone() {
+                                if ui.button("Open test room (modded)").on_hover_text("Loads your newest save, then goes to the test church (if your mods have it) with every item laid out").clicked() {
+                                    self.start(ctx, Start::TestRoom(s.path.clone()));
+                                    ui.close();
+                                }
+                                if ui.button("Open test room (New Vegas)").on_hover_text("The same, in New Vegas's own room").clicked() {
+                                    self.start(ctx, Start::VegasRoom(s.path));
+                                    ui.close();
+                                }
                             }
                             ui.separator();
                             let mut close = self.launcher_flag("CloseOnPlay", false);
@@ -2126,11 +2473,11 @@ impl App {
                     }
                 });
             });
-        });
+        }));
     }
 }
 
-const REPO: &str = "https://github.com/LootJunkieAzza/NVForever";
+const REPO: &str = crate::fork::REPO;
 
 /// A drop that did not come with a real path (the name only). The bytes are written
 /// aside and installed from there, so a name alone never becomes an empty mod folder.
@@ -2738,6 +3085,9 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
     let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
     let ink = if primary { theme::p().on_gold } else { theme::p().text };
     let p = ui.painter();
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(2.0), CornerRadius::same(theme::p().radius(6)), Stroke::new(2.0, theme::p().text), egui::StrokeKind::Outside);
+    }
     p.rect(rect, CornerRadius::same(theme::p().radius(4)), fill, Stroke::new(1.0, if primary { theme::p().gold } else { theme::p().line }), egui::StrokeKind::Inside);
     let pad_x = (height * 0.14).clamp(6.0, 18.0);
     let icon = (height * 0.15).clamp(5.0, 13.0);
@@ -2798,6 +3148,9 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     p.rect_filled(rect, CornerRadius::same(theme::p().radius(11)), bg);
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
     p.circle_filled(egui::pos2(x, rect.center().y), 8.0, theme::p().text);
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(3.0), CornerRadius::same(theme::p().radius(14)), Stroke::new(2.0, theme::p().text), egui::StrokeKind::Outside);
+    }
     resp
 }
 
@@ -2819,7 +3172,24 @@ fn menu_fits(kind: &menu::Kind, v: &str) -> bool {
     match kind {
         menu::Kind::Switch => matches!(v.trim(), "0" | "1"),
         menu::Kind::Slider { .. } => v.trim().parse::<f32>().is_ok(),
-        menu::Kind::List { choices } => choices.iter().any(|c| c.name == v),
+        menu::Kind::List { choices } => list_choice(choices, v).is_some(),
+    }
+}
+
+/// A list row's choice for the INI's value `v`: by its name, any case, before a `;` (rows
+/// that keep more after their choice, HDR Output's `On;peak=600;paper=80`) [observed: the
+/// owner's NVForever.ini, 2026-11-27: the page showed that row as a text box]. Nuclear
+/// Sunset fork.
+fn list_choice<'a>(choices: &'a [menu::Choice], v: &str) -> Option<&'a menu::Choice> {
+    let head = v.split(';').next().unwrap_or(v).trim();
+    choices.iter().find(|c| c.name == head).or_else(|| choices.iter().find(|c| c.name.eq_ignore_ascii_case(head)))
+}
+
+/// `name` in place of `v`'s choice, keeping what `v` holds after its first `;`.
+fn with_list_choice(v: &str, name: &str) -> String {
+    match v.split_once(';') {
+        Some((_, rest)) => format!("{name};{rest}"),
+        None => name.to_string(),
     }
 }
 
@@ -2850,12 +3220,14 @@ fn menu_control(ui: &mut egui::Ui, key: &str, kind: &menu::Kind, v: &str, contro
             ui.add_sized([control_w, 20.0], s).changed().then(|| part_text(game_fit(f, *min, *step)))
         }
         menu::Kind::List { choices } => {
-            let shown = choices.iter().find(|c| c.name == v).map_or(v.to_string(), |c| c.label.clone());
+            let now = list_choice(choices, v);
+            let shown = now.map_or(v.to_string(), |c| c.label.clone());
             let mut picked = None;
             egui::ComboBox::from_id_salt(key).width(control_w - 8.0).selected_text(shown).show_ui(ui, |ui| {
                 for c in choices {
-                    if ui.selectable_label(c.name == v, &c.label).clicked() && c.name != v {
-                        picked = Some(c.name.clone());
+                    let on = now.is_some_and(|n| n.name == c.name);
+                    if ui.selectable_label(on, &c.label).clicked() && !on {
+                        picked = Some(with_list_choice(v, &c.name));
                     }
                 }
             });
@@ -2981,7 +3353,14 @@ impl App {
             ui.heading(theme::heading_text("Settings"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let dirty = !self.edits.is_empty();
-                if ui.add_enabled(dirty, gold_button("Save", dirty)).clicked() {
+                // Nuclear Sunset fork: while the game runs, its next settings write puts every
+                // row back as the game holds it (nvf-play settings.rs `store_now` writes all of
+                // them), so a Save here would be lost. Saved once the game has closed.
+                let game_on = self.running();
+                if game_on && dirty {
+                    ui.label(RichText::new("Close the game to save: it rewrites these when it saves its own").small().color(theme::p().gold));
+                }
+                if ui.add_enabled(dirty && !game_on, gold_button("Save", dirty)).clicked() {
                     let r = self.save_settings();
                     self.after_write(r, Some("Settings saved: the game uses them at its next start."));
                 }
@@ -2998,16 +3377,24 @@ impl App {
                 .small()
                 .color(theme::p().weak),
         );
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a setting, on any tab").desired_width(320.0));
+            if !self.find.is_empty() && ui.button("Clear").clicked() {
+                self.find.clear();
+            }
+        });
+        let find = self.find.trim().to_lowercase();
         ui.horizontal_wrapped(|ui| {
             for (i, t) in self.tab_labels.clone().iter().enumerate() {
-                let on = self.tab == i;
-                let b = egui::Button::new(RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).fill(if on { theme::p().gold } else { Color32::TRANSPARENT }).stroke(Stroke::NONE);
+                let on = find.is_empty() && self.tab == i;
+                let b = egui::Button::new(RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).fill(if on { theme::p().gold } else { theme::p().button }).min_size(Vec2::new(130.0, 34.0));
                 let r = ui.add(b);
                 if on {
                     theme::glow(ui.painter(), r.rect);
                 }
                 if r.clicked() {
                     self.tab = i;
+                    self.find.clear();
                 }
             }
         });
@@ -3016,15 +3403,22 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(tab) = tab {
-                if tab == "Graphics" {
+                if tab == "Graphics" && find.is_empty() {
                     self.dlss_card(ui);
                     #[cfg(windows)]
                     self.ffx_card(ui);
                 }
                 // A row with no words built in (a Tweaks row before the game wrote its menu) only
                 // while the INI holds it.
-                let rows: Vec<Row> = self.rows.iter().filter(|r| r.tab == tab && (!r.unlisted || self.stored.contains_key(&r.key))).cloned().collect();
-                let mut heading: Option<Option<String>> = None;
+                let rows: Vec<Row> = self
+                    .rows
+                    .iter()
+                    .filter(|r| if find.is_empty() { r.tab == tab } else { [&r.label, &r.note, &r.key].iter().any(|s| s.to_lowercase().contains(&find)) })
+                    .filter(|r| !r.unlisted || self.stored.contains_key(&r.key))
+                    .cloned()
+                    .collect();
+                // The tiles, in their groups: one grid under each heading.
+                let mut groups: Vec<(Option<String>, Vec<Tile>)> = Vec::new();
                 for r in rows {
                     // The game's rules: hidden while the row it goes with is not on its
                     // choice, greyed (with the game's reason) while a row it needs is off.
@@ -3039,14 +3433,33 @@ impl App {
                             continue;
                         }
                     }
-                    if heading.as_ref() != Some(&r.heading) {
-                        if let Some(h) = &r.heading {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(h.to_uppercase()).small().strong().color(theme::p().gold_text));
-                        }
-                        heading = Some(r.heading.clone());
+                    // A search shows rows of several tabs: each heading says which.
+                    let heading = match (find.is_empty(), &r.heading) {
+                        (true, h) => h.clone(),
+                        (false, Some(h)) => Some(format!("{} › {h}", r.tab)),
+                        (false, None) => Some(r.tab.clone()),
+                    };
+                    match groups.last_mut() {
+                        Some((h, g)) if *h == heading => g.push((r, greyed)),
+                        _ => groups.push((heading, vec![(r, greyed)])),
                     }
-                    self.setting_row(ui, &r.key, &r.label, &r.note, r.kind.as_ref(), greyed.as_deref());
+                }
+                if groups.is_empty() {
+                    ui.label(RichText::new("No setting holds those words.").color(theme::p().weak));
+                }
+                let columns = ((ui.available_width() / 360.0) as usize).clamp(1, 4);
+                for (heading, group) in groups {
+                    if let Some(h) = &heading {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(h.to_uppercase()).small().strong().color(theme::p().gold_text));
+                    }
+                    for line in group.chunks(columns) {
+                        ui.columns(columns, |cells| {
+                            for (cell, (r, greyed)) in cells.iter_mut().zip(line) {
+                                self.setting_row(cell, &r.key, &r.label, &r.note, r.kind.as_ref(), greyed.as_deref());
+                            }
+                        });
+                    }
                 }
             }
         });
@@ -3207,18 +3620,27 @@ impl App {
     fn setting_row(&mut self, ui: &mut egui::Ui, key: &str, label: &str, note: &str, kind: Option<&menu::Kind>, greyed: Option<&str>) {
         let stored = self.stored.get(key).cloned();
         let value = self.edits.get(key).cloned().or_else(|| stored.clone());
-        Frame::new().fill(theme::p().card).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        Frame::new().fill(theme::p().card).stroke(Stroke::new(1.0, theme::p().line)).corner_radius(theme::p().radius(6)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            // A tile (the Settings page's grid) stacks the words over the control; a wide
+            // place keeps them side by side.
+            let tile = ui.available_width() < 640.0;
+            let layout = if tile { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) };
+            let size = Vec2::new(ui.available_width(), if tile { 110.0 } else { 0.0 });
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                if tile {
+                    ui.set_min_height(110.0);
+                }
                 // Greyed as the game greys it: shown, its value kept, not changed here.
                 if greyed.is_some() {
                     ui.disable();
                 }
-                let control_w = 260.0;
                 // Resolution's two lists carry their names to the left: room for them.
-                let column_w = if key == "resolution" { control_w + 90.0 } else { control_w };
+                let names_w = if key == "resolution" { 90.0 } else { 0.0 };
+                let control_w = if tile { (ui.available_width() - names_w - 8.0).clamp(120.0, 260.0) } else { 260.0 };
+                let column_w = control_w + names_w;
                 ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - column_w - 16.0).max(200.0));
+                    ui.set_width(if tile { ui.available_width() } else { (ui.available_width() - column_w - 16.0).max(200.0) });
                     let changed = self.edits.contains_key(key);
                     ui.label(RichText::new(if changed { format!("{label}  •") } else { label.to_string() }).strong().color(if changed { theme::p().gold } else { theme::p().text }));
                     if !note.is_empty() {
@@ -3228,7 +3650,8 @@ impl App {
                         ui.label(RichText::new(format!("Greyed out: {why}")).small().color(theme::p().weak));
                     }
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let room = Vec2::new(ui.available_width(), if tile { 26.0 } else { ui.available_height() });
+                ui.allocate_ui_with_layout(room, Layout::right_to_left(Align::Center), |ui| {
                     if key == "reports-delete" {
                         self.reports_control(ui);
                         return;
@@ -3904,6 +4327,95 @@ impl App {
         self.clashes = clash_notes(&rows, &self.folder_files);
     }
 
+    /// The Mods page for a Mod Organizer 2 profile: its mods (modlist.txt, MO2's priority
+    /// order, separators as headings) or its plugins (plugins.txt, load order), with a search
+    /// box. Read only: MO2 owns the order, so it is changed there [design].
+    fn mo2_mods_page(&mut self, ui: &mut egui::Ui, dir: &std::path::Path, check: &launch::Mo2Check) {
+        let layout = fnv_install::mo2::Layout::open(&check.instance, Some(&check.profile)).ok();
+        ui.horizontal(|ui| {
+            ui.heading("Mods");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(l) = &layout {
+                    if ui.button("Open profile folder").clicked() {
+                        launch::open_folder(&l.profile);
+                    }
+                    if ui.button("Open mods folder").clicked() {
+                        launch::open_folder(&l.mods);
+                    }
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!(
+                "From Mod Organizer 2, profile \"{}\" ({}). NVForever plays these as MO2 orders them and never changes them: reorder or switch mods in MO2, then come back. Change the profile on the Game folder page.",
+                check.profile,
+                dir.display()
+            ))
+            .small()
+            .color(theme::p().weak),
+        );
+        ui.separator();
+        let Some(layout) = layout else {
+            ui.label(RichText::new("This profile could not be read.").color(theme::p().bad));
+            return;
+        };
+        // Mods: modlist.txt lists the highest priority first; `+` on, `-` off, `*` unmanaged
+        // (the game's own files), and names ending `_separator` are MO2's headings
+        // [documented: MO2 modlist.txt].
+        let modlist = std::fs::read_to_string(layout.profile.join("modlist.txt")).unwrap_or_default();
+        let mods: Vec<(char, String)> = modlist
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_end();
+                let c = l.chars().next()?;
+                matches!(c, '+' | '-' | '*').then(|| (c, l[1..].to_string()))
+            })
+            .collect();
+        let plugins = layout.profile_plugins().unwrap_or_default();
+        let enabled = mods.iter().filter(|(c, n)| *c == '+' && !n.ends_with("_separator")).count();
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!self.mo2_plugins, format!("Mods ({enabled} on of {})", mods.iter().filter(|(_, n)| !n.ends_with("_separator")).count())).clicked() {
+                self.mo2_plugins = false;
+            }
+            if ui.selectable_label(self.mo2_plugins, format!("Plugins ({})", plugins.len())).clicked() {
+                self.mo2_plugins = true;
+            }
+            ui.add_space(12.0);
+            ui.add(egui::TextEdit::singleline(&mut self.mo2_filter).hint_text("Search").desired_width(220.0));
+        });
+        let filter = self.mo2_filter.trim().to_ascii_lowercase();
+        let shown = |name: &str| filter.is_empty() || name.to_ascii_lowercase().contains(&filter);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            if self.mo2_plugins {
+                for (i, p) in plugins.iter().enumerate().filter(|(_, p)| shown(p)) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{i:>3}")).monospace().color(theme::p().weak));
+                        ui.label(p.as_str());
+                    });
+                }
+            } else {
+                // Lowest priority at the bottom of modlist.txt: shown top to bottom as MO2's
+                // left pane shows it, lowest first.
+                for (c, name) in mods.iter().rev().filter(|(_, n)| shown(n)) {
+                    if let Some(heading) = name.strip_suffix("_separator") {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(heading.to_uppercase()).small().strong().color(theme::p().gold_text));
+                        continue;
+                    }
+                    let (mark, colour) = match c {
+                        '+' => ("on ", theme::p().good),
+                        '-' => ("off", theme::p().weak),
+                        _ => ("game", theme::p().weak),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(mark).monospace().color(colour));
+                        ui.label(RichText::new(name.as_str()).color(if *c == '-' { theme::p().weak } else { ui.visuals().text_color() }));
+                    });
+                }
+            }
+        });
+    }
+
     /// What the plugin files of the check come from: the folder scan and the mod folders'
     /// order and on/off.
     fn master_files_fingerprint(&self) -> u64 {
@@ -3992,6 +4504,11 @@ impl App {
     }
 
     fn mods_page(&mut self, ui: &mut egui::Ui) {
+        // Playing through a Mod Organizer 2 profile: its mods and plugins, as MO2 has them.
+        if let Some((dir, check)) = self.saved_mo2() {
+            self.mo2_mods_page(ui, &dir, &check);
+            return;
+        }
         // While an install runs, the strip shows it and the rest of the page waits.
         self.install_strip(ui);
         let busy = self.install_running();
@@ -6922,8 +7439,29 @@ impl App {
             return;
         }
         let Some(home) = self.home.clone() else { return };
+        // Windows does not rename a folder whose files are open [hypothesis: the game holds
+        // mod files open while it runs]; refusing keeps a rename all-or-nothing.
+        if self.running() {
+            self.message = Some(("The game is running: rename the mod after it closes.".into(), true));
+            return;
+        }
         match Self::rename_mod_dir(&home.mods(), &from, &to) {
             Ok(()) => {
+                // Its note, install source and installer choices follow it. If they cannot,
+                // the folder gets its old name back, so nothing is split between two names.
+                let recycle = home.root.join("recycle");
+                if let Err(e) = crate::modlist::move_mod_meta(&home.root.join("mod-meta"), &recycle, &from, &to) {
+                    let back = Self::rename_mod_dir(&home.mods(), &to, &from);
+                    self.message = Some((
+                        match back {
+                            Ok(()) => format!("{from} was not renamed: its notes and install record could not move ({e})."),
+                            Err(b) => format!("{from} was renamed to {to}, but its notes and install record could not move ({e}), and the old name could not be put back ({b})."),
+                        },
+                        true,
+                    ));
+                    return;
+                }
+                let not_rewritten = self.rename_in_saved_lists(&home, &from, &to);
                 self.mod_rows[index].name = to.clone();
                 if self.plugin_only_folder.as_deref() == Some(from.as_str()) {
                     self.plugin_only_folder = Some(to.clone());
@@ -6940,13 +7478,49 @@ impl App {
                 let tags = if had_tags { self.write_mod_tags() } else { Ok(()) };
                 self.refresh_plugin_notes();
                 self.log_mod(&format!("renamed {from} to {to}"));
+                let lists = if not_rewritten.is_empty() { String::new() } else { format!(" These lists could not be fully updated and may still name {from} (fix them by hand or rename back): {}.", not_rewritten.join(", ")) };
                 match tags {
-                    Ok(()) => self.message = Some((format!("Renamed {from} to {to}."), false)),
-                    Err(e) => self.message = Some((format!("Renamed {from} to {to}, but its tags were not saved: {e}"), true)),
+                    Ok(()) if not_rewritten.is_empty() => self.message = Some((format!("Renamed {from} to {to}."), false)),
+                    Ok(()) => self.message = Some((format!("Renamed {from} to {to}.{lists}"), true)),
+                    Err(e) => self.message = Some((format!("Renamed {from} to {to}, but its tags were not saved: {e}.{lists}"), true)),
                 }
             }
             Err(e) => self.message = Some((e, true)),
         }
+    }
+
+    /// Writes the new name into every list kept on disk that names the old one: the home's
+    /// `mod-order.txt` and `mod-locks.txt`, and each launcher profile's `modlist.txt` and
+    /// `locks.txt` (an MO2 instance's profiles and the dated backups are left as they are).
+    /// Otherwise a list opened later would find no folder by the old name and drop the mod.
+    /// Returns the lists that could not be written. A list and its side file are two writes:
+    /// when one of them fails the pair is reported, whichever it was, and nothing is undone
+    /// (the folder and its `mod-meta` already carry the new name) [design].
+    fn rename_in_saved_lists(&self, home: &EngineHome, from: &str, to: &str) -> Vec<String> {
+        let mut failed = Vec::new();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+        let mut write_pair = |list: PathBuf, locks: PathBuf, rows: Vec<fnv_install::mod_order::ModLine>| {
+            if let Some((list_text, locks_text)) = crate::modlist::rename_in_list(rows, &read(&locks), from, to) {
+                let lock_write = if locks_text.is_empty() && !locks.exists() { Ok(()) } else { std::fs::write(&locks, locks_text) };
+                if std::fs::write(&list, list_text).is_err() || lock_write.is_err() {
+                    failed.push(list.display().to_string());
+                }
+            }
+        };
+        let order = home.root.join("mod-order.txt");
+        if order.is_file() {
+            write_pair(order.clone(), home.root.join(HOME_LOCKS), fnv_install::mod_order::read_mod_order(&read(&order)));
+        }
+        let profiles = home.root.join("profiles");
+        for entry in std::fs::read_dir(&profiles).into_iter().flatten().flatten() {
+            let dir = entry.path();
+            let list = dir.join("modlist.txt");
+            if !dir.is_dir() || !list.is_file() || !self.profile_owned(&dir) {
+                continue;
+            }
+            write_pair(list.clone(), dir.join(PROFILE_LOCKS), fnv_install::mod_order::read_modlist(&read(&list)));
+        }
+        failed
     }
 
     fn recycle_mod_at(&mut self, index: usize) {
@@ -8808,6 +9382,10 @@ impl App {
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
         ui.heading(theme::heading_text("Game folder"));
+        ui.label(RichText::new("MODDED (MOD ORGANIZER 2)").small().strong().color(theme::p().gold_text));
+        self.mo2_card(ui);
+        ui.add_space(12.0);
+        ui.label(RichText::new("WITHOUT A MODLIST").small().strong().color(theme::p().gold_text));
         ui.label(RichText::new("Your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(theme::p().weak));
         ui.add_space(8.0);
         card(ui, |ui| {
@@ -9299,6 +9877,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_list_row_with_more_after_its_choice_keeps_it() {
+        let c = |n: &str| menu::Choice { name: n.into(), label: n.into() };
+        let hdr = vec![c("Off"), c("On")];
+        assert_eq!(list_choice(&hdr, "On;peak=600;paper=80").map(|c| c.name.as_str()), Some("On"));
+        assert_eq!(list_choice(&hdr, "off").map(|c| c.name.as_str()), Some("Off"));
+        assert!(list_choice(&hdr, "Maybe").is_none());
+        assert!(menu_fits(&menu::Kind::List { choices: hdr }, "On;peak=600;paper=80"));
+        assert_eq!(with_list_choice("On;peak=600;paper=80", "Off"), "Off;peak=600;paper=80");
+        assert_eq!(with_list_choice("Quality", "Balanced"), "Balanced");
+    }
+
+
+    #[test]
+    fn a_rename_that_changes_only_the_case_is_refused() {
+        let t = std::env::temp_dir().join(format!("nvf-app-rename-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("Some Mod")).unwrap();
+        assert!(App::rename_mod_dir(&t, "Some Mod", "some mod").is_err());
+        assert!(t.join("Some Mod").is_dir());
+        // A real rename moves the folder.
+        App::rename_mod_dir(&t, "Some Mod", "Other Mod").unwrap();
+        assert!(t.join("Other Mod").is_dir() && !t.join("Some Mod").exists());
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
     fn mo2s_meta_ini_at_the_top_is_not_a_mod_file() {
         let t = std::env::temp_dir().join(format!("nvf-app-metaini-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
@@ -9766,6 +10370,31 @@ mod tests {
         assert!(rule_holds(&rule("frame-generation", &["DLSS"]), None, "dlss", "DLSS"));
         assert!(!rule_holds(&rule("upscaler", &["FSR 3.1", "DLSS"]), None, "Off", "Off"));
         assert!(rule_holds(&rule(nvf_settings_layout::DEVICE_ROW, &["Controller"]), None, "controller", "controller"));
+        // A switch on one of its choices, On or Off, as the game names them (#3009).
+        assert!(rule_holds(&rule("physical-pbr", &["Off"]), Some(&menu::Kind::Switch), "0", "0"));
+        assert!(!rule_holds(&rule("physical-pbr", &["Off"]), Some(&menu::Kind::Switch), "1", "1"));
+        assert!(rule_holds(&rule("physical-pbr", &["Off"]), None, "0", "0"));
+        assert!(!rule_holds(&rule("physical-pbr", &["Off"]), None, "1", "1"));
+        assert!(rule_holds(&rule("physical-pbr", &["On"]), None, "1", "1"));
+        // A built-in switch written by hand as the game also reads it (true/false, on/off,
+        // yes/no, any case): a switch all the same.
+        for on in ["true", "On", "yes"] {
+            assert!(!rule_holds(&rule("physical-pbr", &["Off"]), None, on, on), "{on}");
+            assert!(rule_holds(&rule("physical-pbr", &["On"]), None, on, on), "{on}");
+            assert!(rule_holds(&rule("glow", &[]), None, on, on), "{on}");
+        }
+        for off in ["false", "no", "FALSE"] {
+            assert!(rule_holds(&rule("physical-pbr", &["Off"]), None, off, off), "{off}");
+            assert!(!rule_holds(&rule("glow", &[]), None, off, off), "{off}");
+            assert!(!rule_holds(&rule("glow", &[]), Some(&menu::Kind::Switch), off, off), "{off}");
+        }
+        // The shared rules of #3009's rows under Physical lighting (built in, by the value): the
+        // lamp shadows greyed, the look not (it sets the bounce's gain there).
+        let live_under_physical = |key: &str| nvf_settings_layout::needs(key).into_iter().filter(|r| r.parent == "physical-pbr").all(|r| rule_holds(&menu::Rule::of(r, |w| w.to_string()), None, "1", "1"));
+        assert!(!live_under_physical("rt-lamp-shadows"), "greyed under Physical lighting");
+        let live_without_physical = |key: &str| nvf_settings_layout::needs(key).into_iter().filter(|r| r.parent == "physical-pbr").all(|r| rule_holds(&menu::Rule::of(r, |w| w.to_string()), None, "0", "0"));
+        assert!(live_without_physical("rt-lamp-shadows"), "live with Physical lighting off");
+        assert!(live_under_physical("rt-bounce-look"), "live under Physical lighting");
         // A switch on one of its choices, On or Off, as the INI keeps it (#5135).
         for kind in [Some(&menu::Kind::Switch), None] {
             assert!(rule_holds(&rule("terrain-anti-tiling", &["Off"]), kind, "0", "0"));

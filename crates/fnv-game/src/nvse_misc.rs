@@ -127,10 +127,14 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
         )),
         // [documented: GetNumericGameSetting; GetStringGameSetting; SetNumericGameSetting].
         "getnumericgamesetting" => XVal::Num(g.world.setting_f32(&setting_name(g, args, 0)).map_or(0.0, f64::from)),
-        "getstringgamesetting" => XVal::Str(match g.world.setting_value(&setting_name(g, args, 0)) {
-            Some(fnv_sim::settings::Setting::Str(s)) => s.clone(),
-            _ => String::new(),
-        }),
+        "getstringgamesetting" => {
+            let name = setting_name(g, args, 0);
+            XVal::Str(match g.world.setting_value(&name) {
+                Some(fnv_sim::settings::Setting::Str(s)) => s.clone(),
+                Some(_) => String::new(),
+                None => fnv_ui::strings::script_label(&name).unwrap_or_default().to_owned(),
+            })
+        }
         "setnumericgamesetting" => {
             use fnv_sim::settings::Setting;
             let n = setting_name(g, args, 0);

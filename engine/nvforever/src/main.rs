@@ -52,7 +52,15 @@ mod stall_watch;
 mod native_crash_unix;
 mod camera_overlay;
 mod nif_mirror;
+mod codemod_anim;
+mod codemod_gltf;
+mod codemod_content;
+mod codemod_hud;
+mod codemod_projectiles;
+mod codemod_vfx;
+mod codemod_vehicles;
 mod codemod_visual;
+mod codemod_weather;
 mod view_hold;
 mod nif_attachments;
 mod extra_camera;
@@ -98,6 +106,9 @@ mod anim_sounds;
 mod dev_aids;
 mod cpu_placement;
 mod crash;
+/// The process end the `nvforever` bin uses: `_exit(2)` on Linux, past the driver's teardown
+/// that faults on NVIDIA (#3065, #1825).
+pub use crash::exit_now;
 mod events_log;
 mod creature_pace;
 mod creature_stance;
@@ -179,6 +190,8 @@ mod gpu_poll;
 mod pilot;
 mod pilot_frame;
 mod pipeline_gate;
+// Why the renderer is not on Vulkan, said once at start (#7294).
+mod backend_note;
 mod pipeline_disk_cache;
 mod pipeline_prewarm;
 mod lockpick_view;
@@ -230,6 +243,14 @@ mod pipboy_ready;
 mod player_body;
 mod stealth_field;
 mod stray_commands;
+mod nvr_look;
+mod height_fog;
+// The live tune file (docs/hot-tune.md).
+mod hot_tune;
+// Live shader reload (docs/hot-tune.md), developer builds only.
+#[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+mod hot_shaders;
+mod cinema;
 mod post;
 mod quality;
 mod quality_probe;
@@ -242,7 +263,10 @@ mod talk_clips;
 mod readahead;
 mod reflection;
 mod reflection_sky;
+mod rtgi_collect;
 mod rtgi_volume;
+mod rt_settings;
+mod rt_shadows;
 mod minimap_render;
 mod refraction;
 mod residents;
@@ -328,6 +352,8 @@ mod wind_dust;
 mod window_icon;
 mod window_mode;
 mod keep_awake;
+// A DualShock 4 read from its HID reports on Windows (module notes).
+mod sony_pad;
 mod world;
 mod worldspace;
 mod zones;
@@ -496,6 +522,10 @@ struct Args {
     /// LOD chunks (docs/design/generated-lod.md).
     #[arg(long)]
     no_lodgen: bool,
+    /// Generate distant terrain even where a mod ships its own; by default the mod's is
+    /// drawn there (docs/design/generated-lod.md).
+    #[arg(long)]
+    lodgen_over_mods: bool,
     /// Generated terrain replaces the game's level-4 LOD within this many 4-cell chunks.
     #[arg(long, default_value_t = 4)]
     lodgen_radius: i32,
@@ -716,10 +746,11 @@ struct Args {
     /// Instead of --graphics: exactly these improvements on, by the settings page's keys
     /// (ambient-occlusion, fine-shadows, bloom, sharpen, anisotropic, light-shafts,
     /// water-reflections, water-effects, terrain-height-blend, terrain-anti-tiling, terrain-parallax, cloud-shadows, terrain-shadows, heat-haze, desert-haze, volumetric-clouds, volumetric-light, aerial-perspective, night-sky-detail, distant-lights, physical-pbr,
-    /// subsurface-scattering, ssgi, and mesh-terrain-blend, which no look turns on) and choices (fxaa, smaa or taa instead of --msaa;
+    /// subsurface-scattering, ssgi, rt-bounce-light, rt-lamp-shadows, and mesh-terrain-blend, which no look turns on) and choices (fxaa, smaa or taa instead of --msaa;
     /// shadow-filter-hardware or shadow-filter-temporal; full-detail-7x7 or full-detail-9x9;
     /// distant-objects-8 or distant-objects-12; volumetric-clouds-performance or
-    /// volumetric-clouds-high instead of volumetric-clouds, which is Normal), for comparing them one at a time.
+    /// volumetric-clouds-high instead of volumetric-clouds, which is Normal; rt-bounce-look-softer or
+    /// rt-bounce-look-pronounced instead of the bounce light's Faithful look), for comparing them one at a time.
     /// The switches on in vanilla are left on unless named off: no-glow, no-eye-adaptation,
     /// no-neon-glow, no-water-mirror, no-authored-materials, no-authored-reflections.
     #[arg(long, value_delimiter = ',', conflicts_with = "graphics")]
@@ -1306,7 +1337,22 @@ fn lodgen_job(args: &Args, world: &WorldData, game: &GameData) -> Result<lodgen:
     let params = lodgen::GenParams { res, step, tile: args.terrain_tile };
     let world_name = world.index.worldspaces[&world.world].edid.clone().unwrap_or_default();
     let cache = fnv_install::EngineHome::user().map(|home| {
-        let (key, manifest) = lodgen::cache_key(&params, &world_name, args.data(), &args.plugins);
+        // The plugins where the start opened them: with --mo2, the profile's mod folders
+        // from the highest priority down, as `open_plugins` is given them below.
+        let data_dir = args.data();
+        let roots: Vec<std::path::PathBuf> = args
+            .mo2
+            .as_ref()
+            .and_then(|i| fnv_install::mo2::Layout::open(i, args.profile.as_deref()).ok())
+            .map(|l| {
+                let mut r = l.mod_roots();
+                r.reverse();
+                r
+            })
+            .unwrap_or_default();
+        let found = fnv_install::plugins::PluginRoots::new(data_dir, &roots);
+        let locate = |p: &str| Some(found.path(p)).filter(|f| f.is_file()).or_else(|| game.vfs.loose_path(p));
+        let (key, manifest) = lodgen::cache_key_with(&params, &world_name, &args.plugins, &locate);
         let dir = home.cache().join("lod").join(world_name.to_ascii_lowercase()).join(key);
         info!("generated LOD cache: {}", dir.display());
         lodgen::GenCache { dir, manifest, game: fnv_install::GameInstall::open(args.data()).ok() }
@@ -1323,6 +1369,7 @@ fn lodgen_job(args: &Args, world: &WorldData, game: &GameData) -> Result<lodgen:
         params,
         cache,
         mips: Default::default(),
+        over_mods: args.lodgen_over_mods,
     })
 }
 
@@ -1468,6 +1515,9 @@ fn report_mo2_folders(args: &Args) -> Vec<(std::path::PathBuf, &'static str)> {
 }
 
 /// Start the engine from the desktop command line.
+///
+/// The process ends through [`exit_now`] (the `nvforever` bin), not with this value: on Linux
+/// the C runtime's exit path is the driver's teardown, which faults (#3065, #1825).
 pub fn run() -> AppExit {
     // The opt-in mimalloc build's purge delay (crash.rs); nothing in a default build.
     crash::tune_allocator();
@@ -1659,6 +1709,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             }
             None => (l.mod_archives(), false),
         };
+        // An archive an active plugin's name claims is mounted anyway (`fnv_vfs`'s plugin
+        // archives: `<stem>.bsa`, `<stem> - *`, `<stem>N…`, `<stem> *`), so it is no warning.
+        let stems: Vec<String> = l.profile_plugins().unwrap_or_default().iter().map(|p| p.rsplit_once('.').map_or(p.as_str(), |(s, _)| s).to_ascii_lowercase()).collect();
+        let claimed = |a: &str| {
+            let a = a.to_ascii_lowercase();
+            stems.iter().any(|s| a.strip_prefix(s.as_str()).is_some_and(|r| {
+                let r = r.trim_start_matches(|c: char| c.is_ascii_digit());
+                r == ".bsa" || r.starts_with(' ')
+            }))
+        };
+        let archives: Vec<String> = archives.into_iter().filter(|a| !claimed(a)).collect();
         if !archives.is_empty() {
             let shown: Vec<&str> = archives.iter().take(5).map(String::as_str).collect();
             eprintln!(
@@ -1773,7 +1834,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let opened = if stock_benchmark {
         world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &[], n))
     } else if mo2.is_some() {
-        world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &mods, n))
+        let found = fnv_install::plugins::PluginRoots::new(args.data(), &mods);
+        world::open_plugins(&args.plugins, |n| found.path(n))
     } else {
         let layered = fnv_install::plugins::layered_plugin_files(&launcher_layers, mods_dir.is_dir().then_some(mods_dir.as_path()));
         let link_into = mods_dir.is_dir().then_some(mods_dir.as_path());
@@ -2392,7 +2454,15 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // The screen-space skin pass's developer aid (`NVF_SSSS=0`, only in a build with the aids).
     nvf_assets::authored::set_screen_sss_off(nvf_assets::authored::screen_sss_env_off(dev_aids::var(nvf_assets::authored::SCREEN_SSS_ENV).as_deref()));
     app.add_systems(Startup, move || info!("subsurface scattering: {}", if !sss { "off" } else if nvf_assets::authored::sss_enabled() { "on" } else { "off (needs Physical lighting)" }));
+    // Which build this is, so a run's log shows whether a fix was in the game played.
+    app.add_systems(Startup, || info!("build: NVForever {} commit {}", env!("CARGO_PKG_VERSION"), option_env!("NVF_GIT_COMMIT").unwrap_or("unknown")));
     app.add_systems(Startup, move || info!("physical PBR: {}", if physical_pbr { "on" } else { "off" }));
+    // The ray-traced lighting rows (rt_settings.rs, #3009): the run's choice by the same rule,
+    // fixed before the bounce light and the RT effects are added (in play only) and
+    // before the lighting hooks are installed; the page's rows change the next start's.
+    let rt = rt_settings::decide(&graphics, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    rt_settings::set(rt);
+    app.add_systems(Startup, move || info!("ray-traced lighting: {}", rt.words()));
     app.add_systems(Startup, move || info!("authored materials: {}", if authored { "on (sets under textures\\pbr\\ are used where a pack has them)" } else { "off (setting)" }));
     // Reflections on authored materials (#2981): the run's state by the same rule, fixed
     // before the first NIF pipeline (the opt-in def and the metallic factor); the world
@@ -2541,7 +2611,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     eprintln!("{}", pre_window.line());
     app.add_plugins(default_plugins)
     .insert_resource(pre_window)
-    .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin))
+    .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin, sony_pad::SonyPadPlugin))
     .add_plugins(nvf_play::audio_out::AudioOutPlugin)
     .add_plugins((ArchivePlugin(game), lights::LightsPlugin, fog::FogPlugin, haze::HazePlugin, aerial::AerialPlugin, eye_adapt::EyeAdaptPlugin, emittance::EmittancePlugin, water::WaterPlugin, underwater_caustics::UnderwaterCausticsPlugin, tree::TreePlugin, terrain::TerrainPlugin, reflection::ReflectionPlugin, ripples::RipplesPlugin))
     .add_plugins(night_sky::NightSkyPlugin)
@@ -2678,8 +2748,48 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         msaa,
     })
     .insert_resource(args.clone())
+    .init_resource::<codemod_weather::CodemodWeather>()
+    .init_resource::<codemod_vfx::CodemodVfxState>()
+    .init_resource::<codemod_vehicles::CodemodVehiclesRenderState>()
+    .init_resource::<codemod_hud::CodemodHudState>()
+    .init_resource::<codemod_projectiles::CodemodProjectileState>()
+    .init_resource::<codemod_content::CodemodContentState>()
     .add_systems(Startup, (world::setup_root, setup, sky::setup_sky))
     .add_systems(Update, sky::tell_sky_colors.after(sky::update_sky))
+    .add_systems(
+        Update,
+        codemod_weather::sync_and_fold
+            .after(sky::weather_region)
+            .before(sky::update_sky)
+            .run_if(nvf_play::codemods::host_active),
+    )
+    .add_systems(
+        Update,
+        codemod_vfx::drive_vfx
+            .after(nvf_play::PlaySet::Scripts)
+            .before(imagespace::update_grade)
+            .run_if(nvf_play::codemods::host_active),
+    )
+    .add_systems(
+        Update,
+        (
+            codemod_hud::drive_codemod_hud,
+            codemod_projectiles::drive_codemod_projectiles,
+            codemod_content::drive_codemod_content,
+            codemod_vehicles::drive_vehicles,
+        )
+            .after(nvf_play::PlaySet::Scripts)
+            .run_if(nvf_play::codemods::host_active),
+    )
+    .add_systems(
+        PostUpdate,
+        (
+            codemod_vfx::update_ropes_post_propagate,
+            codemod_hud::publish_camera_projection,
+        )
+            .after(bevy::transform::TransformSystems::Propagate)
+            .run_if(nvf_play::codemods::host_active),
+    )
     .add_systems(Update, sky::tell_grade_sources.after(sky::update_sky))
     .add_systems(Update, (fly::fly.run_if(move || play.is_none() && !benchmarking), sky::sky_keys.run_if(move || play.is_none() && !benchmarking), sky::weather_region.after(nvf_play::PlaySet::Physics), sky::update_sky, sky::interior_clip, sky::update_clouds, sky::update_night_sky, world::stream.run_if(world::world_not_held).run_if(move || !synthetic_benchmark), imposters::update, fade::fade_cells, world::face_billboards, lod::update_lod, treelod::update_distant_trees, overlay, keys.run_if(move || !benchmarking)).chain())
     .add_systems(Update, world::note_other_cameras.after(world::stream))
@@ -2839,14 +2949,25 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Seamless doors' render side: the staged place, its swap (#5771).
             .add_plugins(world::SeamlessWorldPlugin)
             .add_plugins(pipeline_gate::PipelineGatePlugin)
+            .add_plugins(backend_note::BackendNotePlugin)
             // Meshes drawn unculled under the loading screen (pipeline_prewarm.rs).
             .add_plugins(pipeline_prewarm::PipelinePrewarmPlugin)
             .add_systems(Update, world::loading_gate.after(world::stream))
             .configure_sets(Update, nvf_play::PlaySet::Physics.before(world::stream));
         // Animation groups scripts play on objects (object_anims.rs).
         app.add_plugins(object_anims::ObjectAnimsPlugin);
+        // Owned Code Mods 0.2 Phase 2B animation clip layers, bone-attached props, and weather-tick observer.
+        app.add_plugins(codemod_anim::CodemodAnimPlugin);
         // The flashlight's light on the front of the player's body (flashlight.rs).
         app.add_plugins(flashlight::FlashlightPlugin);
+        // A room as the bounce light's solver takes it: only with its developer aid (rtgi_collect.rs).
+        rtgi_collect::add(&mut app, rtgi_collect::wanted());
+        // The bounce light solved on the GPU under the loading screen: only with its row or developer aid (rtgi_volume/entry.rs).
+        rtgi_volume::entry::add(&mut app);
+        // The bounce light's budget: the driver's structure sizes and the ceiling's aid (rtgi_volume/budget.rs).
+        rtgi_volume::budget::configure();
+        // Ray-traced lamp shadows, slice S1a's plumbing: only with its developer aid (rt_shadows.rs).
+        rt_shadows::add(&mut app);
         // Textures scripts swap on references' shapes (texture_swap.rs).
         app.add_plugins(texture_swap::TextureSwapPlugin);
         // Effect shaders and actor alpha scripts and magic effects ask for (effect_shaders.rs).
@@ -3023,7 +3144,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
     room_beam_census::install(&mut app);
     if play.is_some() {
-        app.add_systems(Update, (script_weather, worldspace::script_sky, sky::fade_cadence, sky_follows_game, sky::sync_weather_fog, sky::sync_weather_visuals).chain().before(sky::update_sky));
+        app.add_systems(Update, (script_weather, worldspace::script_sky, sky::fade_cadence, sky_follows_game, sky::sync_weather_fog, sky::sync_weather_visuals).chain().before(codemod_weather::sync_and_fold).before(sky::update_sky));
         #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
         if let Some(target) = &args.preview_weather {
             weather_preview::install(&mut app, target);
@@ -3068,6 +3189,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     if let Some(n) = nav_state {
         let follow = n.follow;
+        let has_residents = residents.is_some();
         app.insert_resource(n).add_systems(Startup, nav::log_startup).add_systems(
             Update,
             // After the read-ahead, which sets its loading-screen rule (`ReadAhead::unseen`) for this frame.
@@ -3076,6 +3198,29 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             Last,
             nav::report,
         );
+        if play.is_some() {
+            app.init_resource::<nav::Phase2bNavSlot>()
+                .add_systems(Startup, nav::install_phase2b_nav_provider)
+                .add_systems(
+                    Update,
+                    nav::publish_phase2b_nav_graph
+                        .after(nvf_play::PlaySet::Activation)
+                        .before(nvf_play::PlaySet::Scripts),
+                );
+            if has_residents {
+                app.add_systems(
+                    Update,
+                    nav::clear_phase2b_nav_graph
+                        .after(nvf_play::PlaySet::Scripts)
+                        .before(residents::drive),
+                );
+            } else {
+                app.add_systems(
+                    Update,
+                    nav::clear_phase2b_nav_graph.after(nvf_play::PlaySet::Scripts),
+                );
+            }
+        }
         if let Some(r) = residents {
             app.insert_resource(r)
                 .add_systems(Startup, residents::log_startup)
@@ -3468,6 +3613,48 @@ fn install_code_mods(
     if let Some(mut launch) = nvf_play::codemods::Launch::discover(
         home().as_ref(), vfs, &args.plugins, args.codemod.as_deref(),
     ) {
+        let bridge = app
+            .world()
+            .get_resource::<nvf_play::codemod_p2a::Phase2aBridge>()
+            .cloned()
+            .unwrap_or_default();
+        launch.set_phase2a_bridge(bridge.clone());
+        app.insert_resource(bridge);
+        let bridge2b = app
+            .world()
+            .get_resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+            .cloned()
+            .unwrap_or_default();
+        launch.set_phase2b_bridge(bridge2b.clone());
+        app.insert_resource(bridge2b);
+        let bridge2b1 = app
+            .world()
+            .get_resource::<nvf_play::codemod_p2b1::Phase2b1Bridge>()
+            .cloned()
+            .unwrap_or_default();
+        launch.set_phase2b1_bridge(bridge2b1.clone());
+        app.insert_resource(bridge2b1);
+        let bridge2c = app
+            .world()
+            .get_resource::<nvf_play::codemod_p2c::Phase2cBridge>()
+            .cloned()
+            .unwrap_or_default();
+        launch.set_phase2c_bridge(bridge2c.clone());
+        app.insert_resource(bridge2c);
+        let bridge2c1 = app
+            .world()
+            .get_resource::<nvf_play::codemod_p2c1::Phase2c1Bridge>()
+            .cloned()
+            .unwrap_or_default();
+        launch.set_phase2c1_bridge(bridge2c1.clone());
+        app.insert_resource(bridge2c1);
+        let bridge2d = app
+            .world()
+            .get_resource::<nvf_play::codemod_p2d::Phase2dBridge>()
+            .cloned()
+            .unwrap_or_default();
+        launch.set_phase2d_bridge(bridge2d.clone());
+        app.insert_resource(bridge2d);
         codemod_visual::install(app, &mut launch);
         app.insert_resource(launch);
     }
@@ -3752,10 +3939,10 @@ fn sky_follows_game(mut sim: ResMut<nvf_play::sim::SimState>, mut sky: ResMut<sk
         sky.keep_weather_once();
     }
     // The weather lists' gating globals as the scripts set them (VStoryEventHooverDamBattleStarted).
-    for id in sky.gate_globals() {
-        if let Ok(v) = sim.world.global(fnv_sim::FormId(id)) {
-            sky.set_live_global(id, v);
-        }
+    // Read-only first, so `SkyState` is not marked changed in frames without a change.
+    let gates: Vec<(u32, f32)> = sky.gate_globals().into_iter().filter_map(|id| sim.world.global(fnv_sim::FormId(id)).ok().map(|v| (id, v))).collect();
+    if gates.iter().any(|&(id, v)| sky.live_global(id) != Some(v)) {
+        sky.set_live_globals(gates);
     }
     if sky.time_scale > 0.0 || args.still_sky {
         return;
@@ -3887,6 +4074,7 @@ fn screenshot_and_exit(
     mut frames: Local<u32>,
     mut elapsed: Local<f32>,
     mut ready_at: Local<Option<f32>>,
+    mut taken: Local<Option<f32>>,
     time: Res<Time>,
     args: Res<Args>,
     streamer: Res<Streamer>,
@@ -3910,7 +4098,11 @@ fn screenshot_and_exit(
     }
     let Some(r) = *ready_at else { return };
     // Pipelines compile during the first seconds; give them time after the last load.
-    if *frames < 10_000 && *elapsed >= r + args.screenshot_delay.max(0.0) {
+    // Whether the shot was asked for is its own value: the frame count used to double as it
+    // (set to 10,000 once taken), so a delay long enough to pass 10,000 frames on its own
+    // (35-60 s at a few hundred frames a second) exited without the picture [observed:
+    // NUCLEAR-SUNSET.md "Viewer screenshots"; Nuclear Sunset fork].
+    if taken.is_none() && *elapsed >= r + args.screenshot_delay.max(0.0) {
         if let Some(path) = &args.screenshot {
             for f in models.failures.iter().take(20) {
                 warn!("model: {f}");
@@ -3926,9 +4118,8 @@ fn screenshot_and_exit(
                 }
             }
         }
-        *frames = 10_000;
-        *ready_at = Some(*elapsed);
-    } else if *frames >= 10_000 && *elapsed >= r + 3.0 {
+        *taken = Some(*elapsed);
+    } else if taken.is_some_and(|at| *elapsed >= at + 3.0) {
         commands.write_message(AppExit::Success);
     }
 }

@@ -431,6 +431,17 @@ pub struct Corner {
     pub condition_shift: f64,
     /// A weapon with a condition is equipped.
     pub condition: bool,
+    /// The Armor Condition tweak's row, with armour worn and the tweak on.
+    pub armor: Option<ArmorCorner>,
+}
+
+/// How the Armor Condition tweak's row looks (`hud::armor_look`) and how far under the
+/// weapon's row it stands [design: hud.rs `armor_row`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArmorCorner {
+    pub shown: bool,
+    pub red: bool,
+    pub drop: f64,
 }
 
 /// Between the condition row's right end and the ammo abbreviation's left [observed:
@@ -513,35 +524,101 @@ pub const CONDITION_FILL_ZOOM: f64 = 100.0 * 20.0 / 11.0;
 /// - the condition row (the ground, "CND", `CNDArrows`) shown by alpha only with a
 ///   weapon's condition, as the hand-built HUD hides its row [design].
 pub fn write_corners(ui: &mut Ui, c: &Corner) {
-    for (path, (x, y)) in [
-        ("HitPoints/justify_left_text", c.hp),
-        ("ActionPoints/justify_right_text:0", c.cnd),
-        ("ActionPoints/justify_right_text:1", c.ammo),
-        ("ActionPoints/justify_right_text:2", c.ap),
-    ] {
-        set(ui, path, "x", Value::Num(x));
-        set(ui, path, "y", Value::Num(y));
+    use fnv_game::ui_hud::roles;
+    mark_piece_origins(ui);
+    set(ui, "HitPoints/justify_left_text", "x", Value::Num(c.hp.0));
+    set(ui, "HitPoints/justify_left_text", "y", Value::Num(c.hp.1));
+    for (role, (x, y)) in [(roles::CND_LABEL, c.cnd), (roles::AMMO, c.ammo), (roles::AP_LABEL, c.ap)] {
+        set_role(ui, role, "x", Value::Num(x));
+        set_role(ui, role, "y", Value::Num(y));
     }
-    set(ui, "ActionPoints/right_bracket", "x", Value::Num(c.right_bracket));
+    set_role(ui, roles::BRACKET, "x", Value::Num(c.right_bracket));
     set(ui, "AmmoTypeLabel", "string", Value::Str(c.ammo_label.clone()));
     // The condition row, moved left for the abbreviation.
     let shift = c.condition_shift;
-    set(ui, "ActionPoints/justify_right_text:0", "x", Value::Num(c.cnd.0 - shift));
-    for path in ["ActionPoints/MeterBackground", "ActionPoints/meter:0"] {
-        set(ui, path, "x", Value::Num(CONDITION_X - shift));
+    set_role(ui, roles::CND_LABEL, "x", Value::Num(c.cnd.0 - shift));
+    for role in [roles::CONDITION_GROUND, roles::CONDITION] {
+        set_role(ui, role, "x", Value::Num(CONDITION_X - shift));
     }
     let piece_x = ui.get_float(&format!("{}/ActionPoints/x", super::draw::HUD_MENU)).unwrap_or(0.0);
     set(ui, "CNDArrows", "x", Value::Num(piece_x + ARROWS_X - shift));
-    set(ui, "ActionPoints/meter:0", "zoom", Value::Num(CONDITION_FILL_ZOOM));
-    set(ui, "ActionPoints/meter:0", "brightness", Value::Num(CONDITION_BRIGHTNESS));
-    set(ui, "ActionPoints/MeterBackground", "brightness", Value::Num(GROUND_BRIGHTNESS));
-    for path in ["HitPoints/meter", "ActionPoints/meter:1"] {
-        set(ui, path, "brightness", Value::Num(f64::from(crate::hud::METER_BRIGHTNESS)));
+    for role in [roles::CONDITION, roles::ARMOR] {
+        set_role(ui, role, "zoom", Value::Num(CONDITION_FILL_ZOOM));
+        set_role(ui, role, "brightness", Value::Num(CONDITION_BRIGHTNESS));
     }
+    for role in [roles::CONDITION_GROUND, roles::ARMOR_GROUND] {
+        set_role(ui, role, "brightness", Value::Num(GROUND_BRIGHTNESS));
+    }
+    set(ui, "HitPoints/meter", "brightness", Value::Num(f64::from(crate::hud::METER_BRIGHTNESS)));
+    set_role(ui, roles::AP, "brightness", Value::Num(f64::from(crate::hud::METER_BRIGHTNESS)));
     let on = |alpha: f64| Value::Num(if c.condition { alpha } else { 0.0 });
-    set(ui, "ActionPoints/MeterBackground", "alpha", on(255.0));
-    set(ui, "ActionPoints/justify_right_text:0", "alpha", on(255.0));
+    set_role(ui, roles::CONDITION_GROUND, "alpha", on(255.0));
+    set_role(ui, roles::CND_LABEL, "alpha", on(255.0));
     set(ui, "CNDArrows", "alpha", on(255.0));
+    // The armour row under the weapon's, as the hand-built HUD's `armor_row` [design];
+    // red in the HUD's second colour, the hand-built row's `crime_colour` [design].
+    if let Some(armor) = c.armor {
+        let alpha = Value::Num(if armor.shown { 255.0 } else { 0.0 });
+        set_role(ui, roles::ARMOR_LABEL, "x", Value::Num(c.cnd.0 - shift));
+        set_role(ui, roles::ARMOR_LABEL, "y", Value::Num(c.cnd.1 + armor.drop));
+        for role in [roles::ARMOR_GROUND, roles::ARMOR] {
+            set_role(ui, role, "x", Value::Num(CONDITION_X - shift));
+            set_role(ui, role, "y", Value::Num(83.0 + armor.drop));
+        }
+        for role in [roles::ARMOR_LABEL, roles::ARMOR_GROUND, roles::ARMOR] {
+            set_role(ui, role, "alpha", alpha.clone());
+        }
+        set_role(ui, roles::ARMOR, "systemcolor", Value::Num(if armor.red { 2.0 } else { 1.0 }));
+    } else {
+        for role in [roles::ARMOR_LABEL, roles::ARMOR_GROUND, roles::ARMOR] {
+            set_role(ui, role, "alpha", Value::Num(0.0));
+        }
+    }
+}
+
+fn set_role(ui: &mut Ui, role: &str, name: &str, value: Value) {
+    if let Some(tile) = fnv_game::ui_hud::role(ui, role) {
+        ui.set_trait(tile, name, value);
+    }
+}
+
+/// The corner pieces whose insides follow the `locus` rule ([`mark_piece_origins`]).
+const LOCUS_PIECES: [&str; 2] = ["HitPoints", "ActionPoints"];
+
+/// Inside `HitPoints` and `ActionPoints`, a tile without `locus` on gives its children no
+/// place of their own: they count from the piece, as `layout::layout_by_locus` counts from
+/// the nearest tile above with `locus` on [documented: GetUIFloatInherited, "all parent
+/// tiles with an active locus" make up a tile's place, menu-xml.md §10.1]. The pieces count
+/// themselves [observed: GetUIFloatInherited x of the condition ground 1410 with the piece
+/// at 1320 and the ground's x 90, hud.md §14]. HUD mods are written for that rule: Vanilla
+/// UI Plus's and Clean Vanilla HUD's `template_meter` is a rect holding the ticks' image,
+/// whose `x` and `y` copy the rect's, and RAD's radiation bars nest two levels more the
+/// same way [observed: the owner's modlist files, 2026-12-12]. Laid out additively they
+/// took the rect's place twice: the bars dropped under the long line into the row below,
+/// under the compass strip (the owner's play test 2026-12-12). The whole HUD keeps the
+/// additive rule, and so does what stands in a tile with `locus` on inside the pieces (the
+/// compass window) [design: only the bars were checked against the rule]; the mark is the one the item
+/// menus' rows use ([`fnv_ui::input::NO_ORIGIN`]), so pointer and drawing agree.
+fn mark_piece_origins(ui: &mut Ui) {
+    let mut stack = Vec::new();
+    for piece in LOCUS_PIECES {
+        if let Some(tile) = ui.find_tile(&format!("{}/{piece}", super::draw::HUD_MENU)) {
+            stack.extend(ui.tile(tile).children.iter().copied());
+        }
+    }
+    while let Some(tile) = stack.pop() {
+        let t = ui.tile(tile);
+        if t.children.is_empty() {
+            continue;
+        }
+        // A tile with `locus` on (the compass window) is a frame of its own: its insides
+        // keep the placement they were checked with.
+        if t.get("locus").is_some_and(Value::truthy) {
+            continue;
+        }
+        stack.extend(t.children.iter().copied());
+        ui.write_changed(tile, fnv_ui::input::NO_ORIGIN, Value::Num(1.0));
+    }
 }
 
 /// The breath meter's tile [documented: hud_main_menu.xml, a `nif` tile].
@@ -759,6 +836,80 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A synthetic two-layer HUD in the shape the owner's HUD mods use (our own values, no
+    /// mod text): the meter a rect holding the ticks' image, whose `x` and `y` copy the
+    /// rect's with a nudge, and a radiation bar nested two levels more the same way, plus a
+    /// compass window with `locus` on whose group keeps its additive place. After
+    /// [`write_corners`] every bar sits where its rect says, in the piece's frame: the
+    /// ticks above the long line and inside the bracket, not twice as far in and down.
+    #[test]
+    fn two_layer_bars_count_from_their_piece_not_twice() {
+        let src = MemSource::default().with(
+            "hud.xml",
+            r#"<menu name="HUDMainMenu"><image name="CNDArrows"/><text name="AmmoTypeLabel"/>
+              <rect name="HitPoints"><x>0</x><y>803</y>
+                <image name="compass_window"><locus>&true;</locus><x>20</x><y>65</y><width>345</width><height>64</height>
+                  <rect name="group"><y>17</y><image name="icon"><x>5</x><y>-10</y><width>8</width><height>8</height></image></rect></image></rect>
+              <rect name="ActionPoints"><x>1320</x><y>803</y></rect>
+              <template name="template_meter"><rect name="meter"><height>20</height><width>8</width>
+                <image name="meter"><filename>tick.dds</filename><width><copy src="parent()" trait="width"/></width><height>20</height>
+                  <x><copy src="parent()" trait="x"/><sub>1.5</sub></x><y><copy src="parent()" trait="y"/><add>0.5</add></y></image>
+                <rect name="Rad"><width>24</width><height>20</height><x><copy src="parent()" trait="x"/><add>10</add></x><y><copy src="parent()" trait="y"/></y>
+                  <image name="RadTicks"><filename>rad.dds</filename><width>24</width><height>20</height><x><copy src="parent()" trait="x"/></x><y><copy src="parent()" trait="y"/><add>1</add></y></image></rect></rect></template>
+              <template name="template_meter_background"><image name="MeterBackground"/></template>
+              <template name="template_justify_left_text"><text name="justify_left_text"/></template>
+              <template name="template_justify_right_text"><text name="justify_right_text"/></template>
+              <template name="template_right_bracket"><image name="right_bracket"/></template></menu>"#,
+        );
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&src, "hud.xml").unwrap();
+        use fnv_game::ui_hud::roles;
+        for (at, template, role) in [
+            ("HUDMainMenu/HitPoints", "template_justify_left_text", None),
+            ("HUDMainMenu/HitPoints", "template_meter", None),
+            ("HUDMainMenu/ActionPoints", "template_meter_background", Some(roles::CONDITION_GROUND)),
+            ("HUDMainMenu/ActionPoints", "template_meter", Some(roles::AP)),
+            ("HUDMainMenu/ActionPoints", "template_meter", Some(roles::CONDITION)),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text", Some(roles::AP_LABEL)),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text", Some(roles::AMMO)),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text", Some(roles::CND_LABEL)),
+            ("HUDMainMenu/ActionPoints", "template_right_bracket", Some(roles::BRACKET)),
+        ] {
+            let tile = ui.add_code_tile_from_template(&src, at, template, None).unwrap();
+            if let Some(role) = role {
+                ui.set_trait(tile, fnv_game::ui_hud::ROLE, Value::Str(role.into()));
+            }
+        }
+        // The places the HUD's code writes (`fnv_game::ui_hud`): the AP bar right anchored,
+        // 24 of 37 ticks.
+        for (path, x, width) in [("HitPoints/meter", 20.0, 144.0), ("ActionPoints/meter:1", 326.0 - 192.0, 192.0)] {
+            let meter = ui.find_tile(&format!("HUDMainMenu/{path}")).unwrap();
+            assert_eq!(ui.tile(meter).kind, "rect", "{path} is the outer rect");
+            for (name, value) in [("x", x), ("y", 41.0), ("width", width)] {
+                ui.set_trait(meter, name, Value::Num(value));
+            }
+        }
+        let c = Corner { hp: (23.0, 10.0), ap: (315.0, 10.0), cnd: (79.0, 83.0), ammo: (317.0, 83.0), right_bracket: RIGHT_BRACKET_X, ammo_label: String::new(), condition_shift: 0.0, condition: true, armor: None };
+        write_corners(&mut ui, &c);
+        ui.update();
+        let items = super::super::layout::layout(&ui, menu, &|_, _, _| (10.0, 10.0), false);
+        let at = |path: &str| {
+            let tile = ui.find_tile(&format!("HUDMainMenu/{path}")).unwrap();
+            let r = items.iter().find(|i| i.tile == tile).unwrap_or_else(|| panic!("{path} drawn")).rect;
+            (r.left, r.top, r.width)
+        };
+        // The AP ticks: from the piece, the nudge kept; they end at the piece's 326 - 1.5, in
+        // the upper row (y 41), as the one-layer template's ticks do.
+        assert_eq!(at("ActionPoints/meter:1/meter"), (1320.0 + 134.0 - 1.5, 803.0 + 41.5, 192.0));
+        assert_eq!(at("HitPoints/meter/meter"), (20.0 - 1.5, 803.0 + 41.5, 144.0));
+        // Two levels more: the radiation bar's ticks from the same piece.
+        assert_eq!(at("ActionPoints/meter:1/Rad/RadTicks"), (1320.0 + 134.0 + 10.0, 803.0 + 42.0, 24.0));
+        // The condition fill (`meter:0`) at its captured place, the same rule.
+        assert_eq!(at("ActionPoints/meter:0/meter").0, 1320.0 + CONDITION_X - 1.5);
+        // The compass window has `locus` on: its group still adds its own place.
+        assert_eq!(at("HitPoints/compass_window/group/icon"), (20.0 + 5.0, 803.0 + 65.0 + 17.0 - 10.0, 8.0));
+    }
+
     #[test]
     fn the_corners_take_the_hand_built_places_and_the_condition_row_its_rule() {
         let src = MemSource::default().with(
@@ -772,19 +923,23 @@ mod tests {
         );
         let mut ui = Ui::new();
         ui.load_menu(&src, "hud.xml").unwrap();
-        for (at, template) in [
-            ("HUDMainMenu/HitPoints", "template_justify_left_text"),
-            ("HUDMainMenu/HitPoints", "template_meter"),
-            ("HUDMainMenu/ActionPoints", "template_meter_background"),
-            ("HUDMainMenu/ActionPoints", "template_meter"),
-            ("HUDMainMenu/ActionPoints", "template_justify_right_text"),
-            ("HUDMainMenu/ActionPoints", "template_justify_right_text"),
-            ("HUDMainMenu/ActionPoints", "template_justify_right_text"),
-            ("HUDMainMenu/ActionPoints", "template_right_bracket"),
+        use fnv_game::ui_hud::roles;
+        for (at, template, role) in [
+            ("HUDMainMenu/HitPoints", "template_justify_left_text", None),
+            ("HUDMainMenu/HitPoints", "template_meter", None),
+            ("HUDMainMenu/ActionPoints", "template_meter_background", Some(roles::CONDITION_GROUND)),
+            ("HUDMainMenu/ActionPoints", "template_meter", Some(roles::CONDITION)),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text", Some(roles::AP_LABEL)),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text", Some(roles::AMMO)),
+            ("HUDMainMenu/ActionPoints", "template_justify_right_text", Some(roles::CND_LABEL)),
+            ("HUDMainMenu/ActionPoints", "template_right_bracket", Some(roles::BRACKET)),
         ] {
-            ui.add_code_tile_from_template(&src, at, template, None).unwrap();
+            let tile = ui.add_code_tile_from_template(&src, at, template, None).unwrap();
+            if let Some(role) = role {
+                ui.set_trait(tile, fnv_game::ui_hud::ROLE, Value::Str(role.into()));
+            }
         }
-        let mut c = Corner { hp: (23.0, 10.0), ap: (315.0, 10.0), cnd: (79.0, 83.0), ammo: (317.0, 83.0), right_bracket: RIGHT_BRACKET_X, ammo_label: String::new(), condition_shift: 0.0, condition: true };
+        let mut c = Corner { hp: (23.0, 10.0), ap: (315.0, 10.0), cnd: (79.0, 83.0), ammo: (317.0, 83.0), right_bracket: RIGHT_BRACKET_X, ammo_label: String::new(), condition_shift: 0.0, condition: true, armor: None };
         write_corners(&mut ui, &c);
         let f = |ui: &Ui, p: &str| ui.get_float(&format!("HUDMainMenu/{p}")).unwrap();
         // No abbreviation: the condition row at its captured places; the condition fill's
@@ -818,6 +973,28 @@ mod tests {
         c.condition = false;
         write_corners(&mut ui, &c);
         assert_eq!((f(&ui, "ActionPoints/MeterBackground/alpha"), f(&ui, "ActionPoints/justify_right_text:0/alpha"), f(&ui, "CNDArrows/alpha")), (0.0, 0.0, 0.0));
+        // The Armor Condition row's copies, made last: under the weapon's row, red in the
+        // HUD's second colour, hidden by alpha when `armor_look` hides it.
+        for (template, role) in [
+            ("template_justify_right_text", roles::ARMOR_LABEL),
+            ("template_meter", roles::ARMOR),
+            ("template_meter_background", roles::ARMOR_GROUND),
+        ] {
+            let tile = ui.add_code_tile_from_template(&src, "HUDMainMenu/ActionPoints", template, None).unwrap();
+            ui.set_trait(tile, fnv_game::ui_hud::ROLE, Value::Str(role.into()));
+        }
+        c.condition = true;
+        c.armor = Some(ArmorCorner { shown: true, red: true, drop: 26.0 });
+        write_corners(&mut ui, &c);
+        assert_eq!(f(&ui, "ActionPoints/meter:0/y"), 83.0 + 26.0);
+        assert_eq!(f(&ui, "ActionPoints/MeterBackground:0/y"), 83.0 + 26.0);
+        assert_eq!((f(&ui, "ActionPoints/justify_right_text:0/x"), f(&ui, "ActionPoints/justify_right_text:0/y")), (79.0, 83.0 + 26.0));
+        assert_eq!((f(&ui, "ActionPoints/meter:0/systemcolor"), f(&ui, "ActionPoints/meter:0/alpha")), (2.0, 255.0));
+        // The weapon's row keeps its places under its new indices.
+        assert_eq!((f(&ui, "ActionPoints/meter:1/x"), f(&ui, "ActionPoints/justify_right_text:1/x")), (90.0, 79.0));
+        c.armor = Some(ArmorCorner { shown: false, red: false, drop: 0.0 });
+        write_corners(&mut ui, &c);
+        assert_eq!((f(&ui, "ActionPoints/meter:0/alpha"), f(&ui, "ActionPoints/justify_right_text:0/alpha"), f(&ui, "ActionPoints/meter:0/systemcolor")), (0.0, 0.0, 1.0));
     }
 
     #[test]

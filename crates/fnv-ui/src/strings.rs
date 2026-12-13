@@ -203,6 +203,16 @@ pub fn built_in(name: &str) -> Option<&'static str> {
     built_in_in(BUILT_IN, name)
 }
 
+/// Labels for settings that mods' scripts read and no menu file names, so [`BUILT_IN`]
+/// has none [design: NVForever's own words from the setting's name, LEGAL.md; observed:
+/// no GMST record for them in the Nuclear Sunset load order, 2026-12-05].
+const SCRIPT_ONLY: &[(&str, &str)] = &[("sName", "Name"), ("sNo", "No"), ("sNone", "None"), ("sRandom", "Random"), ("sRSMRandomize", "Randomize"), ("sYes", "Yes")];
+
+/// What a script reads for a string setting the load order leaves undefined.
+pub fn script_label(name: &str) -> Option<&'static str> {
+    SCRIPT_ONLY.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|&(_, label)| label).or_else(|| built_in(name))
+}
+
 fn built_in_in(table: &'static [Entry], name: &str) -> Option<&'static str> {
     table.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(name)).map(|&(_, label, _)| label)
 }

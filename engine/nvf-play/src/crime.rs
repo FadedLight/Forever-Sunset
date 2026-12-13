@@ -130,16 +130,22 @@ fn report_deeds(
         if committed.contains(&id) {
             continue;
         }
-        let item = matches!(sim.forms.get(s.base).map(|b| &b.data), Some(BaseData::Item(_)));
+        let item = matches!(sim.forms.get(s.base).as_deref().map(|b| &b.data), Some(BaseData::Item(_)));
         // Gone into the player's inventory, not removed by a script.
         let carried = sim.world.peek(FormId::PLAYER_REF).and_then(|p| p.inventory.as_ref()).is_some_and(|inv| inv.count(s.base) > 0);
         if item && s.deleted() && carried && stats.picked.insert(id) {
             items.push((FormId(id), s.base, s.count.max(1), false));
         }
     }
+    let in_menu = rt.game.menu.is_some();
     with_world(rt, &mut sim, |rt| {
         let g = &mut rt.game;
         for (r, base, count, confirmed) in items {
+            // Not a confirmed activation: a reference gone while a menu is open is the
+            // menu's own transfer, not a theft.
+            if in_menu && !confirmed {
+                continue;
+            }
             let theft = if confirmed {
                 g.player_transferred_theft(Some(r), None, base, count)
             } else {
@@ -150,8 +156,10 @@ fn report_deeds(
             }
         }
         for t in taken {
-            // An actor's inventory (a corpse searched) is not owned through its cell.
-            let actor = g.world.placed.get(t.container).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"));
+            // An actor's inventory (a corpse searched) or a merchant's barter container
+            // is not theft when taken through barter/looting.
+            let actor = g.world.placed.get(t.container).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE"))
+                || g.world.placed.is_merchant_container(t.container);
             if actor {
                 continue;
             }

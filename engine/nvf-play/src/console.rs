@@ -1532,7 +1532,7 @@ impl Plugin for ConsolePlugin {
                 .after(bevy::input::InputSystems)
                 .after(crate::pad::PlatformInputSystems::Remember)
                 .before(crate::script_input::ScriptInputSet))
-            .add_systems(Update, (toggle, typing, search_ready, replies, script_lines, panel_pointer, click, draw, outline).chain().in_set(PlaySet::Ui).in_set(ConsoleSet))
+            .add_systems(Update, (toggle, typing, search_ready, replies, script_lines, hunt_lines, panel_pointer, click, draw, outline).chain().in_set(PlaySet::Ui).in_set(ConsoleSet))
             .add_systems(OnExit(PlayState::Menu), close_on_exit);
     }
 }
@@ -1756,6 +1756,19 @@ fn script_lines(mut c: ResMut<Console>, mut script: Option<ResMut<crate::script:
     }
 }
 
+/// The bug hunter's lines (`crate::bug_hunt`).
+fn hunt_lines(mut c: ResMut<Console>, hunt: Option<ResMut<crate::bug_hunt::BugHunt>>, room: Option<ResMut<crate::test_room::TestRoom>>) {
+    for line in hunt.map(|mut h| std::mem::take(&mut h.out)).unwrap_or_default() {
+        c.print(line);
+    }
+    // The test room's lines too (`crate::test_room`).
+    if let Some(mut room) = room {
+        for line in std::mem::take(&mut room.out) {
+            c.print(line);
+        }
+    }
+}
+
 fn close_on_exit(mut c: ResMut<Console>, mut commands: Commands, roots: Query<Entity, With<ConsoleRoot>>, mut script: Option<ResMut<ScriptState>>, mut sim: Option<ResMut<SimState>>) {
     if c.open {
         set_console_open(&mut c, false, script.as_deref_mut(), sim.as_deref_mut());
@@ -1788,7 +1801,7 @@ fn typing(
     (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::poker::OpenPoker>, Option<Res<crate::Location>>),
     (mut saves, mut loads, save_cfg, mut save_log): (MessageWriter<crate::save::SaveRequest>, MessageWriter<crate::save::LoadRequest>, Res<crate::save::SaveConfig>, ResMut<crate::save::SaveLog>),
     (pipboy, data, player): (Option<Res<crate::pipboy::data::DataState>>, Option<Res<nvf_assets::GameData>>, Option<Res<crate::player::Player>>),
-    (mut view, mut editor): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>),
+    (mut view, mut editor, mut hunt, mut room): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, Option<ResMut<crate::bug_hunt::BugHunt>>, Option<ResMut<crate::test_room::TestRoom>>),
 ) {
     let typed: Vec<_> = typed.read().collect();
     if !c.open {
@@ -1990,7 +2003,7 @@ fn typing(
                     c.print("help <text>: records and functions whose name or Editor ID contains it (not case sensitive); \"two words\" for a phrase, several words must all match");
                     c.print("prid <ref>, coc <cell>, cow <world> <x> <y>, coe <x> <y>, tgm, cls, save <name>, load [name], saves, set <var> to <value>, editor (editor mode on/off), editor select|move|turn|place|delete|undo, editor save <Name.esp>, editor why [topic] (why the selected actor says what it says). Click something to select it; calls without a reference run on it.");
                     c.print("Quests and info: sq, sqt, movetoqt [n], sqs <quest>, sqv <quest>, sv, caqs, inv, getavinfo <av>, setgs <setting> <value>, cam, qqq, advlevel (level up), poker [casino] (a poker table)");
-                    c.print("Toggles: tcl (collision), tai (actors' AI), tdetect, tgm, tscr (scripts), tg (grass), ts (sky), tws (water), tt (trees), tlv (leaves), ToggleLODLand, ToggleNavmesh, tlik (head tracking), temo (emotions), tcg [radius] (collision shapes)");
+                    c.print("Toggles: tcl (collision), tai (actors' AI), tdetect, tgm, tscr (scripts), tg (grass), ts (sky), tws (water), tt (trees), tlv (leaves), ToggleLODLand, ToggleNavmesh, tlik (head tracking), temo (emotions), tcg [radius] (collision shapes), bughunt [radius|notes|show|off] (collision and clipping report)");
                     c.print("bat <file> (console lines from a text file), rbat [file] (record lines for bat), scof [file] (write the console to a file), slpm [1-5] (a practice lock), [ref.]mfg expression|phoneme|modifier <id> <0-100>, mfg reset");
                     c.print("plm <x> <y> <z> [name] [0-9] (a marker seen through walls), clm (clear them), s1st (first-person model in third person), [ref.]setvel x|y|z <speed>, tst <global>, prc, tlv (tree leaves), ClearScreenBlood");
                 } else {
@@ -2100,6 +2113,25 @@ fn typing(
                     c.print(view.state());
                 }
                 Some(_) => c.print("tcg [radius]: the collision shapes within radius game units of the camera"),
+            },
+            // The bug hunter (`crate::bug_hunt`): collision and clipping problems round the
+            // player or the Bug Log's notes, to a report.
+            "bughunt" => match crate::bug_hunt::Ask::parse(rest) {
+                Ok(a) => {
+                    if let Some(hunt) = hunt.as_mut() {
+                        c.print("Hunting...");
+                        hunt.asked.push(a);
+                    }
+                }
+                Err(e) => c.print(format!("{e}; bughunt [radius] | notes [radius] | show | off")),
+            },
+            "testroom" => match crate::test_room::Ask::parse(rest) {
+                Ok(a) => {
+                    if let Some(room) = room.as_mut() {
+                        room.asked.push(a);
+                    }
+                }
+                Err(e) => c.print(format!("{e}; testroom [weapons|armor|aid|ammo|misc|books|keys|notes|mods|all] [page] | find <text> [page] | clear | shell <cell>")),
             },
             "click" => {
                 let xy: Vec<f32> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
@@ -2260,7 +2292,7 @@ fn replies(
             match q {
                 ConsoleRequest::Select(id) => select(&mut c, id.0, &play.0, &sim, st.rt.as_mut()),
                 ConsoleRequest::Travel { world, interior, feet, heading_deg, label } => {
-                    info!("console: travelling to {label}");
+                    info!("console: travelling to {label}{}", interior.map_or(String::new(), |i| format!(" (interior {:08X})", i.0)));
                     travel.write(crate::loading::TravelRequest(Travel { world: world.map(|w| w.0), interior: interior.map(|i| i.0), feet, heading_deg, pitch_deg: None }));
                 }
                 ConsoleRequest::Quit => {
@@ -2433,8 +2465,9 @@ pub fn describe(id: u32, d: &PlayData, sim: &SimState, rt: Option<&mut Runtime>)
     out
 }
 
-/// Where `coc <cell>` goes: the cell's COC spot (interiors and exterior cells alike).
-fn coc(sim: &SimState, name: &str) -> Result<(Travel, String), String> {
+/// Where `coc <cell>` goes: the cell's COC spot (interiors and exterior cells alike). Public for test
+/// aids that travel as the console would (nvforever's rtgi live updates).
+pub fn coc(sim: &SimState, name: &str) -> Result<(Travel, String), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("coc <cell>".into());

@@ -56,6 +56,11 @@ pub enum Start {
     NewGame,
     /// The free-camera explorer.
     Explorer,
+    /// The newest save, then straight to the test room (`testroom`, nvf-play
+    /// `test_room`; Light, 2026-12-04, an Open test room button).
+    TestRoom(PathBuf),
+    /// [`Start::TestRoom`] in New Vegas's own room, whatever else the load order has.
+    VegasRoom(PathBuf),
 }
 
 impl Start {
@@ -65,6 +70,7 @@ impl Start {
             Start::Load(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
             Start::NewGame => vec!["--play".into(), "--new-game".into()],
             Start::Explorer => vec!["--explore".into()],
+            Start::TestRoom(p) | Start::VegasRoom(p) => vec!["--play".into(), "--load".into(), p.display().to_string()],
         }
     }
 }
@@ -90,6 +96,138 @@ pub fn find_game(configured: Option<&Path>, game: Option<&fnv_install::GameInsta
     ["release", "release-quick"].iter().map(|p| root.join("engine").join("target").join(p).join(GAME_EXE)).find(|p| p.is_file())
 }
 
+/// A Mod Organizer 2 instance and profile to play through, as the Game folder page checks
+/// it: the game folder MO2 names, the profiles it has and the chosen one's plugin count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mo2Check {
+    /// The instance's own folder (the one holding ModOrganizer.ini), which may differ from
+    /// the folder picked (`fnv_install::mo2::resolve_instance`).
+    pub instance: PathBuf,
+    /// The instance's game folder (`gamePath` of its ModOrganizer.ini), the one holding Data.
+    pub game: PathBuf,
+    /// Every profile of the instance, by folder name, sorted.
+    pub profiles: Vec<String>,
+    /// The profile used: the one asked for when it exists, else the instance's selected one.
+    pub profile: String,
+    /// Plugins the profile enables.
+    pub plugins: usize,
+}
+
+/// Check a Mod Organizer 2 instance folder and profile (`profile` empty: the instance's
+/// own selected profile), in words a player can act on when something is wrong.
+pub fn check_mo2(picked: &Path, profile: &str) -> Result<Mo2Check, String> {
+    check_mo2_in(picked, profile, fnv_install::mo2::global_instances_dir().as_deref())
+}
+
+/// [`check_mo2`] with the folder of global instances given (tests).
+fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<Mo2Check, String> {
+    let instance = &fnv_install::mo2::resolve_instance(picked, global).ok_or_else(|| {
+        format!(
+            "No Mod Organizer 2 instance found for {}: pick the folder that holds ModOrganizer.exe (a portable instance), or press Find it while MO2 is set to this instance (a global instance keeps its ModOrganizer.ini in %LOCALAPPDATA%\\ModOrganizer).",
+            picked.display()
+        )
+    })?;
+    let ini = fnv_install::mo2::read_ini(instance).ok_or_else(|| format!("{}'s ModOrganizer.ini could not be read.", instance.display()))?;
+    let game = fnv_install::mo2::ini_game_path(&ini).ok_or("This Mod Organizer 2 instance names no game folder (gamePath).")?;
+    // The profiles folder: the selected profile's parent, else the one upstream's `open`
+    // falls back to (an only or "Default" profile), else the instance's `profiles`.
+    let dir = fnv_install::mo2::Layout::from_ini(instance, &ini)
+        .or_else(|| fnv_install::mo2::Layout::open(instance, None).ok())
+        .and_then(|l| l.profile.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| instance.join("profiles"));
+    let mut profiles: Vec<String> = std::fs::read_dir(dir)
+        .ok()
+        .map(|rd| rd.flatten().filter(|e| e.path().join("modlist.txt").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    profiles.sort_by_key(|p| p.to_ascii_lowercase());
+    if profiles.is_empty() {
+        return Err("This Mod Organizer 2 instance has no profiles.".into());
+    }
+    let asked = profiles.iter().find(|p| p.eq_ignore_ascii_case(profile.trim())).cloned();
+    let layout = fnv_install::mo2::Layout::open(instance, asked.as_deref()).map_err(|e| e.to_string())?;
+    let plugins = layout.profile_plugins().map(|p| p.len()).unwrap_or(0);
+    if !game.join("Data").is_dir() {
+        return Err(format!("Mod Organizer 2's game folder {} has no Data folder.", game.display()));
+    }
+    Ok(Mo2Check { instance: instance.clone(), game, profiles, profile: layout.profile_name(), plugins })
+}
+
+/// Folders under `roots` that look like a Mod Organizer 2 instance (they hold its program or
+/// INI), and the global instances in `global`. Looks two folders down from a root, three
+/// under a folder whose name says mods or games; it reads names only and stops at a find.
+pub fn find_instances(roots: &[PathBuf], global: Option<&Path>) -> Vec<PathBuf> {
+    fn folders(dir: &Path) -> Vec<PathBuf> {
+        let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+        // `file_type` does not follow links, so a link or junction is never walked into.
+        rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect()
+    }
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+        if dir.join("ModOrganizer.exe").is_file() || dir.join("ModOrganizer.ini").is_file() {
+            out.push(dir.to_path_buf());
+            return;
+        }
+        let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if name.starts_with('$') || name == "windows" || name.starts_with('.') {
+            return;
+        }
+        let deeper = ["mod", "games", "wabbajack", "mo2"].iter().any(|w| name.contains(w));
+        let depth = if deeper { depth.max(1) } else { depth };
+        if depth == 0 {
+            return;
+        }
+        for d in folders(dir) {
+            walk(&d, depth - 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    for d in global.map(folders).unwrap_or_default() {
+        if d.join("ModOrganizer.ini").is_file() {
+            out.push(d);
+        }
+    }
+    for root in roots {
+        for d in folders(root) {
+            walk(&d, 1, &mut out);
+        }
+    }
+    out
+}
+
+/// Every instance [`find_instances`] turns up on this PC that [`check_mo2`] accepts: on each
+/// drive, and on the Desktop, in Documents and in Downloads.
+pub fn find_modlists() -> Vec<Mo2Check> {
+    let mut roots: Vec<PathBuf> = if cfg!(windows) { ('B'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))).filter(|p| p.is_dir()).collect() } else { Vec::new() };
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from) {
+        roots.extend(["Desktop", "Documents", "Downloads", "OneDrive/Desktop", "OneDrive/Documents"].map(|d| home.join(d)));
+        if !cfg!(windows) {
+            roots.push(home);
+        }
+    }
+    let mut found: Vec<Mo2Check> = Vec::new();
+    for dir in find_instances(&roots, fnv_install::mo2::global_instances_dir().as_deref()) {
+        if let Ok(c) = check_mo2(&dir, "") {
+            if !found.iter().any(|f| f.instance == c.instance) {
+                found.push(c);
+            }
+        }
+    }
+    found
+}
+
+/// The game's arguments for playing through an MO2 instance and profile: its game folder's
+/// Data, the instance and the profile (the engine's `--data`, `--mo2`, `--profile`).
+/// `_picked` is the folder saved, kept for the callers; the instance used is the check's.
+pub fn mo2_args(_picked: &Path, check: &Mo2Check) -> Vec<String> {
+    vec![
+        "--data".into(),
+        check.game.join("Data").display().to_string(),
+        "--mo2".into(),
+        check.instance.display().to_string(),
+        "--profile".into(),
+        check.profile.clone(),
+    ]
+}
+
 /// Whether `program` is inside the game folder `game`, so [`find_game`] passes over it.
 pub fn in_game_folder(program: &Path, game: Option<&fnv_install::GameInstall>) -> bool {
     game.is_some_and(|g| g.contains(program))
@@ -99,12 +237,30 @@ pub fn in_game_folder(program: &Path, game: Option<&fnv_install::GameInstall>) -
 /// `mod_layers` are the enabled mod folders, lowest priority first. The game does not
 /// read `mod-order.txt`; these arguments are that list.
 pub fn spawn(exe: &Path, start: &Start, mod_layers: &[PathBuf]) -> std::io::Result<Child> {
-    check_command_line(exe, &start.args(), mod_layers, cfg!(windows))?;
+    spawn_with(exe, start, &[], mod_layers)
+}
+
+/// [`spawn`] with `extra` arguments first (an MO2 instance's, [`mo2_args`]; Nuclear Sunset fork).
+pub fn spawn_with(exe: &Path, start: &Start, extra: &[String], mod_layers: &[PathBuf]) -> std::io::Result<Child> {
+    let mut line = extra.to_vec();
+    line.extend(start.args());
+    check_command_line(exe, &line, mod_layers, cfg!(windows))?;
     let mut c = Command::new(exe);
+    c.args(extra);
     c.args(start.args());
     for layer in mod_layers {
         c.arg("--mod-layer");
         c.arg(layer);
+    }
+    // The test room: the game goes there once the save is loaded (nvf-play `test_room`).
+    match start {
+        Start::TestRoom(_) => {
+            c.env("NVF_TEST_ROOM", "1");
+        }
+        Start::VegasRoom(_) => {
+            c.env("NVF_TEST_ROOM", "vegas");
+        }
+        _ => {}
     }
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
@@ -241,6 +397,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_mo2_instance_is_checked_and_gives_the_games_arguments() {
+        let root = std::env::temp_dir().join(format!("nvf-launcher-mo2-{}", std::process::id()));
+        let game = root.join("Stock Game");
+        let inst = root.join("MO2");
+        std::fs::create_dir_all(game.join("Data")).unwrap();
+        // A real instance has these; upstream's `Layout::open` asks for them (2026-11-27 sync).
+        for d in ["mods", "overwrite"] {
+            std::fs::create_dir_all(inst.join(d)).unwrap();
+        }
+        for p in ["Default", "Modlist High"] {
+            let dir = inst.join("profiles").join(p);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("modlist.txt"), "+A Mod\n").unwrap();
+            std::fs::write(dir.join("plugins.txt"), "*FalloutNV.esm\n*Mod.esp\n").unwrap();
+        }
+        let doubled = game.display().to_string().replace('\\', "\\\\");
+        std::fs::write(inst.join("ModOrganizer.ini"), format!("[General]\ngamePath=@ByteArray({doubled})\nselected_profile=@ByteArray(Default)\n")).unwrap();
+        // The profile asked for, matched without regard to case; the instance's own otherwise.
+        let c = check_mo2(&inst, "modlist high").unwrap();
+        assert_eq!(c.profile, "Modlist High");
+        assert_eq!(c.profiles, ["Default", "Modlist High"]);
+        assert_eq!(c.game, game);
+        assert_eq!(check_mo2(&inst, "").unwrap().profile, "Default");
+        let args = mo2_args(&inst, &c);
+        assert_eq!(args[0], "--data");
+        assert_eq!(PathBuf::from(&args[1]), game.join("Data"));
+        assert_eq!(&args[2..], ["--mo2".to_string(), inst.display().to_string(), "--profile".into(), "Modlist High".into()]);
+        // A folder that is no instance says so in words a player can act on.
+        assert!(check_mo2(&game, "").unwrap_err().contains("ModOrganizer.ini"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_global_instances_base_folder_finds_its_ini() {
+        let root = std::env::temp_dir().join(format!("nvf-launcher-mo2-global-{}", std::process::id()));
+        let (game, base, global) = (root.join("TTW Game"), root.join("MO2").join("INSTANCIA TTW"), root.join("AppData").join("ModOrganizer"));
+        std::fs::create_dir_all(game.join("Data")).unwrap();
+        for d in ["mods", "overwrite", "profiles/Default"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::fs::write(base.join("profiles/Default/modlist.txt"), "+A Mod\n").unwrap();
+        let inst = global.join("TTW");
+        std::fs::create_dir_all(&inst).unwrap();
+        let ini = format!("[General]\ngamePath={}\nselected_profile=Default\n[Settings]\nbase_directory={}\n", game.display(), base.display());
+        std::fs::write(inst.join("ModOrganizer.ini"), ini.replace('\\', "/")).unwrap();
+        let c = check_mo2_in(&base, "", Some(&global)).unwrap();
+        assert_eq!(c.instance, inst);
+        assert_eq!(c.profile, "Default");
+        assert!(mo2_args(&base, &c).contains(&inst.display().to_string()));
+        assert!(check_mo2_in(&base, "", None).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_command_line_counts_every_mod_folder() {
         let exe = Path::new("C:/Games/nvforever.exe");
         let args = vec!["--play".to_string(), "--menu".to_string()];
@@ -273,6 +483,7 @@ mod tests {
         assert_eq!(Start::MainMenu.args(), ["--play", "--menu"]);
         assert_eq!(Start::NewGame.args(), ["--play", "--new-game"]);
         assert_eq!(Start::Explorer.args(), ["--explore"]);
+        assert_eq!(Start::TestRoom(PathBuf::from("s.nvfsave")).args(), ["--play", "--load", "s.nvfsave"]);
         let a = Start::Load(PathBuf::from("s").join("q.nvfsave")).args();
         assert_eq!(&a[..2], ["--play", "--load"]);
         assert!(a[2].ends_with("q.nvfsave"));
@@ -365,5 +576,23 @@ mod tests {
         ] {
             assert!(!is_web_url(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    #[test]
+    fn instances_are_found_in_mod_folders_and_not_deeper() {
+        let root = std::env::temp_dir().join(format!("nvf-find-mo2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for at in ["Modlists/Sunset", "stuff/Other", "stuff/a/TooDeep", "global/FNV"] {
+            std::fs::create_dir_all(root.join(at)).unwrap();
+            std::fs::write(root.join(at).join("ModOrganizer.ini"), "").unwrap();
+        }
+        let mut found = super::find_instances(std::slice::from_ref(&root), Some(&root.join("global")));
+        found.sort();
+        found.dedup();
+        assert_eq!(found, ["Modlists/Sunset", "global/FNV", "stuff/Other"].map(|p| root.join(p)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1023,6 +1023,261 @@ impl SettingsLayout {
     }
 }
 
+// The tiled page [design: Light, 2026-12-05, "make the in-game settings kind of similar to
+// what we did with the launcher"]: the same entries as the list, the settings side by side
+// as tiles under their headings. Headings, crumbs and the Category row keep a line of their
+// own; the list's empty lines are not drawn. A window of the tiled page is measured in the
+// list's row heights ("units"), and its scroll is a line of [`grid_lines`], not an entry.
+
+/// The narrowest a tile may be, and the room between two tiles, in interface units.
+pub const TILE_MIN: f32 = 330.0;
+pub const TILE_GAP: f32 = 8.0;
+/// A line of tiles' height in the list's rows.
+pub const TILE_UNITS: usize = 2;
+/// The most tiles side by side.
+const COLUMNS_MAX: usize = 3;
+
+/// A line of the tiled page: the entries on it, left to right, and its height in units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridLine {
+    pub slots: std::ops::Range<usize>,
+    pub units: usize,
+}
+
+/// How many tiles fit side by side in a list `width` wide (1: the page stays a list).
+pub fn grid_columns(width: f32) -> usize {
+    (((width + TILE_GAP) / (TILE_MIN + TILE_GAP)).floor().max(1.0) as usize).min(COLUMNS_MAX)
+}
+
+/// Whether `e` is drawn as a tile: a setting or a control, not the Category row.
+pub fn is_tile(e: &ViewEntry) -> bool {
+    matches!(e, ViewEntry::Row(id) if *id != RowId::Group)
+}
+
+/// `entries` as the tiled page's lines, at most `columns` tiles to a line.
+pub fn grid_lines(entries: &[ViewEntry], columns: usize) -> Vec<GridLine> {
+    let columns = columns.max(1);
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < entries.len() {
+        let mut end = k + 1;
+        if is_tile(&entries[k]) {
+            while end - k < columns && entries.get(end).is_some_and(is_tile) {
+                end += 1;
+            }
+            out.push(GridLine { slots: k..end, units: TILE_UNITS });
+        } else if entries[k] != ViewEntry::Gap {
+            out.push(GridLine { slots: k..end, units: 1 });
+        }
+        k = end;
+    }
+    out
+}
+
+/// Line `l` is a heading or crumb with a line of tiles right after it.
+fn grid_titles(entries: &[ViewEntry], lines: &[GridLine], l: usize) -> bool {
+    let first = |l: usize| lines.get(l).map(|g| &entries[g.slots.start]);
+    first(l).is_some_and(|e| e.titles()) && first(l + 1).is_some_and(is_tile)
+}
+
+/// The lines drawn from line `first` in a window `room` units high: as many as fit (never
+/// none), less a heading whose tiles are in the next window.
+pub fn grid_window(entries: &[ViewEntry], lines: &[GridLine], first: usize, room: usize) -> std::ops::Range<usize> {
+    let first = first.min(lines.len());
+    let mut end = first;
+    let mut units = 0;
+    while end < lines.len() && (end == first || units + lines[end].units <= room) {
+        units += lines[end].units;
+        end += 1;
+    }
+    while end > first + 1 && grid_titles(entries, lines, end - 1) {
+        end -= 1;
+    }
+    first..end
+}
+
+/// The last line a window `room` units high may start on: from it the rest all fit.
+pub fn grid_last_first(lines: &[GridLine], room: usize) -> usize {
+    let mut first = lines.len().saturating_sub(1);
+    let mut units = lines.last().map_or(0, |g| g.units);
+    while first > 0 && units + lines[first - 1].units <= room {
+        first -= 1;
+        units += lines[first].units;
+    }
+    first
+}
+
+/// The line `id` is on, and its place on it.
+pub fn grid_at(entries: &[ViewEntry], lines: &[GridLine], id: RowId) -> Option<(usize, usize)> {
+    let slot = slot_of(entries, id)?;
+    let l = lines.iter().position(|g| g.slots.contains(&slot))?;
+    Some((l, slot - lines[l].slots.start))
+}
+
+/// The window's first line from `first`, as [`window_first`] for the list: a new choice
+/// brings its line into view and the heading over it; a kept one is only kept in view.
+pub fn grid_first(entries: &[ViewEntry], lines: &[GridLine], first: usize, selected: Option<RowId>, followed: Option<RowId>, room: usize) -> usize {
+    let last = grid_last_first(lines, room);
+    let Some((l, _)) = selected.and_then(|id| grid_at(entries, lines, id)) else { return first.min(last) };
+    let mut first = first.min(l);
+    while first < l && !grid_window(entries, lines, first, room).contains(&l) {
+        first += 1;
+    }
+    if selected != followed && l > 0 && grid_titles(entries, lines, l - 1) && grid_window(entries, lines, l - 1, room).contains(&l) {
+        first = first.min(l - 1);
+    }
+    first.min(last)
+}
+
+/// The tile of line `l` in column `column`, or its last.
+fn grid_pick(entries: &[ViewEntry], lines: &[GridLine], l: usize, column: usize) -> Option<RowId> {
+    let g = lines.get(l)?;
+    entries[(g.slots.start + column).min(g.slots.end - 1)].selectable()
+}
+
+/// The column Up and Down keep: the chosen tile's, or `wanted` while that is further right
+/// than the chosen tile's shorter line (or a heading) reaches.
+pub fn grid_column(entries: &[ViewEntry], lines: &[GridLine], selected: Option<RowId>, wanted: usize) -> usize {
+    match selected.and_then(|id| grid_at(entries, lines, id)) {
+        Some((l, at)) if wanted > at && at + 1 == lines[l].slots.len() => wanted,
+        Some((_, at)) => at,
+        None => 0,
+    }
+}
+
+/// The chosen line once the window moved to `first` (the wheel, the scroll bar): itself when
+/// still drawn, else the nearest drawn line, in column `column`.
+pub fn grid_clamp(entries: &[ViewEntry], lines: &[GridLine], first: usize, selected: Option<RowId>, room: usize, column: usize) -> Option<RowId> {
+    let drawn = grid_window(entries, lines, first, room);
+    if drawn.is_empty() {
+        return selected;
+    }
+    match selected.and_then(|id| grid_at(entries, lines, id)) {
+        Some((l, _)) if drawn.contains(&l) => selected,
+        Some((l, _)) if l >= drawn.end => grid_pick(entries, lines, drawn.end - 1, column),
+        _ => grid_pick(entries, lines, drawn.start, column),
+    }
+}
+
+/// Down (`step` 1) or Up (-1) from `selected`: the line below or above, round the ends, in
+/// column `column` (or its last tile).
+pub fn grid_vertical(entries: &[ViewEntry], lines: &[GridLine], selected: Option<RowId>, step: i32, column: usize) -> Option<RowId> {
+    if lines.is_empty() {
+        return None;
+    }
+    let to = match selected.and_then(|id| grid_at(entries, lines, id)) {
+        Some((l, _)) => (l as i32 + step).rem_euclid(lines.len() as i32) as usize,
+        None if step < 0 => lines.len() - 1,
+        None => 0,
+    };
+    grid_pick(entries, lines, to, column)
+}
+
+/// Right (`step` 1) or Left (-1) from `selected` along its line; at an end, itself.
+pub fn grid_horizontal(entries: &[ViewEntry], lines: &[GridLine], selected: RowId, step: i32) -> Option<RowId> {
+    let (l, at) = grid_at(entries, lines, selected)?;
+    let to = (at as i32 + step).clamp(0, lines[l].slots.len() as i32 - 1) as usize;
+    entries[lines[l].slots.start + to].selectable()
+}
+
+/// The entries the drawn lines `drawn` hold (what the pointer may take).
+pub fn grid_entries(lines: &[GridLine], drawn: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    match lines.get(drawn).and_then(|g| Some(g.first()?.slots.start..g.last()?.slots.end)) {
+        Some(r) => r,
+        None => 0..0,
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    /// A Category row, a heading over four settings, and a heading over one.
+    fn page() -> Vec<ViewEntry> {
+        let (p, q) = (Placement::tab(TAB_ORDER[0]), Placement::tab(TAB_ORDER[1]));
+        let s = |i| ViewEntry::Row(RowId::Setting(i));
+        vec![ViewEntry::Row(RowId::Group), ViewEntry::Gap, ViewEntry::Heading(p), s(0), s(1), s(2), s(3), ViewEntry::Gap, ViewEntry::Heading(q), s(4)]
+    }
+
+    fn id(i: usize) -> Option<RowId> {
+        Some(RowId::Setting(i))
+    }
+
+    #[test]
+    fn grid_columns_by_width() {
+        assert_eq!([0.0, 610.0, 674.0, 1050.0, 1300.0].map(grid_columns), [1, 1, 2, 3, 3]);
+    }
+
+    #[test]
+    fn headings_and_the_category_row_take_a_whole_line_and_gaps_none() {
+        let lines = grid_lines(&page(), 3);
+        let shape: Vec<_> = lines.iter().map(|l| (l.slots.start, l.slots.len(), l.units)).collect();
+        assert_eq!(shape, [(0, 1, 1), (2, 1, 1), (3, 3, 2), (6, 1, 2), (8, 1, 1), (9, 1, 2)]);
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column_over_a_short_line_and_a_heading() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        let mut wanted = 0;
+        let mut at = id(2);
+        let mut down = |at: &mut Option<RowId>, step| {
+            wanted = grid_column(&e, &lines, *at, wanted);
+            *at = grid_vertical(&e, &lines, *at, step, wanted);
+        };
+        down(&mut at, 1);
+        assert_eq!(at, id(3), "the short line's only tile");
+        down(&mut at, -1);
+        assert_eq!(at, id(2), "back to the column kept");
+        down(&mut at, 1);
+        down(&mut at, 1);
+        assert!(matches!(at, Some(RowId::Heading(_))));
+        down(&mut at, 1);
+        assert_eq!(at, id(4));
+        down(&mut at, 1);
+        assert_eq!(at, Some(RowId::Group), "round the end");
+    }
+
+    #[test]
+    fn left_and_right_stop_at_the_lines_ends() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(0), 1), id(1));
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(0), -1), id(0));
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(2), 1), id(2));
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(3), 1), id(3));
+    }
+
+    #[test]
+    fn the_window_never_ends_on_a_heading_and_always_draws_a_line() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        assert_eq!(grid_window(&e, &lines, 0, 11), 0..6);
+        assert_eq!(grid_window(&e, &lines, 0, 5), 0..3);
+        assert_eq!(grid_window(&e, &lines, 0, 2), 0..1, "the heading waits for its tiles");
+        assert_eq!(grid_window(&e, &lines, 2, 1), 2..3, "a tile line taller than the window");
+        assert_eq!(grid_entries(&lines, 2..4), 3..7);
+    }
+
+    #[test]
+    fn the_window_follows_the_choice_and_every_line_can_be_reached() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        assert_eq!(grid_last_first(&lines, 4), 4);
+        for room in 1..=11 {
+            for l in 0..lines.len() {
+                let sel = e[lines[l].slots.start].selectable();
+                for from in 0..lines.len() {
+                    let first = grid_first(&e, &lines, from, sel, None, room);
+                    assert!(grid_window(&e, &lines, first, room).contains(&l), "room {room} line {l} from {from}");
+                }
+            }
+        }
+        assert_eq!(grid_first(&e, &lines, 0, id(4), None, 4), 4, "with the heading over it");
+        assert_eq!(grid_clamp(&e, &lines, 0, id(4), 5, 1), id(1), "scrolled away: the nearest drawn line");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

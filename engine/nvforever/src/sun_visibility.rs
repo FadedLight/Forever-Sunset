@@ -108,6 +108,10 @@ pub struct SunVisibility {
     /// weather's layers use), for the shadow from the light volume, which needs it whether or
     /// not a layer image is published.
     pub cloud_strength: f32,
+    /// Wet World (Nuclear Sunset fork, NVR's setting; nvr_look.rs `wet_world`): x how wet
+    /// the world is (0..1), y, z, w the colour a fully wet surface is multiplied by. Above 0
+    /// it switches the plumbing on by itself, Cloud and Terrain shadows off or not.
+    pub wet: Vec4,
 }
 
 /// Where the cloud shadows come from (#3032 stage 2i M2; `NVF_PLAY_DEBUG_CLOUD_SHADOWS_SOURCE`).
@@ -158,7 +162,7 @@ impl SunVisibility {
     /// Whether the plumbing is on: a feature is switched on or set, or a debug view is
     /// asked for (a debug view alone shows V = C, the cascade shadow).
     pub fn active(&self) -> bool {
-        self.cloud_on() || self.terrain_on() || self.debug != DebugMode::Off
+        self.cloud_on() || self.terrain_on() || self.debug != DebugMode::Off || self.wet.x > 0.0
     }
 
     /// Whether the views take the cloud variant (`NVF_CLOUD_VISIBILITY`): Cloud shadows is
@@ -338,6 +342,8 @@ pub struct SunVisibilityUniform {
     pub terrain_uv: Vec4,
     pub terrain: Vec4,
     pub mode: UVec4,
+    /// Wet World: x how wet (0..1), yzw the wet colour multiplier ([`SunVisibility::wet`]).
+    pub wet: Vec4,
     /// The cloud from the light volume: x its strength, y and z the low-sun band (as `cloud.zw`).
     pub volume: Vec4,
     /// The light volume's fronts (light_volume_reader.wesl `LightVolumeWindow`).
@@ -557,6 +563,7 @@ impl SunVisibilityUniform {
             mask |= MASK_TERRAIN;
         }
         u.mode = UVec4::new(mask, v.debug as u32, 0, 0);
+        u.wet = v.wet;
         u
     }
 }
@@ -712,11 +719,12 @@ pub const CLOUD_VOLUME_ROOM_MARGIN: u32 = 4;
 /// texture every 3D camera has (24, nvf-assets nif_material.rs), the sun visibility's cloud and
 /// terrain maps (40, 41), the ambient occlusion (44), the light volume's arrays (45, 46), the RTGI
 /// volume (48), Physical lighting's aerial perspective LUT (54, sky.rs; its uniform 53 and
-/// sampler 55 are no textures), the bent-normal map (56, ssao.rs) and, on a device without
-/// binding arrays, [`REFLECTION_CUBE_TEXTURES`]. The skin
-/// colour's bindings (51, 52) are storage textures, counted against another limit
+/// sampler 55 are no textures), the bent-normal map (56, ssao.rs), the RT effects' visibility and
+/// its distances (60, 61; #3009) and, on a device without binding arrays,
+/// [`REFLECTION_CUBE_TEXTURES`]. The skin colour's bindings (51, 52) are storage textures, counted
+/// against another limit
 /// [verified against the code: the test `fullest_view_textures_are_the_layouts`].
-pub const FULLEST_VIEW_TEXTURES: u32 = 15 + REFLECTION_CUBE_TEXTURES;
+pub const FULLEST_VIEW_TEXTURES: u32 = 17 + REFLECTION_CUBE_TEXTURES;
 /// A view's reflection cube (nvf-assets reflection_cube.rs: Bevy's `ENVIRONMENT_MAP`) without
 /// binding arrays: the diffuse and the specular cube (bevy_pbr environment_map.rs
 /// `get_bind_group_layout_entries`; with them they are arrays, counted against another limit).
@@ -781,8 +789,9 @@ impl CloudVolumeRoom {
 /// temporal method; the normal prepass, which no camera of the game asks for today but a view may
 /// carry (medium.rs follows it); the transmission texture
 /// on every 3D camera; fog; the reflection cube of authored materials; the sun visibility and the
-/// ambient occlusion in the lighting; the RTGI volume, rtgi_volume/; the skin colour,
-/// sss/screen.rs). Not the tonemapping in the shader (a table more): the arrays
+/// ambient occlusion in the lighting; the RTGI volume, rtgi_volume/; the RT effects of the bounce
+/// light's looks and lamp shadows on the world camera of a room with a volume, rt_shadows/
+/// (#3009); the skin colour, sss/screen.rs). Not the tonemapping in the shader (a table more): the arrays
 /// come with the Volumetric clouds row, which keeps the main view HDR, and the mirror's and the
 /// lens's cameras always are. Nor the layout bits of Bevy features the game does not use (the
 /// test `fullest_view_textures_are_the_layouts` lists them).
@@ -800,6 +809,7 @@ pub fn fullest_view_key() -> MeshPipelineViewLayoutKey {
             | MeshPipelineKey::NVF_CLOUD_VOLUME_VISIBILITY
             | MeshPipelineKey::NVF_AMBIENT_OCCLUSION
             | MeshPipelineKey::NVF_RTGI_VOLUME
+            | MeshPipelineKey::NVF_RT_EFFECTS
             | MeshPipelineKey::NVF_SKIN_ALBEDO
             | MeshPipelineKey::NVF_AERIAL_LUT,
     )
@@ -1047,6 +1057,7 @@ struct GpuParts {
 /// one texel, two layers of the levels' format, zero (no depth). The shader samples a level only
 /// with its presence above 0, which the CPU sets only for a level it binds.
 fn light_fallback(device: &RenderDevice, queue: &RenderQueue) -> TextureView {
+    crate::rtgi_volume::outside_frame_gpu();
     let texture = device.create_texture_with_data(
         queue,
         &TextureDescriptor {
@@ -1075,6 +1086,7 @@ pub const TERRAIN_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 /// requested map, [`usable_uniform`] clears the uniform's terrain bit, so the shader returns
 /// T = 1 before any load; the texel only matters if something reads it anyway.
 fn terrain_fallback(device: &RenderDevice, queue: &RenderQueue) -> TextureView {
+    crate::rtgi_volume::outside_frame_gpu();
     let texel = [crate::terrain_shadows::NO_SHADOW, 0.0, 0.0, 0.0];
     let bytes: Vec<u8> = texel.iter().flat_map(|v| v.to_le_bytes()).collect();
     let texture = device.create_texture_with_data(
@@ -1172,6 +1184,7 @@ fn extract_sun_visibility(
         let mut buffer = UniformBuffer::from(uniform);
         buffer.set_label(Some("nvf_sun_visibility"));
         buffer.write_buffer(&device, &queue);
+        crate::rtgi_volume::outside_frame_gpu();
         let sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("nvf_sun_visibility"),
             address_mode_u: AddressMode::Repeat,
@@ -1297,6 +1310,7 @@ fn prepare_sun_visibility(
     if parts.written != Some(uniform) {
         parts.buffer.set(uniform);
         parts.buffer.write_buffer(&device, &queue);
+        crate::rtgi_volume::outside_frame_gpu();
         parts.written = Some(uniform);
     }
     let cloud = uploaded(gpu.cloud).unwrap_or(&fallback.d2.texture_view);
@@ -1326,13 +1340,36 @@ fn prepare_sun_visibility(
 /// Every statement it adds is under `@if(NVF_SUN_VISIBILITY)`, and the fog block is kept
 /// word for word under `@if(DISTANCE_FOG && !NVF_SUN_VISIBILITY)`, so without the shader
 /// def the text a pipeline compiles is the display-value patch's.
-pub const HOOK_EDITS: [(&str, &str, Place); 6] = [
+pub const HOOK_EDITS: [(&str, &str, Place); 8] = [
     (
         "import bevy_render::maths::{E, powsafe};\n",
         "// NVForever sun visibility (nvforever sun_visibility.rs).
-@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode};
+@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode, nvf_wetness, nvf_wet_tint};
 ",
         Place::After,
+    ),
+    (
+        "    var output_color: vec4<f32> = in.material.base_color;\n",
+        "    // NVForever Wet World (nvforever sun_visibility.rs `wet`, Nuclear Sunset fork): what
+    // faces up gets darker by the wet colour and glossier while the world is wet.
+    @if(NVF_SUN_VISIBILITY)
+    let nvf_wet = nvf_wetness(in.N);
+    @if(NVF_SUN_VISIBILITY)
+    if nvf_wet > 0.0 {
+        output_color = vec4<f32>(output_color.rgb * mix(vec3<f32>(1.0), nvf_wet_tint(), nvf_wet), output_color.a);
+    }
+",
+        Place::After,
+    ),
+    (
+        "    let perceptual_roughness = in.material.perceptual_roughness;\n",
+        "    @if(!NVF_SUN_VISIBILITY)
+    let perceptual_roughness = in.material.perceptual_roughness;
+    // NVForever Wet World: wet surfaces are glossier.
+    @if(NVF_SUN_VISIBILITY)
+    let perceptual_roughness = mix(in.material.perceptual_roughness, min(in.material.perceptual_roughness, 0.2), nvf_wet);
+",
+        Place::Replace,
     ),
     (
         "    // directional lights (direct)\n",
@@ -1656,7 +1693,7 @@ pub(crate) mod tests {
 
     #[test]
     fn uniform_packing() {
-        assert_eq!(SunVisibilityUniform::min_size().get(), 176, "eleven vec4s, as sun_visibility.wesl's struct (the light volume's five among them)");
+        assert_eq!(SunVisibilityUniform::min_size().get(), 192, "twelve vec4s, as sun_visibility.wesl's struct (the light volume's five and Wet World's one among them)");
         let image = Handle::<Image>::default();
         let v = SunVisibility {
             cloud: Some(CloudVisibility { image: image.clone(), uv_scale: Vec2::new(0.5, 0.25), uv_offset: Vec2::new(3.0, 4.0), plane_height: 9_000.0, strength: 1.5 }),
@@ -1712,8 +1749,8 @@ pub(crate) mod tests {
         assert_eq!(crate::volumetric_clouds_lightvol::gpu::LV_FORMAT, TextureFormat::R16Float, "filterable without a feature");
         assert!(!wesl.contains("textureSampleLevel(nvf_terrain_texture") && !wesl.contains("textureSample(nvf_terrain_texture"));
         assert_eq!(TERRAIN_FORMAT, crate::terrain_shadows::OUTPUT_FORMAT, "the stand-in has the producer's format");
-        // Eleven vec4s on the CPU too.
-        assert_eq!(std::mem::size_of::<SunVisibilityUniform>(), 176);
+        // Twelve vec4s on the CPU too.
+        assert_eq!(std::mem::size_of::<SunVisibilityUniform>(), 192);
     }
 
     /// Switched on with nothing published: the plumbing is on and the views take the cloud
@@ -1839,19 +1876,19 @@ pub(crate) mod tests {
         let sky = standard + textures(&unix_lines(include_str!("sky.rs")), "pub struct SkyDisplay {", "\n}\n");
         assert_eq!((standard, nif, folded, sky), (8, 12, 28, 11));
         // Not bindless: the folded terrain is not drawn; with a reflection cube (no binding arrays)
-        // 29 with the arrays, 33 with the margin.
+        // 31 with the arrays, 35 with the margin.
         let others = [nif, standard + 2, standard, sky];
         let material = most_textures((folded, false), &others);
-        assert_eq!((FULLEST_VIEW_TEXTURES, material), (17, 12));
+        assert_eq!((FULLEST_VIEW_TEXTURES, material), (19, 12));
         assert!(!CloudVolumeRoom::new(16, FULLEST_VIEW_TEXTURES, material, false).fits, "WebGPU's default 16");
-        assert!(!CloudVolumeRoom::new(32, FULLEST_VIEW_TEXTURES, material, false).fits, "one short of the margin");
-        assert!(CloudVolumeRoom::new(33, FULLEST_VIEW_TEXTURES, material, false).fits);
-        assert!(CloudVolumeRoom::new(31, FULLEST_VIEW_TEXTURES - REFLECTION_CUBE_TEXTURES, material, false).fits, "the cube takes two of them");
-        // Bindless, the cubes in binding arrays: 26 with the arrays, 30 with the margin. A bindless
+        assert!(!CloudVolumeRoom::new(34, FULLEST_VIEW_TEXTURES, material, false).fits, "one short of the margin");
+        assert!(CloudVolumeRoom::new(35, FULLEST_VIEW_TEXTURES, material, false).fits);
+        assert!(CloudVolumeRoom::new(33, FULLEST_VIEW_TEXTURES - REFLECTION_CUBE_TEXTURES, material, false).fits, "the cube takes two of them");
+        // Bindless, the cubes in binding arrays: 28 with the arrays, 32 with the margin. A bindless
         // terrain counts with what it keeps outside them.
         assert_eq!((most_textures((0, true), &[0, 0, 0, sky]), most_textures((folded, true), &others)), (11, 28));
         let view = FULLEST_VIEW_TEXTURES - REFLECTION_CUBE_TEXTURES;
-        assert!(!CloudVolumeRoom::new(29, view, sky, true).fits && CloudVolumeRoom::new(30, view, sky, true).fits);
+        assert!(!CloudVolumeRoom::new(31, view, sky, true).fits && CloudVolumeRoom::new(32, view, sky, true).fits);
         assert!(CloudVolumeRoom::new(1 << 20, FULLEST_VIEW_TEXTURES, 28, false).fits, "a desktop adapter's limit");
         // The views that take the arrays are HDR, so none tonemaps in the shader; the cube is
         // counted with the others.
@@ -1941,8 +1978,9 @@ pub(crate) mod tests {
         assert_eq!(textures(full) - cube + REFLECTION_CUBE_TEXTURES, FULLEST_VIEW_TEXTURES, "the fallback is the layout's count");
         // The three bits #5077 added: the normal prepass and the RTGI volume one sampled texture
         // each, the skin colour none (storage textures, another limit).
-        // The aerial LUT (#6125) one (54), the ambient occlusion two (44 and the bent normal's 56).
-        for (bit, more) in [(K::NORMAL_PREPASS, 1), (K::NVF_RTGI_VOLUME, 1), (K::NVF_SKIN_ALBEDO, 0), (K::NVF_AERIAL_LUT, 1), (K::NVF_AMBIENT_OCCLUSION, 2)] {
+        // The aerial LUT (#6125) one (54), the ambient occlusion two (44 and the bent normal's 56);
+        // and the RT effects two, their visibility and its distances (60, 61; #3009).
+        for (bit, more) in [(K::NORMAL_PREPASS, 1), (K::NVF_RTGI_VOLUME, 1), (K::NVF_SKIN_ALBEDO, 0), (K::NVF_AERIAL_LUT, 1), (K::NVF_AMBIENT_OCCLUSION, 2), (K::NVF_RT_EFFECTS, 2)] {
             assert!(full.contains(bit), "{bit:?}");
             assert_eq!(textures(full) - textures(full.difference(bit)), more, "{bit:?}");
         }
@@ -2386,7 +2424,7 @@ pub(crate) mod tests {
                     continue;
                 }
                 let at = |s: &str| r.find(s).unwrap_or_else(|| panic!("{case}: {s} missing"));
-                assert!(at("import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode};") < at("fn nvf_apply_pbr_lighting("));
+                assert!(at("import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode, nvf_wetness, nvf_wet_tint};") < at("fn nvf_apply_pbr_lighting("));
                 let wesl = include_str!("sun_visibility.wesl");
                 for f in ["fn nvf_sun_visibility(", "fn nvf_sun_visibility_parts(", "fn nvf_sun_debug_value(", "fn nvf_sun_debug_mode("] {
                     assert!(wesl.contains(f), "sun_visibility.wesl has {f}");

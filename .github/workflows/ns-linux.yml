@@ -1,0 +1,97 @@
+name: ns-linux
+
+# Builds this fork's Linux package (NVForever for Nuclear Sunset: nvforever, nvf-viewer,
+# fnvtool and the launcher, the schemas, lang, the docs and "Play Nuclear Sunset.sh") and
+# keeps it as a workflow artifact; the fork's owner downloads it, checks it and attaches it
+# to the fork's release. Runs when a tag `ns-linux-<build>` is pushed (for example
+# ns-linux-2026.12.05); <build> must equal fork::BUILD (crates/nvf-launcher/src/fork.rs),
+# the same rule as tools/nuclear-sunset/package.ps1 for the Windows zip.
+# It is not NVForever's own release build (release.yml): NVF_OFFICIAL_BUILD stays off, so
+# this package never sends player reports, like the Windows zip built on the owner's PC.
+# No game data is packaged: our programs, the schemas, lang, the licences and the docs only
+# (CLAUDE.md charter). The token is read only: nothing here writes to the repository.
+on:
+  push:
+    tags: ["ns-linux-*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    # Pinned, not ubuntu-latest: a Linux program needs at least the glibc of the system it
+    # was built on (see the note in release.yml). 24.04 has glibc 2.39.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Which build
+        shell: bash
+        run: |
+          build="${GITHUB_REF_NAME#ns-linux-}"
+          want=$(sed -n 's/.*pub const BUILD: &str = "\([^"]*\)".*/\1/p' crates/nvf-launcher/src/fork.rs)
+          if [ "$build" != "$want" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match fork::BUILD $want (raise BUILD first)"
+            exit 1
+          fi
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            engine -> target
+      - name: Linux system libraries for Bevy
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+
+      - name: Build fnvtool and the launcher
+        run: cargo build --release --locked -p fnvtool -p nvf-launcher
+      - name: Build nvforever and nvf-viewer
+        run: cargo build --release --locked -p nvforever -p nvf-viewer
+        working-directory: engine
+        env:
+          # A label for the co-op service only (as release.yml sets it): this fork's name.
+          NVF_BUILD_ORIGIN: ${{ github.repository }}
+
+      # The newest glibc any shipped binary asks for must not pass the floor (release.yml).
+      - name: Linux glibc floor
+        shell: bash
+        run: |
+          floor=2.39
+          fail=0
+          for b in target/release/fnvtool target/release/nvforever-launcher engine/target/release/nvforever engine/target/release/nvf-viewer; do
+            need=$(objdump -T "$b" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+            echo "$b needs glibc $need (floor $floor)"
+            if [ "$(printf '%s\n%s\n' "$floor" "$need" | sort -V | tail -1)" != "$floor" ]; then
+              echo "::error file=.github/workflows/ns-linux.yml::$b needs glibc $need, newer than the floor $floor"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Package
+        shell: bash
+        run: |
+          name="NVForever-ns-${BUILD}-x86_64-unknown-linux-gnu"
+          mkdir -p "dist/$name/docs/nuclear-sunset"
+          cp target/release/fnvtool target/release/nvforever-launcher engine/target/release/nvforever engine/target/release/nvf-viewer "dist/$name/"
+          cp -r schemas lang "dist/$name/"
+          cp README.md LICENSE LEGAL.md NUCLEAR-SUNSET.md tools/release/README-release.md "dist/$name/"
+          cp tools/release/nvforever.sh tools/release/nvf-viewer.sh "tools/nuclear-sunset/Play Nuclear Sunset.sh" tools/nuclear-sunset/START-HERE.txt "dist/$name/"
+          cp docs/nuclear-sunset/*.md "dist/$name/docs/nuclear-sunset/"
+          # The notices of every third-party package the programs are built from.
+          python tools/release/third_party_licenses.py --target x86_64-unknown-linux-gnu --out "dist/$name/THIRD-PARTY-LICENSES.txt"
+          chmod +x "dist/$name/"*.sh "dist/$name/nvforever" "dist/$name/nvf-viewer" "dist/$name/fnvtool" "dist/$name/nvforever-launcher"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NVForever-ns-${{ env.BUILD }}-x86_64-unknown-linux-gnu
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256

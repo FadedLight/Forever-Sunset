@@ -302,6 +302,12 @@ impl ScriptState {
         self.pending_game.is_some()
     }
 
+    /// A restored save's LoadGame and PostLoadGame events or its Script Runner load
+    /// files are still to run (under the start's screen, `crate::loading`).
+    pub fn load_moments_pending(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.loaded_pending.is_some() || rt.load_files)
+    }
+
     /// Start the usual load path again with a fresh runtime and the already decoded plugins.
     pub(crate) fn queue_pilot_reload(&mut self, pending: PendingGame) -> Result<(), String> {
         let data = self.rt.as_ref().ok_or("the script runtime is unavailable")?.game.data;
@@ -561,6 +567,16 @@ pub fn engine_menu_closed(script: Option<&mut ScriptState>, mode: Mode) {
     }
 }
 
+/// The Script Runner files the player does not want run: `script-runner-skip.txt` beside
+/// NVForever's settings file, one file name per line, `;` or `#` starting a comment line
+/// (`fnv_game::script_runner::SrState::skip`). Missing: none.
+fn script_runner_skip() -> Vec<String> {
+    let Some(path) = fnv_install::EngineHome::user().map(|h| h.config_file().with_file_name("script-runner-skip.txt")) else { return Vec::new() };
+    std::fs::read_to_string(path)
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';') && !l.starts_with('#')).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 /// JIP's Script Runner files of a moment (`fnv_game::script_runner`), in the played world;
 /// each file's outcome in the log.
 fn script_runner(rt: &mut Runtime, sim: &mut SimState, m: Moment) {
@@ -699,12 +715,24 @@ fn land_texture_at(play: &PlayData, world: u32, x: i32, y: i32, p: [f32; 3]) -> 
 }
 
 fn with_ray_caster<R>(phys: &mut PhysState, play: &PlayData, worldspace: u32, f: impl FnOnce() -> R) -> R {
+    with_ray_and_p2b(phys, play, worldspace, &[], None, f)
+}
+
+fn with_ray_and_p2b<R>(
+    phys: &mut PhysState,
+    play: &PlayData,
+    worldspace: u32,
+    p2b_candidates: &[crate::codemod_p2b::SpatialCandidate],
+    p2b_regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
+    f: impl FnOnce() -> R,
+) -> R {
     let filter = fnv_phys::world::Filter { exclude: phys.player.as_ref().map(|c| vec![c.key()]).unwrap_or_default(), no_terrain: true, ..Default::default() };
-    let world = std::cell::RefCell::new(&mut phys.world);
+    let phys_cell = std::cell::RefCell::new(phys);
     let caster = |a: [f32; 3], b: [f32; 3], kind: fnv_game::ray::CastKind| {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let mut w = world.borrow_mut();
+        let mut p = phys_cell.borrow_mut();
+        let w = &mut p.world;
         let hit = match kind {
             fnv_game::ray::CastKind::Scene => w.queries_for_ray(a, d, len, &filter).ray(a, d, len, &filter),
             fnv_game::ray::CastKind::World => {
@@ -740,7 +768,13 @@ fn with_ray_caster<R>(phys: &mut PhysState, play: &PlayData, worldspace: u32, f:
             fnv_game::ray::Hit { distance: h.distance, point: h.point, form, material: h.material }
         })
     };
-    fnv_game::ray::with_caster(&caster, f)
+    let queries = crate::codemod_p2b::ScriptTickPhase2bQueries::new(
+        &phys_cell,
+        p2b_candidates,
+        worldspace,
+        p2b_regions,
+    );
+    crate::codemod_p2b::with_live_phase2b_queries(&queries, || fnv_game::ray::with_caster(&caster, f))
 }
 
 pub(crate) fn with_itr_weapon_events(
@@ -783,6 +817,11 @@ impl Runtime {
         // same interval when they start).
         let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, ..GameConfig::default() };
         let mut game = Game::new(data, World::new(sim.forms, sim.refs, sim.world.config()), cfg);
+        let skip = script_runner_skip();
+        if !skip.is_empty() {
+            info!("script runner: the player's skip list: {}", skip.join(", "));
+            Game::set_script_runner_skip(skip);
+        }
         if let Some(tweaks) = tweaks {
             game.bind_stewie_stat_settings(tweaks);
         }
@@ -1817,7 +1856,7 @@ struct PlayCtx<'a> {
 impl PlayCtx<'_> {
     fn display(&self, form: FormId) -> String {
         let base = self.sim.base_of(form.0).unwrap_or(form);
-        self.sim.name(base).map(str::to_string).unwrap_or_else(|| self.data.name(form))
+        self.sim.name(base).map(std::borrow::Cow::into_owned).unwrap_or_else(|| self.data.name(form))
     }
 }
 
@@ -2291,6 +2330,7 @@ fn time_multiplier(
     sound: Option<ResMut<crate::audio_out::SoundSpeed>>,
     mut clock: ResMut<Time<Virtual>>,
     mut player_scale: ResMut<PlayerTimeScale>,
+    mod_time: Option<Res<crate::codemod_p2b::TimeScaleLayerState>>,
     (mut told, mut told_turbo): (Local<Option<f32>>, Local<Option<f32>>),
 ) {
     let Some(rt) = script.rt.as_mut() else { return };
@@ -2309,8 +2349,12 @@ fn time_multiplier(
         }
     }
     // A VATS camera shot's Player time multiplier: the player against the world it slows
-    // (`kill_cam::KillCam::player_scale`).
-    let exempt = 1.0 / turbo.max(0.01) * kill_cam.as_deref().and_then(|k| k.player_scale()).unwrap_or(1.0);
+    // (`kill_cam::KillCam::player_scale`), plus any active Code Mods 0.2 time-scale layer
+    // (empty-layer fast path leaves vanilla `sgtm` / Turbo / VATS 100% untouched).
+    let mod_active = mod_time.as_deref().filter(|m| !m.is_empty());
+    let mod_world = mod_active.map_or(1.0, |m| m.effective_world_scale());
+    let mod_player_comp = mod_active.map_or(1.0, |m| m.player_compensation());
+    let exempt = 1.0 / turbo.max(0.01) * kill_cam.as_deref().and_then(|k| k.player_scale()).unwrap_or(1.0) * mod_player_comp;
     if (player_scale.0 - exempt).abs() > 1e-6 {
         player_scale.0 = exempt;
     }
@@ -2320,7 +2364,7 @@ fn time_multiplier(
     // Sounds follow VATS's own sound scale: while targets are chosen, no slower than firing
     // (`VatsMode::sound_scale`, #3784).
     let vats_sound = kill_scale.unwrap_or_else(|| vats.as_deref().map_or(1.0, |v| v.sound_scale()));
-    let others = scale.as_deref().map_or(1.0, |s| s.0.max(0.0)) * wheel.as_deref().map_or(1.0, |w| w.time_scale()) * turbo;
+    let others = scale.as_deref().map_or(1.0, |s| s.0.max(0.0)) * wheel.as_deref().map_or(1.0, |w| w.time_scale()) * turbo * mod_world;
     let engine = others * vats_scale;
     let want = asked * engine;
     if (clock.relative_speed() - want).abs() > 1e-6 {
@@ -2608,6 +2652,65 @@ fn slowest_line(slowest: &[(fnv_sim::FormId, std::sync::Arc<str>, std::time::Dur
     slowest.iter().map(|(_, label, d)| format!("{label} {:.1} ms", d.as_secs_f64() * 1000.0)).collect::<Vec<_>>().join(", ")
 }
 
+/// `NVF_PLAY_TEST_SCRIPT_TIMES=<seconds>`: every that many real seconds, the scripts and parts of
+/// the tick that took the most time since (`fnv_game::script_times`). Measuring only.
+fn log_script_times() {
+    use std::sync::{Mutex, OnceLock};
+    static EVERY: OnceLock<Option<f64>> = OnceLock::new();
+    static LAST: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    let every = EVERY.get_or_init(|| {
+        let every = std::env::var("NVF_PLAY_TEST_SCRIPT_TIMES").ok()?.trim().parse::<f64>().ok().filter(|v| *v > 0.0)?;
+        fnv_game::script_times::enable();
+        Some(every)
+    });
+    let Some(every) = *every else { return };
+    let Ok(mut last) = LAST.lock() else { return };
+    let (since, frames) = last.get_or_insert_with(|| (Instant::now(), 0));
+    *frames += 1;
+    let seconds = since.elapsed().as_secs_f64();
+    if seconds < every {
+        return;
+    }
+    let frames = f64::from(std::mem::take(frames));
+    *since = Instant::now();
+    let all = fnv_game::script_times::take();
+    let total: f64 = all.iter().map(|t| t.seconds).sum();
+    info!("script times: {seconds:.1} s, {frames:.0} frames, {:.3} ms a frame in {} scripts and parts", total * 1e3 / frames, all.len());
+    for t in all.iter().take(25) {
+        info!("script times: {:.3} ms a frame, {:.1} calls a frame, longest {:.1} ms: {}", t.seconds * 1e3 / frames, f64::from(t.calls) / frames, t.longest * 1e3, t.name);
+    }
+}
+
+/// The new game's files run once the player's models are in place, as in the
+/// original, where a new game's scripts start with the player loaded [observed: B42
+/// Inertia's `ln_B42Inertia.txt` asks `Player.GetNifScale "NeckController" 2` one
+/// frame after it runs; on NVForever's first frame the first-person tree was not yet
+/// told, the answer was 0 and its "Install latest Compatibility Skeleton" box showed,
+/// log nvforever-20261125-152502-11852.log; from a save the same question reads 1,
+/// log nvforever-20261125-153358-7876.log]. At most NEW_GAME_FILES_WAIT frames. A
+/// save's load files likewise.
+fn runner_start_files(rt: &mut Runtime) {
+    if !(rt.new_game_files || rt.load_files) {
+        return;
+    }
+    let ready = !rt.game.scene.uses_separate_player_models() || rt.game.scene.has_tree(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::FirstPerson);
+    rt.new_game_files_waited += 1;
+    if ready || rt.new_game_files_waited > NEW_GAME_FILES_WAIT {
+        if !ready {
+            info!("script runner: new game files run without the player's first-person model after {NEW_GAME_FILES_WAIT} frames");
+        }
+        rt.new_game_files_waited = 0;
+        // A benchmark run runs no Script Runner files (upstream).
+        let files = !crate::benchmark_run();
+        if std::mem::take(&mut rt.load_files) && files {
+            log_script_runner(rt.game.run_script_runner(Moment::Load), Moment::Load);
+        }
+        if std::mem::take(&mut rt.new_game_files) && files {
+            log_script_runner(rt.game.run_script_runner(Moment::NewGame), Moment::NewGame);
+        }
+    }
+}
+
 /// One frame of scripts, then their effects.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_scripts(
@@ -2677,6 +2780,57 @@ pub(crate) fn run_scripts(
                     tiles.load(&mut rt.game, &sim.world, code_mods.as_deref());
                     with_world(&mut rt, &mut sim, start_menu_frames);
                     rt.start_frames_before_load = true;
+                    // Phase 2C.1: hydrate `codemod_world_v1` (quests, discovered markers, active effects)
+                    // for loaded mods while keeping uninstalled mods as inert tombstones.
+                    if let Some(b2c1) = code_mods.as_deref().and_then(|l| l.phase2c1_bridge()) {
+                        let active_mods = code_mods
+                            .as_deref()
+                            .map(|l| l.enabled_mod_ids())
+                            .unwrap_or_default();
+                        b2c1.import_world_section(
+                            saved_code_mods.codemod_world_v1.clone(),
+                            &active_mods,
+                        );
+                    }
+                    // Phase 2D: hydrate `codemod_vehicles_v1` (vehicle poses & trunk items).
+                    if let Some(b2d) = code_mods.as_deref().and_then(|l| l.phase2d_bridge()) {
+                        b2d.restore_from_save(saved_code_mods.codemod_vehicles_v1.clone());
+                    }
+                    // Phase 2C: restore `runtime_forms_v1` bindings & inert tombstones BEFORE `World::restore`.
+                    let snap = if let Some(ref rf_section) = saved_code_mods.runtime_forms_v1 {
+                        let active_mods = code_mods
+                            .as_deref()
+                            .map(|l| l.enabled_mod_ids())
+                            .unwrap_or_default();
+                        let (rebind, tombstones) = if let Some(b2c) = code_mods.as_deref().and_then(|l| l.phase2c_bridge()) {
+                            b2c.plan_runtime_forms_restore(rf_section, &active_mods)
+                        } else {
+                            let ts = rf_section
+                                .bindings
+                                .iter()
+                                .filter(|b| fnv_save::is_codemod_runtime_form(b.form_id) && !active_mods.contains(&b.mod_id))
+                                .map(|b| b.form_id)
+                                .collect();
+                            (Default::default(), ts)
+                        };
+                        if !rebind.is_empty() || !tombstones.is_empty() {
+                            match serde_json::to_value(&*snap).ok().and_then(|mut v| {
+                                let rep = fnv_save::rebind_runtime_forms_json(&mut v, &rebind, &tombstones);
+                                info!(
+                                    "load: runtime_forms_v1 restored: {} rebound, {} tombstoned forms, {} refs dropped, {} items dropped",
+                                    rep.rebound_ids, rep.tombstoned_forms, rep.dropped_refs, rep.dropped_items
+                                );
+                                serde_json::from_value(v).ok()
+                            }) {
+                                Some(rebound) => Box::new(rebound),
+                                None => snap,
+                            }
+                        } else {
+                            snap
+                        }
+                    } else {
+                        snap
+                    };
                     // Test aid: `save::read_for_load` lets no save through that fails here.
                     let restore = if std::env::var_os("NVF_PLAY_TEST_LOAD_FAILS_LATE").is_some() { Err("test aid NVF_PLAY_TEST_LOAD_FAILS_LATE".to_string()) } else { rt.restore_save(&mut sim, *snap) };
                     match restore {
@@ -2703,6 +2857,10 @@ pub(crate) fn run_scripts(
                             // restore takes the game's state, lambdas included, from the
                             // save): the game restart's, then the load's after LoadGame.
                             with_world(&mut rt, &mut sim, |rt| {
+                                // Bind Phase 2C to the restored world before starting its guests.
+                                if let Some(b2c) = code_mods.as_deref().and_then(|l| l.phase2c_bridge()) {
+                                    b2c.reset_for_new_session(rt.game.world.instance_id());
+                                }
                                 rt.codemods = crate::codemods::Session::start(
                                     code_mods.as_deref(), saved_code_mods, &mut rt.game,
                                 );
@@ -2746,6 +2904,9 @@ pub(crate) fn run_scripts(
                 if !restored {
                     if code_mods.is_some() {
                         with_world(&mut rt, &mut sim, |rt| {
+                            if let Some(b2c) = code_mods.as_deref().and_then(|l| l.phase2c_bridge()) {
+                                b2c.reset_for_new_session(rt.game.world.instance_id());
+                            }
                             rt.codemods = crate::codemods::Session::start(
                                 code_mods.as_deref(), Default::default(), &mut rt.game,
                             );
@@ -2851,6 +3012,18 @@ pub(crate) fn run_scripts(
         if screen.active() || door_holds {
             if let Some(rt) = st.rt.as_mut() {
                 rt.game.loading = true;
+                // A loaded save's LoadGame and PostLoadGame handlers and its Script Runner
+                // load files run under the start's screen once all else is in
+                // (`crate::loading`, `Loading::mods_turn`): seconds of mods' setup
+                // (RefreshAnimData, FileExists, CompileScript) froze the first frames
+                // after the screen before [the owner's tester, 2026-12-03: "the game
+                // loads in and then I have to wait for it to load up a second time"].
+                if screen.mods_turn && !paused.0 {
+                    with_world(rt, &mut sim, |rt| {
+                        run_start_hooks(rt);
+                        runner_start_files(rt);
+                    });
+                }
             }
         } else if tiles.main_menu_open() {
             if let Some(rt) = st.rt.as_mut() {
@@ -2944,6 +3117,12 @@ pub(crate) fn run_scripts(
     if rt.game.events.is_empty() {
         rt.game.hud.sync_corner_queue(corner.total());
     }
+    let p2b_candidates = if rt.codemods.is_some() {
+        crate::codemod_p2b::collect_spatial_candidates(&sim, &phys, None)
+    } else {
+        Vec::new()
+    };
+    let p2b_data = rt.codemods.is_some().then_some(rt.game.data);
     with_world(rt, &mut sim, |rt| {
         if let Some(mods) = rt.codemods.as_deref_mut() {
             // Refresh gameplay time with the current world. The render-frame counter was
@@ -2975,24 +3154,7 @@ pub(crate) fn run_scripts(
         // told, the answer was 0 and its "Install latest Compatibility Skeleton" box showed,
         // log nvforever-20261125-152502-11852.log; from a save the same question reads 1,
         // log nvforever-20261125-153358-7876.log]. At most NEW_GAME_FILES_WAIT frames.
-        if rt.new_game_files || rt.load_files {
-            let ready = !rt.game.scene.uses_separate_player_models()
-                || rt.game.scene.has_tree(FormId::PLAYER_REF, fnv_game::nif_blocks::ModelView::FirstPerson);
-            rt.new_game_files_waited += 1;
-            if ready || rt.new_game_files_waited > NEW_GAME_FILES_WAIT {
-                if !ready {
-                    info!("script runner: new game files run without the player's first-person model after {NEW_GAME_FILES_WAIT} frames");
-                }
-                rt.new_game_files_waited = 0;
-                let files = !crate::benchmark_run();
-                if std::mem::take(&mut rt.load_files) && files {
-                    log_script_runner(rt.game.run_script_runner(Moment::Load), Moment::Load);
-                }
-                if std::mem::take(&mut rt.new_game_files) && files {
-                    log_script_runner(rt.game.run_script_runner(Moment::NewGame), Moment::NewGame);
-                }
-            }
-        }
+        runner_start_files(rt);
         if std::mem::take(&mut rt.opening_pending) {
             // The extender's NewGame event as the new game begins; a `--cell` start is
             // the console's CenterOnCell from the main menu, which runs none
@@ -3023,7 +3185,7 @@ pub(crate) fn run_scripts(
                 "t": secs(rt.started), "gt": rt.game.time}));
         }
         due.clear();
-        with_ray_caster(&mut phys, &play.0, location.world, || {
+        with_ray_and_p2b(&mut phys, &play.0, location.world, &p2b_candidates, p2b_data.map(|d| &d.regions), || {
             for c in &console {
                 console_out.push(crate::console::run_call(rt, c));
             }
@@ -3066,12 +3228,13 @@ pub(crate) fn run_scripts(
             .chain(phys.npcs.iter().map(|(&r, b)| (FormId(r), b.ch.air_time)))
             .filter(|(_, t)| *t > 0.0)
             .collect();
-        with_ray_caster(&mut phys, &play.0, location.world, || {
+        with_ray_and_p2b(&mut phys, &play.0, location.world, &p2b_candidates, p2b_data.map(|d| &d.regions), || {
             rt.game.tick();
             if let Some(mods) = rt.codemods.as_deref_mut() {
                 mods.tick(&mut rt.game);
             }
         });
+        log_script_times();
         apply_pushes(&mut rt.game, &mut phys);
         rt.ticked = true;
         crate::aid::after_tick(rt, aid_from);
@@ -3261,7 +3424,7 @@ pub(crate) fn run_scripts(
                 if let Some(b) = bindings.as_deref() {
                     note.text = crate::lockpick::help::expand_keys(&note.text, b);
                 }
-                info!("on screen: {}", note.text.trim().replace('\n', " / "));
+                info!("on screen: {}{}", note.text.trim().replace('\n', " / "), note.log_tag());
                 if !note.already_queued {
                     rt.game.notify_corner_message(
                         &note.text,
@@ -3304,6 +3467,33 @@ pub(crate) fn run_scripts(
         }
     }
     rt.game.hud.sync_corner_queue(corner.total());
+}
+
+/// Game seconds a script's Pip-Boy lock (DisablePlayerControls, the Pip-Boy group) may
+/// hold outside a story scene before it is let go [design: Light, 2026-12-04, the
+/// Pip-Boy would not open; observed in his log: "Pip-Boy disabled by scripts" for
+/// minutes. B42 Inject turns the Pip-Boy off for an item's animation and on again only
+/// when that animation's detach event comes; one that never comes left it off].
+const PIPBOY_LOCK_LIMIT: f64 = 60.0;
+
+/// Self-fix: let go of a Pip-Boy lock held past [`PIPBOY_LOCK_LIMIT`] that no story
+/// scene holds (`Game::story_locked`), logged once per release.
+fn release_stale_pipboy_lock(script: &mut ScriptState, since: &mut Option<f64>) {
+    const PIPBOY: usize = 1;
+    let Some(rt) = script.rt.as_mut() else { return };
+    let g = &mut rt.game;
+    if !g.player.controls_disabled[PIPBOY] || g.story_locked[PIPBOY] || g.dialogue.is_some() {
+        *since = None;
+        return;
+    }
+    let start = *since.get_or_insert(g.time);
+    if g.time - start < PIPBOY_LOCK_LIMIT {
+        return;
+    }
+    let by = g.player.controls_disabled_by.as_ref().map_or_else(|| "an unknown script".to_string(), |c| c.unit.to_string());
+    info!("self-fix: the Pip-Boy was held off by {by} for {:.0} s outside a scene: let go", g.time - start);
+    g.player.controls_disabled[PIPBOY] = false;
+    *since = None;
 }
 
 /// Mirror the live player view's heading into `SimState`'s player reference right before
@@ -3365,7 +3555,8 @@ pub(crate) fn apply_script_player_heading(
 /// The control groups scripts turned off or on this frame reach the player's controls
 /// (`control::ControlLocks`; the next frame's input obeys them), the log and the trace
 /// (a `controls` line with the groups now disabled).
-fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, mut stats: ResMut<crate::control::LockStats>) {
+fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, mut stats: ResMut<crate::control::LockStats>, mut pipboy_since: Local<Option<f64>>) {
+    release_stale_pipboy_lock(&mut script, &mut pipboy_since);
     let now = script.locks();
     if *locks == now {
         return;
@@ -3388,7 +3579,9 @@ fn sync_locks(mut script: ResMut<ScriptState>, mut locks: ResMut<ControlLocks>, 
     if names.is_empty() {
         info!("player controls: all enabled");
     } else {
-        info!("player controls: {} disabled by scripts", names.join(", "));
+        // Who holds them, so a lock that never lets go can be traced to its script.
+        let by = script.rt.as_ref().and_then(|rt| rt.game.player.controls_disabled_by.as_ref()).map_or_else(String::new, |c| format!(" (last: {})", c.unit));
+        info!("player controls: {} disabled by scripts{by}", names.join(", "));
     }
     script.trace_note(serde_json::json!({"kind": "controls", "disabled": names}));
 }
@@ -3438,12 +3631,18 @@ fn sync_closed_pipboy(game: &fnv_game::Game<'_>, events: &[Event], active: &mut 
 fn hold_player(
     script: Res<ScriptState>,
     active: Res<ActiveMenu>,
-    (paused, wait): (Res<crate::pause::Paused>, Res<crate::wait::WaitMenu>),
+    (paused, wait, mod_list, bug_log): (Res<crate::pause::Paused>, Res<crate::wait::WaitMenu>, Option<Res<crate::mod_list::ModList>>, Option<Res<crate::bug_log::BugLog>>),
     (terminal, lockpick, console, recipe, roulette, repair): EngineMenus,
     (blackjack, poker, caravan, wheel, slots, darts, fillet, pool): (Option<Res<crate::blackjack::BlackjackScreen>>, Res<crate::poker::PokerScreen>, Option<Res<crate::caravan::CaravanScreen>>, Option<Res<crate::companion_wheel::WheelScreen>>, Option<Res<crate::slots::SlotsScreen>>, Option<Res<crate::minigames::DartsScreen>>, Option<Res<crate::minigames::FilletScreen>>, Option<Res<crate::pool::PoolScreen>>),
     state: Res<State<PlayState>>,
     mut next: ResMut<NextState<PlayState>>,
 ) {
+    // Our Mod List and Bug Log panels hold `Menu` too; without this they were sent back to
+    // `Playing` (and closed) the frame they opened [observed 2026-11-21: "bug log: open",
+    // then the pointer hidden and the world running on].
+    if mod_list.is_some_and(|m| m.open) || bug_log.is_some_and(|b| b.open) {
+        return;
+    }
     // The pause menu is also a `PlayState::Menu` without an engine menu: it is its own.
     // So are the wait menu (`crate::wait`), a terminal (`crate::terminal`), the
     // lockpicking menu (`crate::lockpick`), the console (`crate::console`), the recipe
