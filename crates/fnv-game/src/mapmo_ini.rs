@@ -13,23 +13,17 @@
 //! written on the HUD's root as the script would, for those traits the tree does not hold
 //! already. 85 of the 103 `_MAPMO` traits the mod's menus read follow this rule; the others
 //! stay 0.
-//!
-//! The INI seeding fallback was removed because MAPMO's script now runs headless and sets
-//! the traits itself [observed: mapmo-startmenu2.out.json shows trait.xpos=734, inichecked=1].
 
 use fnv_ui::{TileId, Ui, Value};
 
 /// The plugin whose settings these are.
-#[allow(dead_code)]
 pub(crate) const PLUGIN: &str = "Main And Pause Menus Overhaul.esm";
 /// Its INI, from the game's folder.
-#[allow(dead_code)]
 pub(crate) const INI: &str = "Data\\config\\Main And Pause Menus Overhaul.ini";
 
 /// The numeric settings of the INI as trait names and values: `iX=5 ;note` is
 /// `("_MAPMOX", 5.0)`. Keys must start with a type letter (`i`, `b`, `f`); text values
 /// and a repeated key's later lines are left out (the first holds).
-#[allow(dead_code)]
 pub(crate) fn traits(text: &str) -> Vec<(String, f64)> {
     let mut out: Vec<(String, f64)> = Vec::new();
     for line in text.lines() {
@@ -56,7 +50,6 @@ pub(crate) fn traits(text: &str) -> Vec<(String, f64)> {
 
 /// Write the INI's settings on the HUD's root `root` where it holds no such trait; how
 /// many were written.
-#[allow(dead_code)]
 pub(crate) fn seed(ui: &mut Ui, root: TileId, text: &str) -> usize {
     let mut n = 0;
     for (name, value) in traits(text) {

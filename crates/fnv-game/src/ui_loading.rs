@@ -396,7 +396,12 @@ pub fn load(game: &mut Game<'_>, files: Box<dyn Source + Send + Sync>, paths: im
             Ok(root) => {
                 if *name == "HUDMainMenu" {
                     crate::ui_hud::build_with(&mut ui, game.tweaks.armor_condition);
-
+                    if game.data.load_order.iter().any(|p| p.eq_ignore_ascii_case(crate::mapmo_ini::PLUGIN)) {
+                        if let Some(text) = game.mod_files.read_root_utf8(crate::mapmo_ini::INI) {
+                            let n = crate::mapmo_ini::seed(&mut ui, root, &text);
+                            tracing::info!("ui: MAPMO's settings: {n} traits written on the HUD from its INI as a fallback until its script writes them");
+                        }
+                    }
                 }
                 if ysi_present {
                     let code = class_code(&ui, root);
