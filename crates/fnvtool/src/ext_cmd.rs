@@ -385,6 +385,9 @@ pub fn run(cmd: ExtCmd) -> anyhow::Result<Value> {
             let placed = fos.as_ref().and_then(|f| f.player().ok()).is_some_and(|p| p.place.is_some());
             let (set, mut input) = query_input(&job, if placed { None } else { start_cell.as_deref() })?;
             if start_menu {
+                // As the engine: the start-game-enabled quests run (a new game's state)
+                // when the start menu's frames run, before any save is read.
+                input["new_game"] = json!(true);
                 if let Some(actions) = input["actions"].as_array_mut() {
                     actions.insert(0, json!({"op": "start_menu_frames", "frames": 60}));
                 }
