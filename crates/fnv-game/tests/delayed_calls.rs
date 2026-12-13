@@ -492,3 +492,31 @@ fn repeated_lambda_creation_reclaims_and_bounds_capture_slots() {
         restored.ext.arrays.len(),
     );
 }
+
+/// Nuclear Sunset's "Melee - Hitstop Effects" (`SCPTHitstopOnHitUDF`): store the speed,
+/// slow the clock, and restore the stored speed a moment later. A swing that hits two actors
+/// in one frame runs it twice; the second run stored the first's slow speed, and both
+/// restores then put the slow speed back: the world stayed at 10 % (the owner's log of
+/// 2026-12-13, two hits 2 ms apart, then no change in 49 s).
+#[test]
+fn a_hitstop_run_twice_in_one_frame_still_gives_the_speed_back() {
+    let f = fixture();
+    let mut g = new_game(&f);
+    let hit = r#"
+        Player.AuxVarSetFlt "GlobalTimeMultiplier" (GetGlobalTimeMultiplier)
+        SetGlobalTimeMultiplier 0.1 1
+        CallAfterSeconds 0.003 ({} => SetGlobalTimeMultiplier (Player.AuxVarGetFlt "GlobalTimeMultiplier")) 1
+    "#;
+    run(&mut g, hit);
+    run(&mut g, hit);
+    assert_eq!(g.ui.time_multiplier, Some(0.1));
+    for _ in 0..3 {
+        g.tick();
+    }
+    assert_eq!(g.ui.time_multiplier, Some(1.0), "the speed the frame began with comes back");
+    // A later frame reads the speed as it is: a slowing another script left stays readable.
+    run(&mut g, "SetGlobalTimeMultiplier 0.5");
+    g.tick();
+    run(&mut g, r#"Player.AuxVarSetFlt "Seen" (GetGlobalTimeMultiplier)"#);
+    assert_eq!(g.ui.time_multiplier, Some(0.5));
+}

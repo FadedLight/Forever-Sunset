@@ -140,6 +140,7 @@ pub mod nvse_unlisted;
 pub mod nvse_unlisted2;
 pub mod nvse_json;
 pub mod delayed;
+pub(crate) mod mapmo_ini;
 pub mod nvse_refs;
 pub mod nvse_misc;
 pub mod nvse_data;

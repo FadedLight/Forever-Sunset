@@ -1828,7 +1828,7 @@ pub fn menu_anchor(dialog: bool) -> Vec2 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: View, mut kit: FontKit, (mut drawn, mut others): (Local<Drawn>, Local<MenusDrawn>), mut nodes: Nodes, mut blur: ResMut<super::menus::TileMenuBlur>, glyphs: Res<crate::pad::PadGlyphs>, (mut hunt, time): (Option<ResMut<crate::bug_hunt::BugHunt>>, Res<Time>)) {
+pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: View, mut kit: FontKit, (mut drawn, mut others): (Local<Drawn>, Local<MenusDrawn>), mut nodes: Nodes, mut blur: ResMut<super::menus::TileMenuBlur>, glyphs: Res<crate::pad::PadGlyphs>, (mut hunt, time): (Option<ResMut<crate::bug_hunt::BugHunt>>, Option<Res<Time>>)) {
     let scale = view.windows.single().map_or(1.0, |w| w.height() / 960.0);
     let window = view.windows.single().map_or((1280.0, 960.0), |w| (w.width(), w.height()));
     let heading = view.hud.as_ref().map_or(0.0, |h| h.heading);
@@ -1934,7 +1934,7 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
     // high (`fnv_game::ui_hud::write`), a unit `scale` times the size it is in the menus.
     let _hud = crate::interface::hud_units();
     let hud_scale = scale * interface::ui_scale();
-    let watch = hunt.as_deref_mut().filter(|h| h.ui_watch > 0.0).map(|h| UiWatch { hunt: h, dt: time.delta_secs(), screen: (f64::from(window.0 / hud_scale), f64::from(window.1 / hud_scale)) });
+    let watch = hunt.as_deref_mut().filter(|h| h.ui_watch > 0.0).map(|h| UiWatch { hunt: h, dt: time.as_deref().map_or(0.0, Time::delta_secs), screen: (f64::from(window.0 / hud_scale), f64::from(window.1 / hud_scale)) });
     hud(&mut commands, &script, &view, &mut kit, &mut drawn, &mut nodes, hud_scale, heading, &glyphs, watch);
 }
 
