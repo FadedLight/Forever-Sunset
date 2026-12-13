@@ -205,8 +205,24 @@ pub fn built_in(name: &str) -> Option<&'static str> {
 
 /// Labels for settings that mods' scripts read and no menu file names, so [`BUILT_IN`]
 /// has none [design: NVForever's own words from the setting's name, LEGAL.md; observed:
-/// no GMST record for them in the Nuclear Sunset load order, 2026-12-05].
-const SCRIPT_ONLY: &[(&str, &str)] = &[("sName", "Name"), ("sNo", "No"), ("sNone", "None"), ("sRandom", "Random"), ("sRSMRandomize", "Randomize"), ("sYes", "Yes")];
+/// no GMST record for them in the Nuclear Sunset load order, 2026-12-05]. The day names
+/// are the plain English ones the wait menu writes (docs/spec-notes/wait-menu.md §3), for
+/// MAPMO's clock, which asks for the `sDay…` setting of GetDayOfWeek's day.
+const SCRIPT_ONLY: &[(&str, &str)] = &[
+    ("sDaySunday", "Sunday"),
+    ("sDayMonday", "Monday"),
+    ("sDayTuesday", "Tuesday"),
+    ("sDayWednesday", "Wednesday"),
+    ("sDayThursday", "Thursday"),
+    ("sDayFriday", "Friday"),
+    ("sDaySaturday", "Saturday"),
+    ("sName", "Name"), 
+    ("sNo", "No"),
+    ("sNone", "None"),
+    ("sRandom", "Random"),
+    ("sRSMRandomize", "Randomize"),
+    ("sYes", "Yes"),
+];
 
 /// What a script reads for a string setting the load order leaves undefined.
 pub fn script_label(name: &str) -> Option<&'static str> {
