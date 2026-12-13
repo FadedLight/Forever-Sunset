@@ -38,6 +38,9 @@ pub struct UiRequests {
     /// SetGlobalTimeMultiplier's keepSoundUnchanged: sounds keep their speed; otherwise
     /// they play at the multiplier too.
     pub time_keeps_sound: bool,
+    /// The unit whose SetGlobalTimeMultiplier set it last (for the log, so a slow-motion
+    /// that never ends names the script that asked).
+    pub time_multiplier_by: String,
     /// Autosave calls the engine has not taken yet.
     pub autosaves: u32,
     /// SystemSave and ForceSave calls the engine has not taken yet.
