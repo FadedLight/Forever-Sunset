@@ -30,6 +30,22 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 > play it, and every change with how it was tested: [NUCLEAR-SUNSET.md](NUCLEAR-SUNSET.md).
 > Builds: [this fork's releases](https://github.com/FadedLight/Forever-Sunset/releases).
 
+## Status
+
+Rough percentages by the author, updated as work lands. "Done" means seen working in game.
+
+**Done (100%)**: launcher with a Fallout look, MO2 profile and path setup and its own updater; load time cut from 98 s to 6 s; Pip-Boy off-screen fix, Pip-Boy map key, HUD date fix; New Vegas Reloaded-style shaders (bloom, sharpen, height fog, Cinema, Water Lens, Cartographer); collision and parking-lot fixes, ground anti-tiling, Honest Hearts white trees, Lucky 38 towers, sky seam, tumbleweeds; stuck fog fixes and a fog Off option; Simms/Burke AI fix; blood moon fix; AI self-fixes and save-block/Pip-Boy self-heal; distant mountains textured to the horizon; 372 upstream changes merged; PS4 pad over Bluetooth; HP/AP bars in place; holstered melee no longer clipping.
+
+**Built, waiting for an in-game check**: slow-motion fight fix (90%); achievement pop-up placement (70%, a fallback works, the real cause is still being chased); in-game HUD Layout editor (85%); weapon and armor condition icons (85%).
+
+**In the source, not yet in a build**: scripts the engine could not compile now run from their compiled bytes (80%).
+
+**In progress**: DX12 renderer (30%: the switch exists, DLSS on DX12 not started, never run in game); engram cache for less RAM and faster loads (10%: plan only); seamless doors (50%: plain doors work, walk-through is merged, on by default comes after the cache); character creation flicker (20%: suspects found, cause not proven); FPS toward 120 at 1080p High (40%: about 40-50, CPU-bound); DLSS motion artifacts (10%: native AA is the workaround).
+
+**Planned, not started (0-10%)**: ray-traced audio, live RT and baked lighting, power armor and settlements, whole-world simulation, open cities, bug hunter sweep (needs in-game test runs).
+
+Overall: about 60% of a stable, fully playable Nuclear Sunset, about 35% of the whole vision.
+
 ## Getting started
 
 **If you don't have Nuclear Sunset installed, you are not ready to run this.**
