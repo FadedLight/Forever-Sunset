@@ -3,8 +3,10 @@
 //! movable"].
 //!
 //! A *piece* is a child of `HUDMainMenu` (`HitPoints`, `ActionPoints`, `Info`, …), or, for a
-//! mod's injected rect that holds several parts (MAPMO's `MAPMO` rect), each child of that
+//! mod's injected rect that only gathers parts (MAPMO's `MAPMO` rect), each part of that
 //! rect (`MAPMO/AchievementPopUp`): a pop-up that a mod lays out on its own moves on its own.
+//! A rect that is itself a window its parts stand in (its own `locus`: Modern Minimap's)
+//! is one piece ([`Keys`]).
 //! The moves are applied to the drawn pieces after layout ([`apply`]): the tree is left as the
 //! mods and their scripts wrote it, so `GetUIFloat` reads and the mods' own XML and INI keep
 //! working, and a mod update never undoes a layout.
@@ -154,16 +156,29 @@ fn set_editing(on: bool) {
 pub struct Keys<'a> {
     ui: &'a Ui,
     menu: TileId,
-    /// Mod-injected rects whose children are pieces of their own.
+    /// Mod-injected rects whose parts are pieces of their own: those without a `locus`, whose
+    /// parts are placed on the screen. A rect with one is a window, and its parts are placed
+    /// in it [observed: MAPMO's `MAPMO` has none, Modern Minimap's `ModernMinimap` has one].
     split: HashSet<TileId>,
 }
 
 impl<'a> Keys<'a> {
     pub fn new(ui: &'a Ui, menu: TileId) -> Self {
+        // Where a mod replaces the HUD's whole file every tile counts as a mod's, so a rect
+        // another file brings in is known by that file [observed: Clean Vanilla HUD's
+        // `hud_main_menu.xml` in the Nuclear Sunset list: nothing was split].
+        let added = ui.mod_added_tiles(menu);
+        let file = |t: TileId| match &ui.tile(t).origin {
+            fnv_ui::Origin::File { path, .. } => Some(path.as_str()),
+            _ => None,
+        };
         let split = ui
-            .mod_added_tiles(menu)
-            .into_iter()
-            .filter(|&t| ui.tile(t).parent == Some(menu) && ui.tile(t).kind == "rect" && ui.tile(t).children.len() > 1)
+            .tile(menu)
+            .children
+            .iter()
+            .copied()
+            .filter(|&t| added.contains(&t) || (added.contains(&menu) && file(t) != file(menu) && !matches!(ui.tile(t).origin, fnv_ui::Origin::Code)))
+            .filter(|&t| ui.tile(t).live && ui.tile(t).kind == "rect" && ui.tile(t).children.len() > 1 && !has_locus(ui, t))
             .collect();
         Self { ui, menu, split }
     }
@@ -196,12 +211,26 @@ impl<'a> Keys<'a> {
             return None;
         }
         let top = *chain.last()?;
-        if self.split.contains(&top) && chain.len() >= 2 {
-            Some(format!("{}/{}", self.name(top), self.name(chain[chain.len() - 2])))
+        // A loose picture or text of a split rect stays with the rect.
+        let part = chain.len().checked_sub(2).map(|i| chain[i]).filter(|&p| has_locus(self.ui, p) || !self.ui.tile(p).children.is_empty() || self.ui.tile(p).kind == "rect");
+        if let Some(part) = part.filter(|_| self.split.contains(&top)) {
+            Some(format!("{}/{}", self.name(top), self.name(part)))
         } else {
             Some(self.name(top))
         }
     }
+}
+
+fn has_locus(ui: &Ui, tile: TileId) -> bool {
+    ui.tile(tile).get("locus").is_some_and(fnv_ui::Value::truthy)
+}
+
+/// The part of `rect` inside `clip`.
+fn clipped(rect: Rect, clip: Option<Rect>) -> Rect {
+    let Some(c) = clip else { return rect };
+    let (l, t) = (rect.left.max(c.left), rect.top.max(c.top));
+    let (r, b) = ((rect.left + rect.width).min(c.left + c.width), (rect.top + rect.height).min(c.top + c.height));
+    Rect { left: l, top: t, width: (r - l).max(0.0), height: (b - t).max(0.0) }
 }
 
 /// The smallest box holding every rect with an area.
@@ -233,7 +262,7 @@ pub fn apply(pieces: &mut [Piece], ui: &Ui, menu: TileId, layout: &Layout) {
     }
     for (key, members) in groups {
         let a = layout.get(&key);
-        let Some(bounds) = union(members.iter().map(|&i| pieces[i].rect)) else { continue };
+        let Some(bounds) = union(members.iter().map(|&i| clipped(pieces[i].rect, pieces[i].clip))) else { continue };
         let pivot = centre(bounds);
         for i in members {
             adjust_piece(&mut pieces[i], a, pivot);
@@ -266,21 +295,27 @@ pub struct PieceBox {
 }
 
 /// Every piece's box from a full layout of the menu (`items`, hidden tiles included), with
-/// `layout` applied [design].
+/// `layout` applied [design]. A shown piece's box holds its shown parts, as they are drawn
+/// (a map's pictures only in its window); a hidden one's all its parts.
 pub fn boxes(ui: &Ui, menu: TileId, items: &[crate::tiles::layout::DrawItem], layout: &Layout) -> Vec<PieceBox> {
     let keys = Keys::new(ui, menu);
-    let mut by_key: BTreeMap<String, (Vec<Rect>, bool)> = BTreeMap::new();
+    let on = |i: &crate::tiles::layout::DrawItem| i.visible && i.alpha > 0.0;
+    let mut by_key: BTreeMap<String, (Vec<Rect>, Vec<Rect>)> = BTreeMap::new();
     for item in items {
         if let Some(k) = keys.key(item.tile) {
             let e = by_key.entry(k).or_default();
-            e.0.push(item.rect);
-            e.1 |= item.visible && item.alpha > 0.0;
+            let r = clipped(item.rect, item.clip);
+            e.0.push(r);
+            if on(item) {
+                e.1.push(r);
+            }
         }
     }
     by_key
         .into_iter()
-        .filter_map(|(key, (rects, shown))| {
-            let r = union(rects.into_iter())?;
+        .filter_map(|(key, (all, seen))| {
+            let shown = !seen.is_empty();
+            let r = union(seen.into_iter()).or_else(|| union(all.into_iter()))?;
             Some(PieceBox { rect: layout.get(&key).rect(r, centre(r)), key, shown })
         })
         .collect()

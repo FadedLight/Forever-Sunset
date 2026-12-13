@@ -157,3 +157,94 @@ fn saving_an_empty_layout_removes_the_file() {
     assert_eq!(load(&path), Layout::default());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The two mods' HUD as their files lay it out: MAPMO's rect without `locus` that gathers
+/// parts, and Modern Minimap's window with one, whose arrow and radiation icon have one too.
+fn clock_and_map(map_x: f64) -> (Ui, TileId) {
+    let src = MemSource::default().with(
+        "hud.xml",
+        r#"<menu name="HUDMainMenu"><rect name="HitPoints"><x>10</x><y>800</y><image name="meter"><width>100</width><height>20</height></image></rect></menu>"#,
+    );
+    let mut ui = Ui::new();
+    let menu = ui.load_menu(&src, "hud.xml").unwrap();
+    let mapmo = r#"<rect name="MAPMO"><text name="Loose"/>
+        <rect name="AchievementPopUp"><locus>1</locus><x>734</x><y>213</y><image name="Icon"><width>40</width><height>40</height></image></rect>
+        <rect name="Clock"><locus>1</locus><x>1395</x><y>15</y><image name="Dial"><visible>0</visible><width>256</width><height>256</height></image><image name="Time"><x>16</x><width>214</width><height>42</height></image></rect></rect>"#;
+    let map = format!(
+        r#"<rect name="ModernMinimap"><locus>1</locus><x>{map_x}</x><y>32</y><width>256</width><height>256</height><clipwindow>1</clipwindow>
+        <image name="MapRender"><x>-200</x><y>-200</y><width>700</width><height>700</height><clips>1</clips></image>
+        <image name="Background"><x>-8</x><y>-8</y><width>272</width><height>272</height></image>
+        <rect name="Player"><locus>1</locus><x>120</x><y>120</y><image name="Icon"><width>16</width><height>16</height></image></rect>
+        <image name="WestText"><x>44</x><y>11</y><width>17</width><height>42</height></image></rect>"#
+    );
+    assert!(ui.inject_text(&MemSource::default(), "HUDMainMenu", mapmo));
+    assert!(ui.inject_text(&MemSource::default(), "HUDMainMenu", &map));
+    crate::tiles::modern_minimap::mark_window(&mut ui);
+    ui.update();
+    (ui, menu)
+}
+
+/// Every shown picture as a piece, where the layout puts it.
+fn drawn(ui: &Ui, menu: TileId) -> Vec<Piece> {
+    crate::tiles::layout::layout_visible(ui, menu, &|_, _, _| (0.0, 0.0), false)
+        .into_iter()
+        .filter(|i| i.rect.width > 0.0 && ui.tile(i.tile).kind == "image")
+        .map(|i| Piece { clip: i.clip, ..piece(i.tile, i.rect.left, i.rect.top, i.rect.width, i.rect.height) })
+        .collect()
+}
+
+#[test]
+fn a_window_is_one_piece_and_a_gathering_rect_is_split() {
+    let (ui, menu) = clock_and_map(1419.0);
+    let keys = Keys::new(&ui, menu);
+    for part in ["MapRender", "Background", "Player", "Player/Icon", "WestText"] {
+        assert_eq!(keys.key(tile(&ui, &format!("ModernMinimap/{part}"))).as_deref(), Some("ModernMinimap"), "{part}");
+    }
+    assert_eq!(keys.key(tile(&ui, "MAPMO/AchievementPopUp/Icon")).as_deref(), Some("MAPMO/AchievementPopUp"));
+    assert_eq!(keys.key(tile(&ui, "MAPMO/Clock/Time")).as_deref(), Some("MAPMO/Clock"));
+    assert_eq!(keys.key(tile(&ui, "MAPMO/Loose")).as_deref(), Some("MAPMO"));
+    // Moved as one, the window cropping its map with it.
+    let before = drawn(&ui, menu);
+    let mut after = before.clone();
+    apply(&mut after, &ui, menu, &Layout::parse("ModernMinimap = -500 300 1\n"));
+    for (b, a) in before.iter().zip(&after) {
+        let by = if keys.key(b.tile).as_deref() == Some("ModernMinimap") { (-500.0, 300.0) } else { (0.0, 0.0) };
+        assert_eq!((a.rect.left - b.rect.left, a.rect.top - b.rect.top), by, "{}", ui.path_of(b.tile));
+        assert_eq!(a.clip.map(|c| c.left), b.clip.map(|c| c.left + by.0), "{}", ui.path_of(b.tile));
+    }
+    // The editor's box is the window as drawn, not the map's whole picture.
+    let items = crate::tiles::layout::layout(&ui, menu, &|_, _, _| (0.0, 0.0), false);
+    let b = boxes(&ui, menu, &items, &Layout::default());
+    let map = b.iter().find(|b| b.key == "ModernMinimap").unwrap();
+    assert_eq!(map.rect, Rect { left: 1411.0, top: 24.0, width: 272.0, height: 272.0 });
+}
+
+/// A HUD file a mod replaces whole: its own rects stay pieces, a rect from another file that
+/// gathers parts is split all the same.
+#[test]
+fn a_replaced_hud_file_still_splits_what_other_files_bring() {
+    struct Loose(MemSource);
+    impl fnv_ui::Source for Loose {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            self.0.read(path)
+        }
+        fn is_loose(&self, _: &str) -> bool {
+            true
+        }
+    }
+    let src = Loose(
+        MemSource::default()
+            .with(
+                r"menus\hud.xml",
+                r#"<menu name="HUDMainMenu"><rect name="Info"><image name="A"/><rect name="B"/></rect><include src="mod.xml"/></menu>"#,
+            )
+            .with(r"menus\prefabs\mod.xml", r#"<rect name="MAPMO"><rect name="Clock"><locus>1</locus><image name="Time"/></rect><rect name="Pop"/></rect>"#),
+    );
+    let mut ui = Ui::new();
+    let menu = ui.load_menu(&src, r"menus\hud.xml").unwrap();
+    ui.update();
+    assert_eq!(ui.mod_added_tiles(menu), [menu], "the whole file is a mod's");
+    let keys = Keys::new(&ui, menu);
+    assert_eq!(keys.key(tile(&ui, "MAPMO/Clock/Time")).as_deref(), Some("MAPMO/Clock"));
+    assert_eq!(keys.key(tile(&ui, "Info/B")).as_deref(), Some("Info"));
+}
