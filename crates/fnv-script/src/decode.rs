@@ -426,6 +426,17 @@ fn params(c: &mut Ctx<'_>, blob: &[u8], opcode: Option<u16>) -> Option<Vec<Arg>>
     Some(out)
 }
 
+/// A function whose native argument layout is not known (`native_decode_deferred`): its bytes
+/// stay one raw argument, the marker of the deferral, whatever the extender's argument block
+/// would make of them.
+fn native_deferred(c: &Ctx<'_>, opcode: u16) -> bool {
+    c.table.get(opcode).is_some_and(|f| f.native_decode_deferred)
+}
+
+fn opcode_of(call: &Call) -> u16 {
+    call.opcode
+}
+
 fn call(c: &mut Ctx<'_>, on: Option<RefIndex>, opcode: u16, blob: &[u8]) -> Call {
     c.report.calls += 1;
     match c.table.get(opcode) {
@@ -491,7 +502,7 @@ fn expr(c: &mut Ctx<'_>, bytes: &[u8]) -> Expr {
                     let blob = r.take(len as usize)?;
                     let m = c.mark();
                     let classic = call(c, on, opcode, blob);
-                    if c.from_source || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
+                    if c.from_source || native_deferred(c, opcode_of(&classic)) || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
                         Token::Call { call: classic }
                     } else {
                         // Bytes the classic reading leaves raw: the extender's argument
@@ -589,7 +600,7 @@ fn piece(c: &mut Ctx<'_>, f: &Flat<'_>) -> Piece {
         }
         let m = c.mark();
         let classic = call(c, f.on, f.opcode, f.body);
-        if c.from_source || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
+        if c.from_source || native_deferred(c, opcode_of(&classic)) || !classic.args.iter().any(|a| matches!(a, Arg::Raw(_))) {
             return Piece::Stmt(Stmt::Call { call: classic });
         }
         // The classic reading left bytes raw: try the extender's argument block or inline

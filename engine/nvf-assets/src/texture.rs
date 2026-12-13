@@ -85,6 +85,19 @@ impl From<Image> for DecodedTexture {
 type CachedTexture = (Handle<Image>, TextureFormat, bool);
 type CachedTextures = HashMap<(String, TextureUsage), Option<CachedTexture>>;
 
+/// What makes two texture files the same picture for the cache: the hash of their bytes and
+/// how they are read (cube or not, usage, clamped edges, whether the device samples BC).
+type ShareKey = ([u8; 32], bool, TextureUsage, bool, bool);
+
+/// What content sharing has done so far ([`TextureCache::sharing_stats`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SharingStats {
+    /// Textures answered with another path's identical picture instead of decoding again.
+    pub hits: u64,
+    /// File bytes those hits did not decode and did not keep a second copy of.
+    pub bytes: u64,
+}
+
 /// Loaded textures by (VFS path, usage); `None` remembers a failure.
 /// Each loaded handle retains its source's alpha classification.
 #[derive(Resource, Default)]
@@ -102,9 +115,34 @@ pub struct TextureCache {
     /// when it changed ([`Self::snapshot`]).
     generation: u64,
     pub failures: Vec<String>,
+    /// Content sharing ([`Self::set_content_sharing`]): off by default.
+    sharing: bool,
+    /// The images made so far by what their file held, while sharing is on. Ids, not
+    /// handles: the cache keeps no second hold on an image, so the sweep (`release.rs`)
+    /// frees one as before.
+    shared: HashMap<ShareKey, (AssetId<Image>, TextureFormat, bool)>,
+    shared_stats: SharingStats,
 }
 
 impl TextureCache {
+    /// Share one image between texture files with the same bytes (a mod's copy of a vanilla
+    /// texture, the same file in two archives): the second path is answered with the first's
+    /// picture and the file is not decoded again [design: docs/design/engram-cache.md;
+    /// `notes/engram-cache-plan.md` step 2]. Off by default. What differs between the two
+    /// paths is only the image's debug label and the per-path notes `authored` keeps
+    /// (the sRGB warning and the source note), which the first path made.
+    pub fn set_content_sharing(&mut self, on: bool) {
+        self.sharing = on;
+        if !on {
+            self.shared.clear();
+        }
+    }
+
+    /// What content sharing saved since the start.
+    pub fn sharing_stats(&self) -> SharingStats {
+        self.shared_stats
+    }
+
     /// The state shared with the worker threads, for a background task to ask a texture's
     /// alpha of ([`WorkerTextures::solid_texels`]).
     pub fn worker_textures(&self) -> Arc<WorkerTextures> {
@@ -1237,6 +1275,24 @@ impl TextureCache {
         let (file, cube) = split_cube(&path);
         let read = self.ahead.remove(file).map(|(bytes, _)| bytes).or_else(|| data.read(file));
         drop(read_span);
+        // The same bytes as a picture already made: that picture, if it is still alive.
+        let share_key = match (&read, self.sharing) {
+            (Some(bytes), true) => Some((*blake3::hash(bytes).as_bytes(), cube, usage, clamp, bc)),
+            _ => None,
+        };
+        if let Some(key) = &share_key {
+            if let Some(&(id, format, lacks_alpha)) = self.shared.get(key) {
+                if let Some(handle) = images.get_strong_handle(id) {
+                    self.shared_stats.hits += 1;
+                    self.shared_stats.bytes += read.as_ref().map_or(0, |b| b.len() as u64);
+                    let found = Some((handle, format, lacks_alpha));
+                    (if clamp { &mut self.clamped } else { &mut self.map }).insert((path, usage), found.clone());
+                    self.generation += 1;
+                    return found;
+                }
+                self.shared.remove(key);
+            }
+        }
         let decode_span = bevy::log::info_span!("texture::decode").entered();
         let result = match read {
             None => Err("not in any archive".to_string()),
@@ -1256,7 +1312,11 @@ impl TextureCache {
                     }
                 }
                 let format = image.texture_descriptor.format;
-                Some((images.add(image), format, lacks_alpha))
+                let handle = images.add(image);
+                if let Some(key) = share_key {
+                    self.shared.insert(key, (handle.id(), format, lacks_alpha));
+                }
+                Some((handle, format, lacks_alpha))
             }
             Err(e) => {
                 texture_failed(&mut self.failures, &path, &e);
@@ -2935,6 +2995,38 @@ mod dx10_tests {
         assert_eq!(cache.generation, gen_before + 1);
         assert_eq!(cache.map.get(&key), Some(&None));
         assert_eq!(cache.failures.len(), 1);
+    }
+
+    /// Two paths holding the same bytes share one image when content sharing is on, are two
+    /// images when it is off, and a path with other bytes never shares (engram plan, step 2).
+    #[test]
+    fn identical_files_share_one_image_only_when_content_sharing_is_on() {
+        let owned = bc5_tests::OwnedData::new();
+        let bytes = std::fs::read(owned.root().join("textures/old.dds")).unwrap();
+        std::fs::write(owned.root().join("textures/copy.dds"), &bytes).unwrap();
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 0xff;
+        std::fs::write(owned.root().join("textures/other.dds"), &other).unwrap();
+        // The archive index is read when the data opens: open it again with the new files.
+        let data = GameData::new(Arc::new(fnv_vfs::Vfs::open(owned.root(), &[]).unwrap()), Arc::new(fnv_nif::Schema::default()));
+        let load = |cache: &mut TextureCache, images: &mut Assets<Image>, name: &str| cache.load_key(format!("textures\\{name}"), TextureUsage::Color, false, &data, images, None).map(|t| t.0.id());
+
+        let mut images = Assets::<Image>::default();
+        let mut cache = TextureCache::default();
+        let (a, b) = (load(&mut cache, &mut images, "old.dds"), load(&mut cache, &mut images, "copy.dds"));
+        assert!(a.is_some() && b.is_some() && a != b, "off: each file its own image");
+        assert_eq!(cache.sharing_stats(), SharingStats::default());
+
+        let mut images = Assets::<Image>::default();
+        let mut cache = TextureCache::default();
+        cache.set_content_sharing(true);
+        let a = load(&mut cache, &mut images, "old.dds");
+        let b = load(&mut cache, &mut images, "copy.dds");
+        let c = load(&mut cache, &mut images, "other.dds");
+        assert!(a.is_some() && a == b, "on: the copy is the same image");
+        assert!(c.is_some() && c != a, "other bytes: its own image");
+        assert_eq!(cache.sharing_stats(), SharingStats { hits: 1, bytes: bytes.len() as u64 });
+        assert_eq!(images.len(), 2, "two pictures decoded, not three");
     }
 
     /// A texture warmed on a read-pool thread ([`TextureWarmer`]) is taken by the
