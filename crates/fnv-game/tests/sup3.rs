@@ -173,7 +173,12 @@ fn game_folder() {
     std::fs::create_dir_all(&plugins).unwrap();
     let text = "\u{feff}[Settings]\r\nbB = 1\r\nfSpeed = 2.5 ; a comment\r\naFirst = x\r\n ; a note\r\n [Other]\r\nsName = Some text\r\n";
     std::fs::write(plugins.join("Test.ini"), text.as_bytes()).unwrap();
-    set_roots(Roots { read: vec![dir.join("Data")], ..Roots::default() });
+    // A mod manager's mod folder, merged into Data ahead of the game's own, spelling the
+    // folders in lower case: `Data\NVSE\Plugins\ModTweaks.ini` is only there.
+    let module = dir.join("Mods/Some Mod");
+    std::fs::create_dir_all(module.join("nvse/plugins")).unwrap();
+    std::fs::write(module.join("nvse/plugins/ModTweaks.ini"), b"[Tweaks]\r\nbArmorConditionLabel = 1\r\n").unwrap();
+    set_roots(Roots { read: vec![module, dir.join("Data")], ..Roots::default() });
 }
 
 #[test]
@@ -196,6 +201,9 @@ fn the_ini_readers() {
     assert_eq!(list(&mut g, &format!("ReadINISectionsFromFile {file}")), "2 Other Settings");
     // No file: no array [observed: sup3 ini.sections.nofile].
     assert_eq!(n(&mut g, "ar_Size (ReadINISectionsFromFile \"Data/NVSE/Plugins/None.ini\")"), -1.0);
+    // A `Data\…` file a mod folder holds, named in any case [observed: Condition Meter
+    // Icons reads `data/nvse/plugins/nvse_stewie_tweaks.ini` from a Mod Organizer 2 list].
+    assert_eq!(n(&mut g, "ReadINIFloatFromFile \"data/nvse/plugins/modtweaks.ini\" \"Tweaks\" \"bArmorConditionLabel\""), 1.0);
     // Not outside the game folder [decision].
     assert_eq!(n(&mut g, "ReadINIFloatFromFile \"../Data/NVSE/Plugins/Test.ini\" \"Settings\" \"bB\""), 0.0);
 }

@@ -1017,9 +1017,14 @@ fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
 /// The text of the INI file SUP's readers name (argument 0, from the game's folder,
 /// [`ModFiles::read_root`]), its UTF-8 byte order mark taken off (read as three
 /// characters, `read_root` keeping each byte).
+/// The file a SUP INI reader names, by a path from the game's folder: a `Data\…` path
+/// reads the Data a mod manager merges too, its parts in any case ([`ModFiles::read_root_utf8`])
+/// [observed: Condition Meter Icons' `ConditionIconsInit.gek` reads
+/// `data/nvse/plugins/nvse_stewie_tweaks.ini`, which a Mod Organizer 2 list keeps in a mod's
+/// folder; read from the game's folder alone it gave 0 and the mod put its icons on the
+/// wrong meters, the owner's play test 2026-12-13].
 fn sup_ini(g: &Game, args: &[XVal]) -> Option<String> {
-    let t = g.mod_files.read_root(text(args, 0)?.trim())?;
-    Some(t.strip_prefix("\u{ef}\u{bb}\u{bf}").map(str::to_string).unwrap_or(t))
+    g.mod_files.read_root_utf8(text(args, 0)?.trim())
 }
 
 /// Read an INI file into ShowOff's cache when it is not there yet (or again, with
