@@ -73,7 +73,7 @@ use fnv_sim::forms::{BaseData, FormStore, Item, ItemKind};
 use fnv_sim::refs::PlacedRef;
 use fnv_sim::world::{Encumbrance, SimError};
 use fnv_sim::{FormId, Pick, RefTable, World};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod search;
 pub use search::{SearchError, MAX_SEARCH_CHARS};
@@ -680,7 +680,7 @@ pub enum Mode {
 
 /// What a row stands for: its units, the reference a corpse's dropped weapon is, and which of
 /// rows alike it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RowKey {
     pub units: Units,
     pub reference: Option<FormId>,
@@ -704,6 +704,26 @@ impl RowKey {
                 .count() as u32,
         };
         Some(RowKey { units, reference, nth })
+    }
+
+    /// The key of every row in `rows`, in one pass; same keys as [`RowKey::at`] per index.
+    pub fn all(rows: &[Row]) -> Vec<RowKey> {
+        let mut nth_by_units: HashMap<(Units, Option<FormId>), u32> = HashMap::with_capacity(rows.len());
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (units, reference) = (row.units(), row.reference);
+            let nth = match row.folder {
+                Some(FolderRow::Open(Folder::Ysi(id))) => 0x8000_0000 | id,
+                _ => {
+                    let nth = nth_by_units.entry((units, reference)).or_insert(0);
+                    let current = *nth;
+                    *nth = nth.wrapping_add(1);
+                    current
+                }
+            };
+            out.push(RowKey { units, reference, nth });
+        }
+        out
     }
 }
 
