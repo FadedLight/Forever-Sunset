@@ -527,7 +527,7 @@ dropped**:
 | 18, 21 | karma and caps sounds (#3095) | upstream's `sound_by_edid` and `ItemAddedSound` |
 | 19 | gilrs second-controller crash (#3097) | upstream's vendored `engine/vendor/gilrs` (same patch, skips to the next event) |
 | 20 | interior fog 0..0 (#3038) | upstream's `interior_fog_active` in `sky.rs` |
-| 22 | level-up held by searchers (#3030) | upstream's `after_combat::drawn_hunters` in `xp_meter.rs` (our `experience.rs` loaded-cell filter stays) |
+| 22 | level-up held by searchers (#3030) | upstream's `after_combat::drawn_hunters` in `xp_meter.rs` (it replaces our loaded-cell filter in `experience.rs`, removed in the v0.10.2 sync) |
 | 24 | `GetCellFlag` on a worldspace (#3757) | upstream's CELL-only check in `nvse_gaps.rs` |
 | 26 | our "Distant tree distance" slider (percent) | upstream's "Tree distance" row (game units, #3016) |
 
