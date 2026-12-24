@@ -4633,6 +4633,7 @@ fn enter_view(page: &Page, view: &mut PauseView) {
 
 /// [`show_scope`] in the view shown now.
 fn show_scope_in(page: &mut Page, view: &mut PauseView, scope: SettingsScope) {
+    view.adjusting = None;
     if view.scope != scope || !matches!(*page, Page::Settings { .. }) {
         view.scroll = 0;
     }

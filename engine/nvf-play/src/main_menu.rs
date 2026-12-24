@@ -1231,9 +1231,13 @@ mod tests {
     #[test]
     fn new_game_asks_about_a_raised_trait_limit_and_goes_on_once_answered() {
         use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState, InputPlugin};
+        use crate::script_draw::tests::{play_over, record, sub, top};
+        let raised = top(b"GMST", &record(b"GMST", 0, 0x800, &[
+            sub(b"EDID", b"iTraitMenuMaxNumTraits\0".to_vec()), sub(b"DATA", 99i32.to_le_bytes().to_vec()),
+        ]));
+        let play = play_over(&[raised]);
         for (button, kept) in [(0, Some(5)), (1, None)] {
-            let mut script = crate::script::ScriptState::over_no_plugins();
-            script.rt.as_mut().unwrap().game.world.change_setting("iTraitMenuMaxNumTraits", fnv_sim::settings::Setting::Int(99)).unwrap();
+            let script = crate::script::ScriptState::over_plugins(play.lo.plugins);
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, InputPlugin))
                 .insert_resource(MainMenu { open: true, selected: 1, ..default() }).insert_resource(script)

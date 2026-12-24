@@ -1172,6 +1172,23 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `pipboy-native-res`: Sharp Pip-Boy screen
+
+- On the page: On: with the Pip-Boy up, the world draws at display resolution so its text
+  stays sharp; costs frame rate there only. Not in the original.
+- In full: While the full Pip-Boy is raised or up on the arm, the world is drawn at display
+  resolution instead of the upscaler's lower one: SGSR 2, FSR 3.1, MetalFX and DLSS run at
+  their Native AA mode (DLAA for DLSS), and the macOS render scale stands aside. The menus'
+  image is not what blurs (it is the same size at any render scale); the text softens because
+  the world, with the screen in it, is drawn smaller and stretched back. The game stands still
+  behind the full Pip-Boy, so the cost lands there only. The live glance and the screen menu
+  are left alone (the screen menu is drawn at display resolution already). The upscaler starts
+  its history again when the Pip-Boy goes up and down. Greyed with Upscaler Off. Off by
+  default. Not in the original.
+- Command-line switches: none
+- More: issue #6619, `engine/nvforever/src/upscaler/pipboy_native.rs`
+- Registered in `engine/nvforever/src/settings.rs`
+
 ## Display › Colour Grading
 
 ### `colour-saturation`: Saturation
@@ -1214,23 +1231,6 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   reverse) at the same brightness. -100 to +100 in steps of 5, 0 (no change) by default;
   saved as a part of the range (0.5 is 0).
 - More: NUCLEAR-SUNSET.md (Colour grading)
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `pipboy-native-res`: Sharp Pip-Boy screen
-
-- On the page: On: with the Pip-Boy up, the world draws at display resolution so its text
-  stays sharp; costs frame rate there only. Not in the original.
-- In full: While the full Pip-Boy is raised or up on the arm, the world is drawn at display
-  resolution instead of the upscaler's lower one: SGSR 2, FSR 3.1, MetalFX and DLSS run at
-  their Native AA mode (DLAA for DLSS), and the macOS render scale stands aside. The menus'
-  image is not what blurs (it is the same size at any render scale); the text softens because
-  the world, with the screen in it, is drawn smaller and stretched back. The game stands still
-  behind the full Pip-Boy, so the cost lands there only. The live glance and the screen menu
-  are left alone (the screen menu is drawn at display resolution already). The upscaler starts
-  its history again when the Pip-Boy goes up and down. Greyed with Upscaler Off. Off by
-  default. Not in the original.
-- Command-line switches: none
-- More: issue #6619, `engine/nvforever/src/upscaler/pipboy_native.rs`
 - Registered in `engine/nvforever/src/settings.rs`
 
 ## Display › Frame Generation and Latency
@@ -3554,6 +3554,12 @@ brightness, beam and shadows), on their body, and see it change as they change t
 - More: docs/design/console.md
 - Registered in `engine/nvf-play/src/collision_view.rs`
 
+### `test-room-holotape`: Test room holotape
+
+- On the page: On: a holotape in the Pip-Boy's notes takes you to the test room when used.
+  Off by default.
+- Registered in `engine/nvf-play/src/test_room/tape.rs`
+
 ### `phys-step-off-chain`: Physics step off the frame (experimental)
 
 - On the page: Experimental, for testing: the frame's last physics step runs on its own
@@ -3677,12 +3683,6 @@ not permissions. Choose a number in `[Settings]`. Asset presets never change the
 - On the page: Most disk space each motion mod's cache folder may use for data it builds once and keeps. Applies to new cache writes.
 - Choices: 128, 256, 512, 1024, 2048; 512 by default.
 - Registered in `engine/nvforever/src/settings/motion_budget.rs`
-
-### `test-room-holotape`: Test room holotape
-
-- On the page: On: a holotape in the Pip-Boy's notes takes you to the test room when used.
-  Off by default.
-- Registered in `engine/nvf-play/src/test_room/tape.rs`
 
 ## Code Mods
 
