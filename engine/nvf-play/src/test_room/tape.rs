@@ -32,7 +32,7 @@ pub fn used() {
 }
 
 pub(super) fn add(app: &mut App) {
-    app.init_resource::<TestTape>().add_systems(Update, (travel, give).chain());
+    app.init_resource::<TestTape>().add_systems(Update, (travel, give).chain().in_set(crate::PlaySet::Activation));
     crate::settings::add_setting(
         app,
         crate::settings::Setting {

@@ -715,7 +715,8 @@ pub struct TestRoomPlugin;
 impl Plugin for TestRoomPlugin {
     fn build(&self, app: &mut App) {
         tape::add(app);
-        app.init_resource::<TestRoom>().add_systems(Update, (open_on_start, room).chain()).add_systems(
+        // With the activation, so a fixed side of the frame's scripts and moves (#7899).
+        app.init_resource::<TestRoom>().add_systems(Update, (open_on_start, room).chain().in_set(crate::PlaySet::Activation)).add_systems(
             Update,
             stations
                 .in_set(crate::PlaySet::Activation)

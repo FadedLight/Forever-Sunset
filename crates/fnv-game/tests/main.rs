@@ -78,6 +78,7 @@ mod player_source_commands;
 mod players_fight;
 mod itr_pre_pickup;
 mod pipboy_mode;
+mod extended_bytes_pick_source;
 mod extender_conditions;
 mod factions;
 mod fail_after_complete;

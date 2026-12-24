@@ -12,7 +12,7 @@
 > **Updates:** because of usage limits, updates generally come on weekends. Lighter updates and
 > hotfixes may come during the week when I have usage left.
 
-This branch is NVForever upstream `v0.9.0` (2026-12-02, commit `a7f5fb5`; first built on
+This branch is NVForever upstream `v0.10.2` (2026-12-23, commit `5a3073b`; first built on
 `v0.8.0`, `6cb47ad`) with local fixes that make the Nuclear Sunset modlist (Fallout: New Vegas + Tale of Two Wastelands, 251 plugins,
 Mod Organizer 2) start and play. The charter in `CLAUDE.md` still holds: clean room, every claim
 tagged `[documented]`, `[observed]` or `[hypothesis]`, no game data in the repository.
@@ -146,6 +146,26 @@ and the `logs` folder, is `~/.local/share/nvforever` (or `$XDG_DATA_HOME/nvforev
 folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` folder.
 
 ## Changelog
+
+**Not released yet: up to date with NVForever v0.10.2 (2026-12-24)**
+- **Synced with upstream `v0.10.2`** (2,413 commits past the last sync). New from upstream, among much
+  else: **Code Mods** (a launcher page and a Settings tab; none come with the game and none are on until you
+  add one), a second settings view with columns (**Advanced**, F2 switches), **Texture streaming** (on by
+  default: textures load small and sharpen as you come close), **Texture size**, **Adaptive quality**,
+  a choice of graphics card, **Sprint mode** (Hold or Toggle), a free camera in conversations and
+  subtitle rows.
+- **Added from upstream's newer code**: FSR 3.1 frame generation beside DLSS upscaling, faster Pip-Boy
+  lists, four speed-ups, and a crash fixed when a container's list went empty.
+- **New Game asks about extra traits.** When a mod raises the trait limit (Nuclear Sunset's list allows
+  99), you are asked before character creation: keep the character to 5, or allow the mod's number. The
+  answer is kept in that character's saves. With no such mod there is no question.
+- **New Game no longer goes on from an old save.** New Game Initialization saves the new game and loads
+  that save in the same step; the load ran first, so a new game went on from the start save of an earlier
+  day. A load now waits for the save asked for just before it.
+- **Big Guns** can be a skill again, for perk mods that use it (Settings > Gameplay > Enable Big Guns
+  skill, off by default; by La-Ralfiure).
+- **Code Mods beside Mod Organizer 2**: the launcher's page counts the plugins of the profile you play.
+- Not yet checked in game.
 
 **2026-12-13, `ns-2026.12.13`**
 - **Fight slow motion fixed.** One swing that hit two people ran the melee hit-stop script twice, and the
@@ -362,6 +382,9 @@ not yet seen in a run. Numbers 1-49 are the notes in
 | Wait after the loading screen: a save's load scripts ran after it | `f2728cb` | **verified**: they finish under the screen; longest frame after it 0.25 s |
 | Lucky 38 day and night tower imposters drawn together: imposters' scripts never ran | `ed71ccb` | **verified**: log shows each hidden at its time of day |
 | Tumbleweeds spinning in place | `3d9a823` | built (none got stuck in the test run) |
+| New Game went on from an old save: a load asked for in the same script step as its save ran first and read the file left from an earlier day | `1f2d6e8` | built |
+| A mod's raised trait limit let a new character take every trait: New Game asks first, the answer is kept in the character's saves | `4694242` | built |
+| Crash when a container or barter list went empty under the pointer (upstream #9597) | `ad32823` | built |
 | Everything before 2026-12-02 | notes 1-49 | see the release notes below and the changelog above |
 
 ### Still to do
@@ -429,6 +452,36 @@ saves, frame generation off.
   FormID it does not have (`116A6`), then calls `SetBaseForm` on the null: the "setbaseform
   called on no reference" warnings [hypothesis: no such record].
 
+## Sync with upstream, 2026-12-24
+
+Upstream's release `v0.10.2` (`5a3073b`, 2026-12-23; 1,522 changes since the last sync, 2,413
+commits with its merges) was merged in one merge commit, no history rewritten. 74 files had
+conflicts and were settled by hand. The rule: this fork's features stay, and where upstream now
+does the same job its code is the one kept.
+
+| Part | Settled as |
+|---|---|
+| Extended scripts (`fnv-script` decoder) | upstream reads `Begin Function` and extended bytecode itself now, so our own reader of the parameters is gone; our rule that runs a script from its source when its bytecode lost the extended parts stays |
+| Scopes | the "3D scopes (test)" row is gone, because upstream took it out (#7806); `--scope-3d` on the command line still turns them on |
+| Textures | our texture size cap works on upstream's new **texture streaming**, which is on by default: a texture can sharpen as you come closer |
+| Sun shafts and Wet World | our shader lines moved to upstream's new `engine/vendor/bevy_pbr/src/render/pbr_functions.wesl` |
+| Settings page | our tiles in the Simple view; upstream's new Advanced view keeps its columns |
+| Sprint | upstream's Hold/Toggle choice, with our tap on L3 beside it |
+| Launcher | upstream's new pages (Code Mods too); its downloads, news and updates still come only from this fork, and there are no nightlies |
+| Translations (de, es, fr, it, ru, zh) | both sides' lines |
+| Code Mods test files (`.wasm`) | upstream's, byte for byte |
+
+Taken early from upstream's `main`, after `v0.10.2`: FSR 3.1 frame generation beside DLSS,
+faster Pip-Boy lists (`84f6f8b`), four speed-ups (#9339) and a crash with an empty container
+list (#9597). Added: Big Guns (PR 2 of this repository, by La-Ralfiure), off by default.
+
+How it was checked: every hand-settled file was read again against both sides, and two scripts
+compared about 4,700 changed files line by line for lines either side had lost. They found one,
+now put back: opening another settings tab lets go of the slider being changed. Every test either
+side had is still there. Tests that changed, and why: the settings page lists, counts and line numbers (the
+new upstream rows and ours), the packing size of the sun shafts' data (208 bytes), the launcher's
+address tests (this fork's addresses only), and calls whose arguments upstream changed.
+
 ## Sync with upstream, 2026-12-01
 
 Upstream `main` (`5e96104`) was merged in two steps: `eff93b6` (349 commits, merged
@@ -474,7 +527,7 @@ dropped**:
 | 18, 21 | karma and caps sounds (#3095) | upstream's `sound_by_edid` and `ItemAddedSound` |
 | 19 | gilrs second-controller crash (#3097) | upstream's vendored `engine/vendor/gilrs` (same patch, skips to the next event) |
 | 20 | interior fog 0..0 (#3038) | upstream's `interior_fog_active` in `sky.rs` |
-| 22 | level-up held by searchers (#3030) | upstream's `after_combat::drawn_hunters` in `xp_meter.rs` (our `experience.rs` loaded-cell filter stays) |
+| 22 | level-up held by searchers (#3030) | upstream's `after_combat::drawn_hunters` in `xp_meter.rs` (it replaces our loaded-cell filter in `experience.rs`, removed in the v0.10.2 sync) |
 | 24 | `GetCellFlag` on a worldspace (#3757) | upstream's CELL-only check in `nvse_gaps.rs` |
 | 26 | our "Distant tree distance" slider (percent) | upstream's "Tree distance" row (game units, #3016) |
 

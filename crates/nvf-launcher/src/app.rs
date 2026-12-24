@@ -1524,10 +1524,7 @@ impl App {
 
     /// The saved Mod Organizer 2 instance and its check, when one is saved and checks out.
     fn saved_mo2(&self) -> Option<(PathBuf, launch::Mo2Check)> {
-        let dir = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").filter(|s| !s.trim().is_empty())?;
-        let profile = ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").unwrap_or_default();
-        let dir = PathBuf::from(dir.trim());
-        launch::check_mo2(&dir, &profile).ok().map(|c| (dir, c))
+        launch::mo2_from_ini(&self.ini_text)
     }
 
     /// The Game folder page's Mod Organizer 2 card: pick the instance folder (browse, or find

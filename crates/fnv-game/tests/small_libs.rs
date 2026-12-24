@@ -799,7 +799,7 @@ fn play_animation_path_stops_at_its_reported_end() {
 /// reads the clip's end exactly, so `GetAnimCurrentTime … == 2` lowers the Pip-Boy.
 #[test]
 fn activated_clamp_clip_time_holds_at_its_end() {
-    use fnv_game::nvse_knvse::SequenceInfo;
+    use fnv_extender::nvse_knvse::SequenceInfo;
     files();
     let f = fixture();
     let mut g = game(&f);

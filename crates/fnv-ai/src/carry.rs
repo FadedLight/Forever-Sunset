@@ -2472,8 +2472,17 @@ impl Ai {
             return;
         }
         let stuck_for = (now - w.since) as f32;
-        w.tries += 1;
         (w.travelled, w.since) = (travelled, now);
+        // A place inside the bounds of a door closed to the actor is reached in front of
+        // that door (`plan`, #7226): it stands as near as it can get, so nothing is stuck.
+        if self.agents[&actor].activity == Activity::There {
+            let params = self.path_params(game, actor);
+            if !nav.doors_holding(to, &params).is_empty() {
+                return;
+            }
+        }
+        let Some(w) = self.watch.get_mut(&actor) else { return };
+        w.tries += 1;
         let again = w.tries > 1;
         self.log(game, actor, AiEvent::SelfFix { package, again, stuck_for });
         if again {

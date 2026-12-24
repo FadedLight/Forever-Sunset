@@ -240,10 +240,12 @@ only what §1-§5 record:
 
 Anything else (an unrecorded operator or token byte, a length that does not fit, a
 `let` without an assignment) keeps the piece raw with an `nvse_unread` issue naming the
-byte and offset. A unit whose bytes use these forms and that has source still runs from
-its source (fnv-game `source_compile::uses_extended`); the reading serves units without
-source and those whose source does not compile. At load the engine logs every unit
-that still holds unread pieces, with the first reason (`log_unread`).
+byte and offset. A unit whose bytes use an extended statement or expression and that has
+source still runs from its source (fnv-game `source_compile::uses_extended`), a Function
+block's body included; a `Begin Function` header around the base game's statements alone
+does not send it there. The reading serves units without source and those whose source
+does not compile. At load the engine logs every unit that still holds unread pieces, with
+the first reason (`log_unread`).
 
 `fnvtool ext lineup` checks the reading on a load order's own plugins: for every unit
 with bytes and source that uses these forms, the bytes' tree against the source's

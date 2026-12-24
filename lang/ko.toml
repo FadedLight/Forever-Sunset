@@ -7,6 +7,11 @@ name = "한국어"
 [words]
 "Enter: Save   Esc: Cancel" = "Enter: 저장   Esc: 취소"
 "Esc: Cancel" = "Esc: 취소"
+# Forever Sunset: the tiled settings page
+"Enter to change" = "Enter로 변경"
+"A to change" = "A로 변경"
+"Left/Right, then Enter" = "좌우로 조절 후 Enter"
+"Left/Right, then A or B" = "좌우로 조절 후 A 또는 B"
 "Import original game save" = "원작 세이브 가져오기"
 "Browse for save file..." = "세이브 파일 찾아보기..."
 "Fallout: New Vegas Save" = "Fallout New Vegas 세이브"
