@@ -266,7 +266,7 @@ impl TagSheet {
     /// opening) tagged [observed: layer5-captures.md §10.3, VCG01Test tags three skills
     /// before stage 90 opens the menu].
     pub fn of_player(g: &Game) -> TagSheet {
-        let mut skills: Vec<u16> = SKILLS.filter(|&c| c != BIG_GUNS).collect();
+        let mut skills: Vec<u16> = SKILLS.filter(|&c| g.tweaks.enable_big_guns || c != BIG_GUNS).collect();
         skills.sort_by_key(|&c| skill_name(g, c).to_lowercase());
         let tagged = g.player.tag_skills.iter().copied().filter(|c| skills.contains(c)).collect();
         TagSheet { skills, tagged, count: TAG_COUNT, locked: BTreeSet::new() }
@@ -467,6 +467,23 @@ pub fn requirements_met(g: &mut Game, perk: FormId) -> bool {
 /// The function indices (opcode − 0x1000) of the conditions the requirement line names:
 /// GetActorValue and GetPermanentActorValue.
 const AV_FUNCTIONS: [u16; 2] = [0x0E, 0x1EF];
+/// HasPerk and IsPlayerTagSkill.
+const FN_HAS_PERK: u16 = 0x1C1;
+const FN_IS_PLAYER_TAG_SKILL: u16 = 0x1CE;
+
+/// Whether a condition on a yes-or-no function asks for yes; `None` when it asks nothing
+/// (both answers pass, or neither).
+fn wants_yes(cmp: Cmp, n: f64) -> Option<bool> {
+    let passes = |v: f64| match cmp {
+        Cmp::Eq => v == n,
+        Cmp::Ne => v != n,
+        Cmp::Gt => v > n,
+        Cmp::Ge => v >= n,
+        Cmp::Lt => v < n,
+        Cmp::Le => v <= n,
+    };
+    (passes(1.0) != passes(0.0)).then(|| passes(1.0))
+}
 
 /// One requirement as the menu writes it: the actor value's short name, the comparison
 /// and the number, "PER < 10" [observed: Four Eyes' screenshot], with "at least" left
@@ -476,7 +493,31 @@ const AV_FUNCTIONS: [u16; 2] = [0x0E, 0x1EF];
 /// leaves out: one on another function, and a S.P.E.C.I.A.L. "greater than 1"
 /// [hypothesis: Four Eyes holds Perception > 1 and < 10 and the screenshot shows only
 /// "PER < 10"; why the first is left out is not known].
+/// A perk the player must have is named, and a tag skill is "Skill (Tag)", with "No" before
+/// it when the player must not have it [design: neither is in a screenshot].
 fn requirement(g: &Game, c: &Condition) -> Option<String> {
+    if c.function == FN_HAS_PERK {
+        let id = match c.params.first()? {
+            ArgValue::Value(fnv_script::vm::Value::Ref(id)) => FormId(*id),
+            other => FormId(other.value()?.num() as u32),
+        };
+        let Operand::Value(n) = c.rhs else { return None };
+        let name = g.perk_def(id).map(|p| p.name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| g.data.name(id));
+        let wants = wants_yes(c.cmp, n)?;
+        return Some(if wants { name } else { format!("No {name}") });
+    }
+
+    if c.function == FN_IS_PLAYER_TAG_SKILL {
+        let code = match c.params.first()? {
+            ArgValue::Enum(code) => *code,
+            other => other.value()?.num() as u16,
+        };
+        let Operand::Value(n) = c.rhs else { return None };
+        let name = skill_name(g, code);
+        let tagged = wants_yes(c.cmp, n)?;
+        return Some(if tagged { format!("{name} (Tag)") } else { format!("No {name} (Tag)") });
+    }
+
     if !AV_FUNCTIONS.contains(&c.function) {
         return None;
     }
@@ -505,9 +546,9 @@ fn requirement(g: &Game, c: &Condition) -> Option<String> {
 /// - "Level n" when its least level is over 1 (Junk Rounds, level 1, shows none; the
 ///   traits are level 1);
 /// - then each condition before its first effect, as [`requirement`] writes it, after a
-///   comma when anything came before it, even one the line leaves out ("Level 2," for
-///   Confirmed Bachelor, whose one condition is on the player's sex; "PER < 10" for Four
-///   Eyes, whose first condition is left out);
+///   comma when anything came before it. One the line leaves out adds nothing [design: the
+///   original leaves its comma, "Level 2," for Confirmed Bachelor, whose one condition is
+///   on the player's sex; modded perks left "AGL 6,  or" so];
 /// - "--" right after the rest when it has no condition ("Level 2--", Intense Training;
 ///   "--", Early Bird).
 ///
@@ -524,13 +565,15 @@ pub fn requirement_line(g: &Game, perk: FormId) -> String {
         line.push_str("--");
         return line;
     }
-    for (k, c) in conds.iter().enumerate() {
-        if !line.is_empty() {
-            line.push_str(if k > 0 && conds[k - 1].or { " or " } else { ", " });
-        }
+    let mut prev_or = false;
+    for c in conds {
         if let Some(r) = requirement(g, c) {
+            if !line.is_empty() {
+                line.push_str(if prev_or { " or " } else { ", " });
+            }
             line.push_str(&r);
         }
+        prev_or = c.or;
     }
     line.trim_end().to_string()
 }
