@@ -2349,6 +2349,9 @@ fn replies(
         if let Some(id) = r.select {
             select(&mut c, id, &play.0, &sim, st.rt.as_mut());
         }
+        // Saves asked for before a load in the same batch: their files come later
+        // (`handoff::leave` waits for them).
+        let mut saving: Vec<std::path::PathBuf> = Vec::new();
         for q in r.requests {
             match q {
                 ConsoleRequest::Select(id) => select(&mut c, id.0, &play.0, &sim, st.rt.as_mut()),
@@ -2370,12 +2373,13 @@ fn replies(
                 }
                 ConsoleRequest::Save(name) => match fnv_save::check_manual_name(&name) {
                     Ok(n) => {
+                        saving.extend(save_cfg.path_of(n).ok());
                         saves.write(crate::save::SaveRequest { name: n.to_string(), kind: fnv_save::SaveKind::Manual });
                     }
                     Err(e) => c.print(e.to_string()),
                 },
                 ConsoleRequest::Load(name) => match save_cfg.path_of(if name.is_empty() { fnv_save::QUICK_NAME } else { &name }) {
-                    Ok(p) if p.exists() => {
+                    Ok(p) if p.exists() || saving.contains(&p) => {
                         c.print(format!("Loading {}", p.display()));
                         loads.write(crate::save::LoadRequest { path: p });
                     }

@@ -350,7 +350,15 @@ pub struct FastTravelLanding(pub bool);
 
 /// Saves asked for and not yet written (one waits while saving is not allowed).
 #[derive(Resource, Default)]
-struct SaveQueue(Vec<SaveRequest>);
+pub struct SaveQueue(Vec<SaveRequest>);
+
+impl SaveQueue {
+    /// Whether a save the player or a script asked for by name is still to be written.
+    /// Autosaves wait for their moment, so they do not count.
+    pub fn named_waits(&self) -> bool {
+        self.0.iter().any(|r| !matches!(r.kind, SaveKind::Auto | SaveKind::System))
+    }
+}
 
 /// The outcome of each save and load, for the console.
 #[derive(Resource, Default)]
@@ -903,7 +911,6 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     }
     // What extender state the save holds, as it is written (a co-op guest's is its own
     // game's), so a load can tell none from lost (#7912).
-    let mut game = game;
     game.mark_extender_saved();
     let refs = game.sim.refs.len();
     header.codemods = codemods.iter().map(|(id, state)| (id.clone(), state.version.clone())).collect();
