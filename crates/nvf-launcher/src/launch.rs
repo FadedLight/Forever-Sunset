@@ -152,6 +152,15 @@ fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<M
     Ok(Mo2Check { instance: instance.clone(), game, profiles, profile: layout.profile_name(), plugins })
 }
 
+/// The Mod Organizer 2 instance and profile the Game folder page saved in NVForever.ini
+/// (`ini`), when they check out: Play starts the game through them.
+pub(crate) fn mo2_from_ini(ini: &str) -> Option<(PathBuf, Mo2Check)> {
+    let saved = |key| fnv_install::ini_get(ini, "Launcher", key);
+    let dir = saved("Mo2Instance").filter(|s| !s.trim().is_empty())?;
+    let dir = PathBuf::from(dir.trim());
+    check_mo2(&dir, &saved("Mo2Profile").unwrap_or_default()).ok().map(|c| (dir, c))
+}
+
 /// Folders under `roots` that look like a Mod Organizer 2 instance (they hold its program or
 /// INI), and the global instances in `global`. Looks two folders down from a root, three
 /// under a folder whose name says mods or games; it reads names only and stops at a find.

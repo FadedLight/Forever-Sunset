@@ -257,6 +257,15 @@ pub(super) fn active_plugins(
     game: Option<&GameInstall>,
 ) -> Result<BTreeSet<String>, String> {
     let lowercase = |name: String| name.to_ascii_lowercase();
+    // Nuclear Sunset fork: Play goes through the saved Mod Organizer 2 profile, so the
+    // plugins on in it are the active ones, not this launcher's own list.
+    let ini = ini_text(home).map_err(string)?;
+    if let Some((_, check)) = crate::launch::mo2_from_ini(&ini) {
+        let profile = fnv_install::mo2::Layout::open(&check.instance, Some(&check.profile))
+            .and_then(|layout| layout.profile_plugins())
+            .map_err(string)?;
+        return Ok(profile.into_iter().map(lowercase).collect());
+    }
     let mo2 = game
         .map(fnv_install::mo2::sync)
         .transpose()
