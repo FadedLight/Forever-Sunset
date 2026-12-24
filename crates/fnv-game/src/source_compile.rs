@@ -107,10 +107,14 @@ pub fn calls_unknown(p: &Program, table: &FunctionTable) -> bool {
 }
 
 /// Whether the program holds a piece read from the script extender's own byte forms
-/// (fnv_script::decode::xnvse): an extended statement, a Function block or an extended
-/// expression token. A plugin's bytes hold these only through that reading, so a unit
-/// with source keeps running from its source as before the reading existed; the reading
-/// is for units without source and those whose source does not compile.
+/// (fnv_script::decode::xnvse): an extended statement or an extended expression token, in
+/// any block. A plugin's bytes hold these only through that reading, so a unit with
+/// source keeps running from its source as before the reading existed; the reading is for
+/// units without source and those whose source does not compile.
+///
+/// A `Begin Function` header alone is not such a piece: the decoder reads it from the
+/// bytes by itself (`x_function_params`, since v0.10.2), so a Function block that holds
+/// only the base game's statements runs from its bytes, as upstream's does.
 pub fn uses_extended(p: &Program) -> bool {
     fn expr(e: &Expr) -> bool {
         e.0.iter().any(|t| matches!(t, Token::X { .. }))
@@ -124,7 +128,7 @@ pub fn uses_extended(p: &Program) -> bool {
             _ => false,
         })
     }
-    p.blocks.iter().any(|b| b.event == fnv_script::ir::FUNCTION_BLOCK || stmts(&b.body)) || stmts(&p.top)
+    p.blocks.iter().any(|b| stmts(&b.body)) || stmts(&p.top)
 }
 
 /// Log, once at load, every unit that still runs with pieces its bytes could not explain
