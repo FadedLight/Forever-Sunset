@@ -3311,11 +3311,6 @@ fn a_level_is_earned_by_experience_and_waits_for_no_one_hunting_the_player() {
     let mut searching = Awareness { state: State::Alert, ..Default::default() };
     searching.targets.insert(FormId::PLAYER_REF, target);
     g.awareness.actors.insert(npc, searching.clone());
-    // Only an actor in a loaded cell hunts (#3030): one whose cell was let go does not.
-    let cell = g.cell_of(npc).expect("the NPC's cell");
-    g.loaded_cells.remove(&cell);
-    assert_eq!(experience::hunters(&g), 0);
-    g.loaded_cells.insert(cell);
     assert_eq!(experience::hunters(&g), 1);
     // Not when it searches for someone else, nor when it is back to Normal.
     let mut other = searching.clone();

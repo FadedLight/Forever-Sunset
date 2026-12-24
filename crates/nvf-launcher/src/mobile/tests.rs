@@ -185,13 +185,14 @@ fn mods_edit_the_real_plugin_list_and_shared_new_game_fields() {
     assert_eq!(fields, start::Fields::ttw());
 }
 
-/// The release list names its files under the new owner once the repository has moved (#9647).
+/// Nuclear Sunset fork: the files of this fork's releases only (`fork.rs`), never upstream's,
+/// under its owner or the organisation it is to move to (#9647).
 #[test]
-fn check_update_takes_the_apk_from_the_organisation_and_from_no_other_owner() {
+fn check_update_takes_the_apk_from_this_fork_and_from_no_other_owner() {
     let fixture = Fixture::new();
     let apk = "NVForever-v0.9.0-android-arm64.apk";
-    for (owner, taken) in [("LootJunkieAzza", true), ("Forever-Engine", true), ("someone", false)] {
-        let base = format!("https://github.com/{owner}/NVForever/releases/download/v0.9.0");
+    for (owner, taken) in [("FadedLight/Forever-Sunset", true), ("LootJunkieAzza/NVForever", false), ("Forever-Engine/NVForever", false), ("someone/Forever-Sunset", false)] {
+        let base = format!("https://github.com/{owner}/releases/download/v0.9.0");
         let releases = json!([{
             "tag_name": "v0.9.0",
             "draft": false,
@@ -220,34 +221,34 @@ fn check_update_selects_signed_arm64_apk_verifies_url_and_extracts_checksum() {
         {
             "tag_name": "v0.9.0",
             "draft": true,
-            "html_url": "https://github.com/LootJunkieAzza/NVForever/releases/tag/v0.9.0",
+            "html_url": "https://github.com/FadedLight/Forever-Sunset/releases/tag/v0.9.0",
             "body": "Draft release should be ignored",
             "assets": []
         },
         {
             "tag_name": "v0.8.2",
             "draft": false,
-            "html_url": "https://github.com/LootJunkieAzza/NVForever/releases/tag/v0.8.2",
+            "html_url": "https://github.com/FadedLight/Forever-Sunset/releases/tag/v0.8.2",
             "body": "## Highlights\n- Better Android launcher",
             "assets": [
                 {
                     "name": "NVForever-v0.8.2-x86_64.apk",
-                    "browser_download_url": "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.2/NVForever-v0.8.2-x86_64.apk",
+                    "browser_download_url": "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.2/NVForever-v0.8.2-x86_64.apk",
                     "size": 100
                 },
                 {
                     "name": "NVForever-v0.8.2-android-arm64-unsigned.apk",
-                    "browser_download_url": "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.2/NVForever-v0.8.2-android-arm64-unsigned.apk",
+                    "browser_download_url": "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.2/NVForever-v0.8.2-android-arm64-unsigned.apk",
                     "size": 200
                 },
                 {
                     "name": "NVForever-v0.8.2-android-arm64.apk",
-                    "browser_download_url": "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.2/NVForever-v0.8.2-android-arm64.apk",
+                    "browser_download_url": "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.2/NVForever-v0.8.2-android-arm64.apk",
                     "size": 45_000_000
                 },
                 {
                     "name": "SHA256SUMS.txt",
-                    "browser_download_url": "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.2/SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.2/SHA256SUMS.txt",
                     "size": 120
                 }
             ]
@@ -259,7 +260,7 @@ fn check_update_selects_signed_arm64_apk_verifies_url_and_extracts_checksum() {
         &json!({"action": "check_update", "current": "0.8.1"}).to_string(),
         |url| match url {
             u if u == news::RELEASES => Ok(releases.clone()),
-            "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.2/SHA256SUMS.txt" => Ok(sums.clone()),
+            "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.2/SHA256SUMS.txt" => Ok(sums.clone()),
             other => Err(format!("unexpected url {other}")),
         },
     )).unwrap();
@@ -283,7 +284,7 @@ fn check_update_selects_signed_arm64_apk_verifies_url_and_extracts_checksum() {
     let off_repo = json!([{
         "tag_name": "v0.8.3",
         "draft": false,
-        "html_url": "https://github.com/LootJunkieAzza/NVForever/releases/tag/v0.8.3",
+        "html_url": "https://github.com/FadedLight/Forever-Sunset/releases/tag/v0.8.3",
         "body": "Notes",
         "assets": [{
             "name": "NVForever-v0.8.3-android-arm64.apk",
@@ -327,11 +328,11 @@ fn check_update_selects_signed_arm64_apk_verifies_url_and_extracts_checksum() {
     let no_sums_release = json!([{
         "tag_name": "v0.8.5",
         "draft": false,
-        "html_url": "https://github.com/LootJunkieAzza/NVForever/releases/tag/v0.8.5",
+        "html_url": "https://github.com/FadedLight/Forever-Sunset/releases/tag/v0.8.5",
         "body": "Release missing checksums",
         "assets": [{
             "name": "NVForever-v0.8.5-android-arm64.apk",
-            "browser_download_url": "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.5/NVForever-v0.8.5-android-arm64.apk",
+            "browser_download_url": "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.5/NVForever-v0.8.5-android-arm64.apk",
             "size": 45_000_000
         }]
     }]).to_string();
@@ -347,11 +348,11 @@ fn check_update_selects_signed_arm64_apk_verifies_url_and_extracts_checksum() {
     let unsigned_only = json!([{
         "tag_name": "v0.8.4",
         "draft": false,
-        "html_url": "https://github.com/LootJunkieAzza/NVForever/releases/tag/v0.8.4",
+        "html_url": "https://github.com/FadedLight/Forever-Sunset/releases/tag/v0.8.4",
         "body": "Unsigned build only",
         "assets": [{
             "name": "NVForever-v0.8.4-android-arm64-unsigned.apk",
-            "browser_download_url": "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.4/NVForever-v0.8.4-android-arm64-unsigned.apk",
+            "browser_download_url": "https://github.com/FadedLight/Forever-Sunset/releases/download/v0.8.4/NVForever-v0.8.4-android-arm64-unsigned.apk",
             "size": 45_000_000
         }]
     }]).to_string();

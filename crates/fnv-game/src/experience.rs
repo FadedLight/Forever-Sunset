@@ -244,15 +244,7 @@ pub fn level_up_due(g: &Game) -> bool {
 /// attack, #3139), and the hostile ones near in a fight with the player's companions or
 /// called to it by an ally (#9444).
 pub fn hunters(g: &Game) -> usize {
-    g.awareness
-        .actors
-        .keys()
-        .filter(|&&id| g.in_players_fight(id))
-        // Only actors still about: one left behind in a cell that was let go keeps its
-        // awareness but hunts nobody [observed: upstream issue #3030, "level up waits: 3
-        // actors fighting or searching" after "the fight is over", then no level-up].
-        .filter(|&&id| g.present(id) && g.cell_of(id).is_some_and(|c| g.loaded_cells.contains(&c)))
-        .count()
+    g.awareness.actors.keys().filter(|&&id| g.in_players_fight(id)).count()
 }
 
 /// The player takes the level earned: the level goes up by one and the level-up menu

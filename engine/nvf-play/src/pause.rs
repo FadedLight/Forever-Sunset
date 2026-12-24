@@ -3415,7 +3415,6 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
     // On a tile Left and Right move on until Enter or A [design: the tiled page].
     let tiled = d.tiles > 1;
     let meter_keys = if tiled { "Enter or A, then Left/Right (or click the meter)" } else { "Left/Right or a click on the meter" };
-    let step_keys = if tiled { "Enter or A, then Left/Right" } else { "Left/Right or A" };
     match c {
         ControlRow::AutomaticInput => tr(AUTOMATIC_INPUT_NOTE).to_string(),
         ControlRow::Invert => format!("Enter or a click: look up and down the other way round (the mouse and the right stick). Kept as \"{INVERT_ROW}\" in [Controls]."),
@@ -3452,9 +3451,13 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Rumble => format!("A or a click: the controller shakes when you fire, take damage, land a hard fall or an explosion goes off near you. Kept as \"{RUMBLE_ROW}\" in [Controller]."),
-        ControlRow::HoldTime => format!("{step_keys}: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller]."),
-        ControlRow::DoubleTap => format!("{step_keys}: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller]."),
-        ControlRow::ComboWindow => format!("{step_keys}: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller]."),
+        // Whole texts, not put together: the language files have a line for each.
+        ControlRow::HoldTime if tiled => "Enter or A, then Left/Right: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller].".into(),
+        ControlRow::DoubleTap if tiled => "Enter or A, then Left/Right: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller].".into(),
+        ControlRow::ComboWindow if tiled => "Enter or A, then Left/Right: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller].".into(),
+        ControlRow::HoldTime => "Left/Right or A: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller].".into(),
+        ControlRow::DoubleTap => "Left/Right or A: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller].".into(),
+        ControlRow::ComboWindow => "Left/Right or A: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller].".into(),
         ControlRow::Device => format!("Enter or a click: work the controls with the keyboard and mouse or with a controller. Kept as \"{DEVICE_ROW}\" in [Controls] of NVForever.ini."),
         ControlRow::Binding(c, _) if d.listening == Some(c) && controller => format!("Press, hold or double-tap a button for {}, or hold one and press another for a combo. Start cancels.", label(c)),
         ControlRow::Binding(c, _) if d.listening == Some(c) => format!("Press the new key or mouse button for {}. Esc cancels.", label(c)),
