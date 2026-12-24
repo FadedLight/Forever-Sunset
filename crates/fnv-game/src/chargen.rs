@@ -368,7 +368,7 @@ pub struct TraitSheet {
     pub traits: Vec<FormId>,
     pub chosen: BTreeSet<FormId>,
     /// `iTraitMenuMaxNumTraits` [observed: 2 in the masters; "CHOOSE UP TO 2 TRAITS (OR
-    /// NONE)"].
+    /// NONE)"], or the player's own lower limit (`crate::trait_limit`).
     pub max: usize,
     /// A trait taken without counting against `max`: Wild Wasteland under the player's
     /// Free Wild Wasteland tweak [design: docs/design/tweaks.md].
@@ -386,7 +386,7 @@ impl TraitSheet {
             .collect();
         traits.sort_by_key(|id| (g.perk_def(*id).map(|p| p.name.to_lowercase()).unwrap_or_default(), *id));
         let chosen = traits.iter().copied().filter(|t| g.player.perks.get(t).is_some_and(|&r| r > 0)).collect();
-        let max = g.world.setting_f32("iTraitMenuMaxNumTraits").map_or(DEFAULT_MAX_TRAITS, |v| v.max(0.0) as usize);
+        let max = g.trait_menu_limit();
         // The trait's editor ID [observed: `WildWasteland` in FalloutNV.esm], taken only
         // when it names a trait on offer.
         let free = g.tweaks.free_wild_wasteland.then(|| g.data.by_edid(WILD_WASTELAND_EDID)).flatten().filter(|t| traits.contains(t));

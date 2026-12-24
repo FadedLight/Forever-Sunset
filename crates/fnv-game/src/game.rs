@@ -1439,6 +1439,10 @@ pub struct PlayerState {
     /// SetInCharGen.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub in_chargen: bool,
+    /// The most traits this character may take, when the player kept a mod's raised limit
+    /// down at New Game (`crate::trait_limit`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub trait_limit: Option<u32>,
     /// Casino winnings level (0–4) per casino (CSNO), set by the casino games (Layer 6).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub casino_levels: BTreeMap<FormId, i32>,
@@ -3097,6 +3101,9 @@ pub struct Game<'a> {
     pub queued: Vec<QueuedBox>,
     /// The last [`QueuedBox::serial`] given.
     pub box_serial: u64,
+    /// New Game's question about a raised trait limit (`crate::trait_limit`). Not in the
+    /// snapshot.
+    pub trait_question: crate::trait_limit::TraitQuestion,
     /// Boxes [`Game::answer_ok_box`] answered without opening them since the engine last
     /// took them ([`Game::take_answered_boxes`]), for its log. Not saved.
     pub answered_boxes: Vec<FormId>,
@@ -4567,6 +4574,7 @@ impl<'a> Game<'a> {
             boxes: Vec::new(),
             queued: Vec::new(),
             box_serial: 0,
+            trait_question: Default::default(),
             answered_boxes: Vec::new(),
             speech: Vec::new(),
             conversation_result_line: None,
@@ -8316,6 +8324,12 @@ impl<'a> Game<'a> {
         self.open_waiting_box();
     }
 
+    /// Show a box of the engine's own; its serial.
+    pub(crate) fn enqueue_formless_box(&mut self, boxed: FormlessBox) -> u64 {
+        self.enqueue_box(FormId(0), boxed.state.buttons, Some(boxed), None);
+        self.box_serial
+    }
+
     fn open_waiting_box(&mut self) {
         if self.menu_under.is_none() && self.menu.is_some_and(menus::is_pipboy) {
             self.menu_under = self.menu.take();
@@ -8414,6 +8428,12 @@ impl<'a> Game<'a> {
                 let q = &mut self.queued[0];
                 let boxed = q.formless.as_mut().unwrap();
                 boxed.state.pressed = Some(button);
+                let serial = q.serial;
+                if self.answer_trait_question(serial, button) {
+                    return;
+                }
+                let q = &mut self.queued[0];
+                let boxed = q.formless.as_mut().unwrap();
                 if self.code_mod_events.as_mut().is_some_and(|state| state.answer_box(q.serial, button as u32)) {
                     return;
                 }

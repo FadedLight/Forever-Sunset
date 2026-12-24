@@ -75,6 +75,8 @@ mod faction_modifier_tests;
 #[cfg(test)]
 mod settings_change_tests;
 #[cfg(test)]
+mod trait_limit_tests;
+#[cfg(test)]
 mod extender_ctda_tests;
 #[cfg(test)]
 mod base_functions_tests;
@@ -189,6 +191,7 @@ pub mod nvse_sup7;
 pub mod nvse_jg_nif;
 pub mod nvse_sup4;
 pub mod image_files;
+pub mod trait_limit;
 pub mod turret_death;
 pub mod tweaks;
 pub mod stewie_inis;
