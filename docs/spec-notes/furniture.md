@@ -254,7 +254,8 @@ in the engine: §7.
     not lie down [hypothesis from how the game is played]. Here the player lies down on
     a bed as a sleeping actor does [owner request 2026-10-10; not the original's]: the
     same markers, clips and frames as an actor on that bed, by the rules of a seat (§7).
-    Once lying, the Sleep menu opens (wait-menu.md §8).
+    Once lying, the Sleep menu opens (wait-menu.md §8). Only with Lie down in beds
+    (`bed-lie-down`) on; it is off by default (#7423, §7).
 
 A capture can answer 1, 3 and 4: an NPC sent to `Chair01F`, `Chair01L` and a bench from
 different sides with the observer logging GetSitting and GetFurnitureMarkerID per frame.
@@ -309,6 +310,15 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
   0x0010618E activated at 14 s and ProspectorSaloonDoor at 24 s; `--cell Goodsprings
   --play --hour 11.9` with Pete on 0010634A, the saloon entered, two hours waited inside
   and the saloon left].
+  A script's MoveTo ends the seat: the actor is off its furniture at once wherever its
+  package has it, also when the move comes while a loading screen, a menu or a
+  conversation holds the game and nobody has thought since. If the package still gives it
+  that furniture it goes there as anyone does, from where the script put it, and is not
+  put on at once [design, #9249]. Before, the furniture noted at the last update before
+  the hold still counted as wanted, so the move left the seat and the redrawn actor was
+  put `back on` it: Joshua Graham, moved beside the player for Crush the White Legs, sat
+  again at The Narrows 14,373 units away [observed: player report R-6DT2NKAC's log].
+  What the original does with an actor moved right beside its own seat is not observed.
   Put back on at once, the loop does not start at its beginning but at the actor's own
   place in it, from its reference (`fnv_actor::furniture::stay_offset`; log: `starts its
   … loop N% in (on at once)`), so two actors drawn on like furniture in one frame do not
@@ -402,8 +412,14 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
   entry point. In first person the view is the body's eye and the body is not drawn
   (with `--first-person-body` it is, and the view is held to a neck's reach:
   docs/design/player-body.md §1.5).
-- **The player on a bed** [owner request 2026-10-10; engineering choices, the original's
-  player never lies down]. Activating a bed is a use like any other: the entry point is
+- **A bed with Lie down in beds off** (the default) [a contributor's request 2026-12-11,
+  #7423; off by default: maintainer decision 2026-12-13, on #7427]: furniture whose base sets
+  marker-flag bit 31 ("sleep", §1) opens the Sleep menu at once for a sleep in that bed
+  (`OpenWait::bed`) and the player stays standing. A bed in use is still refused, a
+  two-sided bed with someone in one sleeping place too, though its other place is free
+  (only Lie down in beds lets the player lie there) [design, #9016].
+- **The player on a bed** (Lie down in beds on) [owner request 2026-10-10; engineering
+  choices, the original's player never lies down]. Activating a bed is a use like any other: the entry point is
   the nearest enabled marker (IDs 1–6), the clips are the ones the IDLE tree names under
   `GetSleeping` (on `NVbedtwin01` from marker ID 1: `SpecialIdle_BedLeft_Enter`, 3.0 s,
   then the loop `DynamicIdle_Sleep`, then a getting-off clip of 3.1 s [observed in
@@ -655,7 +671,7 @@ into it.
 
 **Compatibility** (`fnv_actor::furniture_facts`) has three answers. What the actor is comes
 from its own record, a leveled base's pick if its base is a list: `NPC_` is a person and `CREA`
-a creature, whatever template its model comes from (`fnv_game::nvse_nx::is_creature`). Its
+a creature, whatever template its model comes from (`fnv_extender::nvse_nx::is_creature`). Its
 skeleton is the one that template gives.
 
 | | Skeleton found, tree gives a clip from its folder | Skeleton found, no such clip | Skeleton not found, or the actor or the model not read |

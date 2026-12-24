@@ -103,7 +103,7 @@ pub const JIP_NAMES: [&str; 1] = ["JIP NVSE Plugin"];
 /// could be read; Tale of Two Wastelands' start-up checks (`TTWGenericHandlerScript`:
 /// "lStewieAl's Tweaks" at least 941, `IsPluginInstalled ttw_nvse`) showed their "plugin
 /// missing" messages although NVForever runs the functions TTW calls from them
-/// (`TTW_GetPlugins` and the other `TTW_*`, StewieGetValue; `fnv_game::nvse_small`)
+/// (`TTW_GetPlugins` and the other `TTW_*`, StewieGetValue; `fnv_extender::nvse_small`)
 /// [design, owner 2026-11-08: "technically the dll is present, just in engine"]:
 /// Stewie's Tweaks started at 941 (TTW 3.4's minimum), was promoted to 945 once the
 /// 9.42–9.45 changelog features and Casino Rewards Fix 1.1 consumers were verified
@@ -146,9 +146,18 @@ pub const JIP_NAMES: [&str; 1] = ["JIP NVSE Plugin"];
 /// `Host::dynamic_plugin_version` reports `"yUI"` at `140.0` only when yUI/ySI Data files
 /// are installed (Nuclear Sunset's yUI.ini counts, so its Quick Select, which stops its set-up
 /// when `GetPluginVersion "yUI" < 140`, still finds it [observed: NS QuickSelect.esp source,
-/// 2026-11-20]). Still not reported: the plugins whose registered name no page gives
-/// (ITR, One111, ppNVSE, vheyes-nvse and the smaller ones): ext-version.md §6.
-pub const PLUGINS: [(&str, f64); 22] = [
+/// 2026-11-20]).
+///
+/// ITR NVSE as `"itr-nvse"` at `20300` (its 2.3.0) [observed, operator report: the
+/// `itr230` capture set, 2026-12-04, asks `IsPluginInstalled`/`GetPluginVersion
+/// "itr-nvse"` and names the plugin `itr-nvse` 20300 (2.3.0) in the original; ext-itr.md].
+/// Every ITR row of the function catalogue (126) reaches a handler
+/// (`crates/fnv-game/data/extender_registry.tsv`), and its events are dispatched
+/// (ext-itr.md, ITR:OnCornerMessage among them, #9041); ext-version.md §5 (#9040).
+///
+/// Still not reported: the plugins whose registered name no page gives (One111, ppNVSE,
+/// vheyes-nvse and the smaller ones): ext-version.md §6.
+pub const PLUGINS: [(&str, f64); 23] = [
     ("JIP NVSE Plugin", JIP_VERSION),
     ("JIP LN NVSE", JIP_VERSION),
     // Legacy Lutana NVSE alias: Lutana NVSE was merged into JIP LN NVSE in v40.00
@@ -193,6 +202,8 @@ pub const PLUGINS: [(&str, f64); 22] = [
     // correspondence with `ppNVSE` is [hypothesis]). Reports `UNOBSERVED_VERSION`
     // pending an original-game capture [design].
     ("Plugins+", UNOBSERVED_VERSION),
+    // ITR NVSE 2.3.0 [observed, operator report: itr230 capture, `itr-nvse` 20300].
+    ("itr-nvse", 20300.0),
 ];
 
 /// The version reported for a plugin the engine builds whose own number is neither

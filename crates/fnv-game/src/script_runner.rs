@@ -237,6 +237,9 @@ impl<'a> Game<'a> {
                 tracing::info!("script runner: {} not run (script-runner-skip.txt)", file.path);
                 continue;
             }
+            if crate::mcm_shim::should_suppress_scriptrunner_file(self.cfg.native_mcm, &file.path) {
+                continue;
+            }
             if let Some(why) = self.sr_withheld(&file.path) {
                 self.emit(crate::trace::EventKind::Skipped { unit: format!("Script Runner {}", file.path), what: why.into() });
                 runs.push(SrRun { path: file.path, result: Err(why.into()) });
@@ -456,7 +459,7 @@ impl<'w> AddedNames<'w> {
 }
 
 /// The Script Runner's script function.
-pub(crate) fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, String>> {
     match name {
         "registersrscript" => {
             let path = match args.first() {

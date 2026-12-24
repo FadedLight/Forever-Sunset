@@ -211,6 +211,9 @@ Chat, questions and playtesting: [Discord](https://discord.gg/AGVJQRSUrH).
 Sunset developers. Say what happened and where. Crash logs are in
 `Documents\My Games\NVForever\logs`. Never attach game files.
 
+ReShade is not supported: it runs inside the game and can crash it. To remove it, run
+ReShade's own setup program again, choose `nvforever.exe` and uninstall.
+
 ## Contributing
 
 Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the clean-room

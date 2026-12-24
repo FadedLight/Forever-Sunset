@@ -30,27 +30,6 @@ const SKIRT: f32 = 256.0;
 /// Colour where a base texture cannot be loaded (as terrain.rs draws it, sRGB).
 pub(crate) const NO_BASE_SRGB: [f32; 3] = [0.45, 0.42, 0.38];
 
-/// The archives the game itself ships, by the name before ` - `, besides the New Vegas
-/// masters' ([`fnv_install::plugins::is_base_game_plugin`]): the base game's, the patch's,
-/// and Fallout 3's, which Tale of Two Wastelands mounts.
-const GAME_ARCHIVES: [&str; 8] = ["fallout", "update", "fallout3", "anchorage", "thepitt", "brokensteel", "pointlookout", "zeta"];
-
-/// [design] Whether the level-4 distant ground texture of `chunk` in the LOD world `world`
-/// comes from a mod: a loose file, or an archive the game does not ship (a modlist's
-/// LODGen output). Generated terrain then leaves that chunk to the mod [owner 2026-12-11:
-/// use a modlist's own distant ground when it ships one].
-pub fn mods_own_ground(vfs: &fnv_vfs::Vfs, world: &str, chunk: (i32, i32)) -> bool {
-    let path = format!("textures\\landscape\\lod\\{world}\\diffuse\\{world}.n.level{CHUNK_CELLS}.x{}.y{}.dds", chunk.0, chunk.1);
-    vfs.source_of(&path).is_some_and(|source| !is_game_source(source))
-}
-
-/// Whether the VFS source `source` (an archive's file name, or `loose`) is one the game ships.
-fn is_game_source(source: &str) -> bool {
-    let lower = source.to_ascii_lowercase();
-    let Some(stem) = lower.strip_suffix(".bsa") else { return false };
-    let owner = stem.split(" - ").next().unwrap_or(stem);
-    GAME_ARCHIVES.contains(&owner) || fnv_install::plugins::is_base_game_plugin(&format!("{owner}.esm"))
-}
 
 /// Generation parameters (also part of the cache key).
 #[derive(Clone, Debug)]
@@ -505,6 +484,26 @@ pub struct GenJob {
     pub over_mods: bool,
 }
 
+/// Archives shipped with the game (beyond `is_base_game_plugin`): the base game's, the
+/// patch's, and Fallout 3's, which Tale of Two Wastelands mounts.
+const GAME_ARCHIVES: [&str; 8] = ["fallout", "update", "fallout3", "anchorage", "thepitt", "brokensteel", "pointlookout", "zeta"];
+
+/// Whether the level-4 distant ground texture of `chunk` in the LOD world `world`
+/// comes from a mod: a loose file, or an archive the game does not ship (a modlist's
+/// LODGen output). Generated terrain then leaves that chunk to the mod (from forever-sunset 67bb0db74).
+pub fn mods_own_ground(vfs: &fnv_vfs::Vfs, world: &str, chunk: (i32, i32)) -> bool {
+    let path = format!("textures\\landscape\\lod\\{world}\\diffuse\\{world}.n.level{CHUNK_CELLS}.x{}.y{}.dds", chunk.0, chunk.1);
+    vfs.source_of(&path).is_some_and(|source| !is_game_source(source))
+}
+
+/// Whether the VFS source `source` (an archive's file name, or `loose`) is one the game ships.
+fn is_game_source(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".bsa") else { return false };
+    let owner = stem.split(" - ").next().unwrap_or(stem);
+    GAME_ARCHIVES.contains(&owner) || fnv_install::plugins::is_base_game_plugin(&format!("{owner}.esm"))
+}
+
 /// A generated chunk ready for upload: per-cell heights and the two DDS files.
 pub struct Baked {
     pub heights: Vec<Option<Vec<f32>>>,
@@ -524,7 +523,6 @@ impl GenJob {
         let world = self.index.worldspaces.get(&self.index.lod_world(self.world)).and_then(|w| w.edid.as_deref());
         world.is_some_and(|w| mods_own_ground(&self.data.vfs, &w.to_ascii_lowercase(), chunk))
     }
-
     /// Gather, bake (or read from the cache) one chunk. `Ok(None)`: no LAND in it.
     pub fn run(&self, chunk: (i32, i32)) -> Result<Option<Baked>, String> {
         let cached = self.cache.as_ref().and_then(|c| c.read(chunk));

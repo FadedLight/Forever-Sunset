@@ -2,6 +2,8 @@
 
 #[cfg(feature = "desktop")]
 mod app;
+#[cfg(feature = "desktop")]
+pub mod protocol;
 pub mod bench;
 pub mod catalog;
 #[cfg(feature = "desktop")]
@@ -35,6 +37,8 @@ mod mod_select;
 mod modlist;
 #[cfg(feature = "desktop")]
 mod pad;
+#[cfg(all(test, feature = "desktop"))]
+mod mods_bench;
 #[cfg(any(feature = "mobile", test))]
 pub mod mobile;
 pub mod news;

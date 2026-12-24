@@ -1573,10 +1573,11 @@ fn schedule_generated(lod: &mut LodState, centre_chunk: Grid, want: &[Grid]) {
     };
     gen.ready.retain(|ch, _| dist(ch) <= gr + 2);
     for &ch in want {
-        if !gen.skip.contains(&ch) && gen.job.left_to_mod(ch) {
+        if !gen.ready.contains_key(&ch) && !gen.skip.contains(&ch) && gen.job.left_to_mod(ch) {
             gen.skip.insert(ch);
-            if !std::mem::replace(&mut gen.told_of_mod, true) {
-                info!("generated LOD: a mod ships its own distant ground here; drawing that (--lodgen-over-mods generates ours instead)");
+            if !gen.told_of_mod {
+                gen.told_of_mod = true;
+                info!("lodgen: a mod ships its own distant ground (e.g. chunk {ch:?}); leaving those chunks to it (--lodgen-over-mods generates over them)");
             }
         }
     }

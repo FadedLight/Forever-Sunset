@@ -48,6 +48,7 @@ pub fn update(
     mut models: ModelCtx,
     mut emittance: ResMut<EmittanceState>,
     mut script: Option<ResMut<ScriptState>>,
+    seamless: Option<Res<nvf_play::seamless::SeamlessSettings>>,
 ) {
     // The scripts' data loads on a thread and may arrive after the first choice, so the
     // drawn set is handed over in any frame it differs, not only when it changes.
@@ -81,6 +82,7 @@ pub fn update(
         }
     }
     let s = &mut *streamer;
+    let ajar_doors = crate::doors::ajar_drawn(seamless.as_deref());
     let mut added = 0;
     for (r, p) in &want {
         if state.drawn.contains_key(r) {
@@ -89,7 +91,7 @@ pub fn update(
         let Some(base) = p.base.and_then(|b| base_object(world.lo, world.schema, b)) else { continue };
         let holder = commands.spawn((Name::new(format!("Imposter {r:08X}")), Transform::IDENTITY, Visibility::default())).id();
         commands.entity(root).add_child(holder);
-        spawn_model(&mut commands, holder, &world, p, *r, &base, ref_affine(p), &mut models, &mut emittance, &s.hide, &mut s.stats, crate::world::SpawnMode::Full);
+        spawn_model(&mut commands, holder, &world, p, *r, &base, ref_affine(p), &mut models, &mut emittance, &s.hide, &mut s.stats, crate::world::SpawnMode::Full, ajar_doors);
         state.drawn.insert(*r, holder);
         added += 1;
     }
