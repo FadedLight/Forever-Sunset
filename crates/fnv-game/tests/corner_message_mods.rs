@@ -2,6 +2,7 @@
 //! and a moved `HUDMainMenu/Messages` (docs/spec-notes/ext-showoff.md), on a synthetic
 //! plugin and menu written for the test.
 
+use fnv_extender::traits::*;
 use crate::common;
 
 use common::*;

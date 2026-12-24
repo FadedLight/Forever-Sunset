@@ -143,7 +143,7 @@ impl Staged {
 
 impl Default for SeamlessSettings {
     fn default() -> Self {
-        Self { on: true }
+        Self { on: true, transition: DoorTransition::default() }
     }
 }
 

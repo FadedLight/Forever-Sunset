@@ -569,7 +569,7 @@ pub fn requirement_line(g: &Game, perk: FormId) -> String {
         return line;
     }
     let mut prev_or = false;
-    for c in conds {
+    for c in conds.iter() {
         if let Some(r) = requirement(g, c) {
             if !line.is_empty() {
                 line.push_str(if prev_or { " or " } else { ", " });

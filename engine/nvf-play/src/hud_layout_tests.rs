@@ -86,7 +86,7 @@ fn a_saved_move_lands_on_its_piece_only() {
         piece(tile(&ui, "MAPMO/AchievementPopUp/Icon"), 700.0, 200.0, 40.0, 40.0),
         piece(tile(&ui, "MAPMO/Clock"), 20.0, 20.0, 50.0, 10.0),
     ];
-    pieces[1].look = Look::Text { string: "HP".into(), font: 1, wrap: None, alignment: crate::tiles::layout::Alignment::Left, scale: 1.0 };
+    pieces[1].look = Look::Text { string: "HP".into(), font: 1, wrap: None, alignment: crate::tiles::layout::Alignment::Left, scale: 1.0, fallback_halo: false };
     let layout = Layout::parse("HitPoints = 5 -10 1\nMAPMO/AchievementPopUp = -100 50 2\n");
     apply(&mut pieces, &ui, menu, &layout);
     // HitPoints' two parts move together.

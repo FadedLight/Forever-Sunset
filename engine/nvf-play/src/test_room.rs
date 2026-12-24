@@ -961,7 +961,7 @@ fn room(
                 .into_iter()
                 .map(|base| {
                     let weapon = sim.forms.sig(base) == Some(*b"WEAP");
-                    let path = weapon.then(|| crate::dropped::created_model_path(&d, &sim.world, base, 0)).flatten();
+                    let path = weapon.then(|| crate::dropped::created_model_path(&d, &sim.world, base, None, 0)).flatten();
                     (base, path.and_then(|p| drawn_bounds(&mut models, &p)))
                 })
                 .collect();
