@@ -50,7 +50,7 @@ fn headless_hud(game: &mut Game<'_>) {
         xp_label: text("XPMeter/XPLabel"),
         xp_level_up: text("XPMeter/XPLevelUp"),
         needs,
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: None,
         frame: Default::default(),
@@ -395,7 +395,11 @@ pub fn load(game: &mut Game<'_>, files: Box<dyn Source + Send + Sync>, paths: im
         match ui.load_menu(files.as_ref(), path) {
             Ok(root) => {
                 if *name == "HUDMainMenu" {
-                    crate::ui_hud::build_with(&mut ui, game.tweaks.armor_condition);
+                    // The HUD's words from the load order's settings, else ours (#5956).
+                    crate::ui_hud::build_with(&mut ui, game.tweaks.armor_condition, &|setting, ours| match game.world.setting_value(setting) {
+                        Some(Setting::Str(v)) if !v.trim().is_empty() => v.trim().to_string(),
+                        _ => fnv_util::words::tr(ours).to_string(),
+                    });
                     if game.data.load_order.iter().any(|p| p.eq_ignore_ascii_case(crate::mapmo_ini::PLUGIN)) {
                         if let Some(text) = game.mod_files.read_root_utf8(crate::mapmo_ini::INI) {
                             let n = crate::mapmo_ini::seed(&mut ui, root, &text);

@@ -43,8 +43,6 @@ pub mod op {
     /// Emitted after `Begin _GameMode` / before its `End` [observed: case 23].
     pub const OVERRIDE_BEGIN: u16 = 0x154D;
     pub const OVERRIDE_END: u16 = 0x154E;
-    /// `Begin Function {…}` [observed: cases 15, 17, 18, 19].
-    pub const FUNCTION_EVENT: u16 = 0x000D;
 }
 
 /// Why a piece could not be read: where (byte offset in the piece) and what.
@@ -106,7 +104,7 @@ enum Parsed {
 
 impl Ctx<'_> {
     fn letter(&self, index: u16) -> VarLetter {
-        match self.vars.iter().find(|v| v.index == u32::from(index)).map(|v| &v.ty) {
+        match self.declared_vars.unwrap_or_default().iter().find(|v| v.index == u32::from(index)).map(|v| &v.ty) {
             Some(VarType::Int) => VarLetter::Short,
             _ => VarLetter::Float,
         }
@@ -346,35 +344,12 @@ fn inner_call(c: &mut Ctx<'_>, on: Option<Box<XExpr>>, opcode: u16, blob: &[u8],
     Ok(XExpr::Call { call: XCall { on, func: c.func_id(opcode), args } })
 }
 
-/// The parameters of `Begin Function {…}`: `01`, count, per parameter u16 variable index
-/// + type byte, then `00` [observed: §4; hypothesis: this reading].
-pub(super) fn function_params(c: &Ctx<'_>, b: &[u8]) -> Option<Vec<Arg>> {
-    let mut r = Rd::new(b);
-    if r.u8()? != 1 {
-        return None;
-    }
-    let n = r.u8()?;
-    let mut out = Vec::with_capacity(n as usize);
-    for _ in 0..n {
-        let index = r.u16()?;
-        let ty = r.u8()?;
-        if !(1..=4).contains(&ty) {
-            return None;
-        }
-        out.push(Arg::Var(VarRef { on: None, var: VarSlot::Local { index, letter: c.letter(index) } }));
-    }
-    if r.u8()? != 0 || r.left() > 0 {
-        return None;
-    }
-    Some(out)
-}
-
 /// A lambda: a whole script with one Function block, its variables the enclosing
 /// script's.
 fn lambda(c: &mut Ctx<'_>, sub: &[u8], base: usize) -> Result<XExpr, XErr> {
     let index = c.lambdas;
     c.lambdas += 1;
-    let d = super::decode_in(sub, c.table, c.vars, &mut c.lambdas);
+    let d = super::decode_in(sub, c.table, c.declared_vars, &mut c.lambdas);
     let mut blocks = d.program.blocks;
     if blocks.len() != 1 || !d.program.top.is_empty() {
         return err(base, format!("lambda holds {} block(s) and {} loose statement(s)", blocks.len(), d.program.top.len()));

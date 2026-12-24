@@ -33,6 +33,7 @@ fn piece(tile: TileId, left: f64, top: f64, width: f64, height: f64) -> Piece {
         tex: None,
         turn: None,
         crop: None,
+        head: false,
     }
 }
 

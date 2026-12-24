@@ -369,6 +369,13 @@ after each adjustment:
   E or a click anywhere on the screen turns to the next page (the line after the last one
   shown; the last page shows the note's last lines), and on the last page does nothing.
   Tab goes back to the list.
+- The way back from a note (#8728) [design; observer check 8728-terminal-note-back]: an
+  open note names it at the right of the bottom line, after the result text: the key or
+  button that goes back a page, in brackets, and "Back" ("[Tab] Back"; "[Backspace] Back"
+  while the Tab Closes Terminals tweak is on, since Tab then closes the terminal; "[B]
+  Back" with a controller, which B goes back a page, #8304). The words are our own; the
+  original's prompt, if it has one, is not captured. Esc and the power button still leave
+  the whole terminal.
 - Times [design]: 2 s of the wait message before the menu; 1.5 s before the lockout screen.
 - Typing out (#3327) [hypothesis: the original types a page's text out as it comes up
   (the player's report and video); its rate and order are not measured, observer check
@@ -447,7 +454,9 @@ asked for at most once every 70 ms of real time (`nvf_play::terminal::HOVER_SOUN
 sound, and it is not played late. The rule holds the requests, not the device: a request
 whose file is still being read waits for it, so two asked 70 ms apart can start together
 (`nvf_play::sfx`). Leaving the dump does not start the wait again; a new
-hacking game starts without it. Keys (one move a press) and the menu's rows always sound.
+hacking game starts without it. Keys (one move a press) and the menu's rows are not held
+here; every menu's hover sound, these included, is held to the same 70 ms by `nvf_play::ui_sounds`
+(audio.md §12.2, #8383) [design], so only keys pressed faster than that lose a sound.
 Without it a sweep started a copy every frame the pointer reached another character, a
 run of pops at the frame rate. Check: `NVF_PLAY_TEST_TERMINAL=…,point:<index>,…` and the
 exit line "terminal hover: P changed points, F focus sounds, S suppressed" (smoke

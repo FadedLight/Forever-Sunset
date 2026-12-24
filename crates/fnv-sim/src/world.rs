@@ -458,7 +458,9 @@ pub struct Snapshot {
     /// keep the whole entries in `refs`). It still grows by one small entry (about 26
     /// bytes of JSON against about 148 for a whole entry) per created reference deleted
     /// over a playthrough: the FormIDs are never given again, and a script variable may
-    /// still hold one [decision: kept rather than forgotten, #1002].
+    /// still hold one [decision: kept rather than forgotten, #1002]. An explosion's
+    /// (`EXPL` base) is forgotten: a script can set one off every frame, thousands in a few
+    /// minutes, and a blast that is over has nothing left to answer for [design, #9550].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deleted_created: BTreeMap<FormId, FormId>,
     /// The inventory sources of references created at run time ([`World::give_items_of`]:
@@ -505,8 +507,10 @@ pub struct Snapshot {
 /// bit 2 "Match PC Below Minimum Level") and zone assignment overrides
 /// (`SetRefEncounterZone`, `SetCellEncounterZone`, `SetWorldspaceEncounterZone`).
 /// Carried across same-run loads in [`WorldSession`], not saved in [`Snapshot`].
+/// Public so a cache of levels can tell whether any override changed
+/// ([`World::zone_overrides`]); its fields stay private to the crate.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct ZoneSession {
+pub struct ZoneSession {
     pub(crate) min_levels: BTreeMap<FormId, i8>,
     pub(crate) match_levels: BTreeMap<FormId, bool>,
     pub(crate) ref_zones: BTreeMap<FormId, Option<FormId>>,
@@ -522,6 +526,12 @@ impl ZoneSession {
             && self.cell_zones.is_empty()
             && self.world_zones.is_empty()
     }
+}
+
+/// The next [`World::settings_generation`]: run-wide, so no two changes share one.
+fn next_settings_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -734,12 +744,19 @@ pub struct World<'a> {
     /// Editor ID; they replace the record's value for [`World::setting_value`] readers.
     /// Kept for the session, not saved ([`WorldSession`]).
     setting_changes: BTreeMap<String, crate::settings::Setting>,
+    /// Which state of the run-time setting changes this is ([`World::settings_generation`]).
+    settings_generation: u64,
     /// The player may wear power armour (SetPCCanUsePowerArmor; the game layer keeps the
     /// flag and sets it here, [`World::set_power_armor_training`]).
     power_armor_training: bool,
     /// The player may equip a broken weapon (the player's Equip Broken Items tweak, set by
     /// the game layer, [`World::set_player_equips_broken`]) [design: docs/design/tweaks.md].
     player_equips_broken: bool,
+    /// The names scripts gave forms (SetName and its family) and those a save baked in,
+    /// over the records' FULL: the game layer keeps them and copies them here
+    /// ([`World::set_renamed`]) so the menus, which see only the world, show them (#7305).
+    /// Not saved; the stamp is the game layer's count of rename changes.
+    renamed: (u64, std::sync::Arc<BTreeMap<FormId, String>>),
     /// The player's key is not used on a lock: the engine sets it while the player's
     /// Pick Locks Even With Key tweak and Shift are on (NVForever's tweaks,
     /// docs/design/tweaks.md); not saved.
@@ -861,8 +878,10 @@ impl<'a> World<'a> {
             clone_items: BTreeMap::new(),
             item_overrides: BTreeMap::new(),
             setting_changes: BTreeMap::new(),
+            settings_generation: 0,
             power_armor_training: false,
             player_equips_broken: false,
+            renamed: (0, std::sync::Arc::default()),
             player_ignores_keys: false,
             no_lock_encounter_zone_levels: false,
             zone_levels: BTreeMap::new(),
@@ -1041,6 +1060,29 @@ impl<'a> World<'a> {
         self.player_equips_broken = on;
     }
 
+    /// The names set at run time ([`World::renamed`]), stamped with the game layer's
+    /// count of rename changes ([`World::renamed_stamp`]).
+    pub fn set_renamed(&mut self, stamp: u64, names: std::sync::Arc<BTreeMap<FormId, String>>) {
+        self.renamed = (stamp, names);
+    }
+
+    /// The stamp of the names [`World::set_renamed`] gave last: 0 for none.
+    pub fn renamed_stamp(&self) -> u64 {
+        self.renamed.0
+    }
+
+    /// The name a script gave `form` at run time, or a save baked in (SetName and its
+    /// family; the game layer's GetName reads the same), over its record's FULL.
+    pub fn renamed(&self, form: FormId) -> Option<&str> {
+        self.renamed.1.get(&form).map(String::as_str)
+    }
+
+    /// All of [`World::renamed`]'s names, shared: for a reader that names items while it
+    /// holds the world mutably.
+    pub fn renames(&self) -> std::sync::Arc<BTreeMap<FormId, String>> {
+        self.renamed.1.clone()
+    }
+
     /// Whether the player's carried key is left unused on a lock ([`World::activate`]).
     pub fn set_player_ignores_keys(&mut self, on: bool) {
         self.player_ignores_keys = on;
@@ -1114,6 +1156,16 @@ impl<'a> World<'a> {
             return id;
         }
         placed.and_then(|p| p.teleport).map(|t| t.door).filter(|&d| self.own_lock_of(d).is_some()).unwrap_or(id)
+    }
+
+    /// The lock `id` holds itself, from runtime state or its placed XLOC, with no
+    /// partner's lock read across a load door's link ([`World::lock_source`]). The AI's
+    /// path planning reads this one: an actor walks out through a load door with no lock
+    /// of its own though its partner on the other side is locked [hypothesis, #9013:
+    /// Fallout3.esm has the Mechanist walk out of Forge03 at the start, by an elevator
+    /// whose Forge01 side is locked, level 75; observer check 9013].
+    pub fn own_lock(&self, id: FormId) -> Option<LockState> {
+        self.own_lock_of(id)
     }
 
     fn own_lock_of(&self, id: FormId) -> Option<LockState> {
@@ -1349,6 +1401,8 @@ impl<'a> World<'a> {
             }
         }
         // A weapon held in the hands before one thrown or laid, then the highest damage.
+        // One that can hurt nothing (the binoculars, `Item::can_hurt`) is never taken: an
+        // actor carrying only such leaves its hands empty and fights unarmed (#7803).
         // A 0%-condition broken weapon is skipped as broken armour is (#7054): outfitting
         // sets it equipped without `World::equip`'s broken check, and a review would pick
         // it, have `equip` refuse it and try nothing else [design: the owner's rule,
@@ -1357,7 +1411,7 @@ impl<'a> World<'a> {
         // so a stack with a sound unit stays a choice and one with no condition is whole.
         let mut weapon: Option<((bool, f32), FormId)> = None;
         for &i in &carried {
-            let Some(it) = self.forms.item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs) else { continue };
+            let Some(it) = self.forms.item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs && it.can_hurt()) else { continue };
             if inv.condition_in_use(i).is_none_or(|c| c <= 0.0) {
                 continue;
             }
@@ -2330,7 +2384,25 @@ impl<'a> World<'a> {
             return Err(SimError::SettingKind(edid.into()));
         }
         self.setting_changes.insert(k, value);
+        self.settings_generation = next_settings_generation();
         Ok(())
+    }
+
+    /// A number that changes whenever a game setting does at run time
+    /// ([`World::change_setting`], [`World::put_session`]): a cache of values read from
+    /// the settings stays good while it reads the same. 0 while no setting was changed
+    /// (the load order's values); any other value is never handed out twice in the run,
+    /// so a cache kept across a load does not mistake one world's changes for another's
+    /// [design, #7365].
+    pub fn settings_generation(&self) -> u64 {
+        self.settings_generation
+    }
+
+    /// The session's encounter-zone overrides (`SetZoneMinLevel`, `SetZoneFlag`,
+    /// `SetRef/Cell/WorldspaceEncounterZone`): a cache of zones or levels built from them
+    /// stays good while a copy of these compares equal [design, #2866].
+    pub fn zone_overrides(&self) -> &ZoneSession {
+        &self.zone_session
     }
 
     /// Carried weight against capacity. Capacity = fAVDCarryWeightsBase +
@@ -2548,6 +2620,21 @@ impl<'a> World<'a> {
             opposite: row.flags & PlacedHot::OPPOSITE != 0,
             pop_in: row.flags & PlacedHot::POP_IN != 0,
         })
+    }
+
+    /// Direct enable-parent children of `parent` (record XESP or a session
+    /// SetEnableParent edit), in FormID order.
+    pub fn enable_children(&self, parent: FormId) -> Vec<FormId> {
+        let mut out: Vec<FormId> = self.placed.refs.enable_children(parent).to_vec();
+        for (&id, edit) in &self.enable_parent_edits {
+            if edit.is_some_and(|e| e.reference == parent) {
+                out.push(id);
+            }
+        }
+        out.retain(|&id| self.enable_parent(id).is_some_and(|e| e.reference == parent));
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// SetEnableParent: `parent` (none: no parent) in place of the record's, not
@@ -3374,7 +3461,10 @@ impl<'a> World<'a> {
                 let s = self.get(target)?;
                 let (cell, pos, rot, owner) = (s.cell, s.pos, s.rot, s.extra.owner.or(owner).filter(|&o| o != FormId::PLAYER_REF));
                 let placed = self.place(*item, cell, pos, rot, 1)?;
-                self.get(placed)?.extra.owner = owner;
+                let left = self.get(placed)?;
+                left.extra.owner = owner;
+                // As a dropped item is: in co-op the one copy every player sees and takes.
+                left.player_drop = true;
                 Outcome::Disarmed { item: *item, placed: Some(placed) }
             }
             BaseData::Projectile { item: None, .. } => Outcome::NoDefault { sig: "PROJ".into() },
@@ -3397,13 +3487,15 @@ impl<'a> World<'a> {
     /// shot that is over) is kept as its FormID and base form only, not its whole state,
     /// so saves do not grow with every item dropped and picked up (#1002) [hypothesis: the
     /// original drops them too; its save M held 574 created forms while its next created
-    /// FormID was 0xFF00155E, save-files.md §6.3].
+    /// FormID was 0xFF00155E, save-files.md §6.3]. A blast that is over leaves nothing
+    /// (`Snapshot::deleted_created`, #9550).
     pub fn snapshot(&self) -> Snapshot {
         let gone = |id: &FormId, s: &RefState| id.is_dynamic() && s.deleted();
         let mut deleted_created = self.deleted_created.clone();
         deleted_created.retain(|id, _| !self.transient_refs.contains(id));
         deleted_created.extend(self.created().filter(|(id, s)| !self.transient_refs.contains(id) && gone(id, s)).map(|(id, s)| (id, s.base)));
-        let kept = |id: &FormId| !self.transient_refs.contains(id) && !deleted_created.contains_key(id);
+        deleted_created.retain(|_, base| self.forms.sig(*base) != Some(*b"EXPL"));
+        let kept = |id: &FormId| !self.transient_refs.contains(id) && !deleted_created.contains_key(id) && !self.refs.get(id).is_some_and(|s| gone(id, s));
         let (clock_hour, clock_days_passed) = self.fine_clock.saved();
         Snapshot {
             format: SNAPSHOT_FORMAT.into(),
@@ -3431,6 +3523,12 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Whether `id` is the reference of an explosion that is over: made at run time from
+    /// an `EXPL` base, and deleted. A save keeps nothing of it ([`World::snapshot`]).
+    pub fn spent_explosion(&self, id: FormId) -> bool {
+        id.is_dynamic() && self.refs.get(&id).is_some_and(|s| s.deleted() && self.forms.sig(s.base) == Some(*b"EXPL"))
+    }
+
     /// Take what lasts for the session and not in a save ([`WorldSession`]), to hand it
     /// to the world a load in the same run makes ([`World::put_session`]).
     pub fn take_session(&mut self) -> WorldSession {
@@ -3446,6 +3544,7 @@ impl<'a> World<'a> {
     /// Take over what lasts for the session ([`World::take_session`]).
     pub fn put_session(&mut self, s: WorldSession) {
         self.setting_changes = s.setting_changes;
+        self.settings_generation = if self.setting_changes.is_empty() { 0 } else { next_settings_generation() };
         self.leveled_edits = s.leveled_edits;
         self.base_edits = s.base_edits;
         self.container_respawns = s.container_respawns;

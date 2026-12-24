@@ -78,7 +78,7 @@ pub fn choose_asset<'a>(assets: &'a [Asset], tag: &str, target: &str) -> Option<
 /// Where this repository's releases keep their files on GitHub.
 /// Nuclear Sunset fork: this fork's releases, so an update never brings upstream's launcher
 /// back (`fork.rs`).
-pub const REPO_DOWNLOADS: &str = crate::fork::DOWNLOADS;
+pub use crate::news::REPO_DOWNLOADS;
 
 /// Whether the launcher's test aids work: in tests and debug builds only, never in a release's
 /// launcher (a local release list, a version taken for an older one, plain `http` to this
@@ -92,9 +92,14 @@ pub fn test_aids() -> bool {
 /// it only catches damage; the address is what ties the archive to this project. Plain `http`
 /// to this machine only with the test aids.
 pub fn fetchable(url: &str, tag: &str, name: &str) -> bool {
-    let ours = url.strip_prefix(REPO_DOWNLOADS).and_then(|r| r.strip_prefix(tag)).and_then(|r| r.strip_prefix('/')).is_some_and(|file| file == name);
+    // A nightly's files come from the nightly repository, and only a nightly's (§2, §7).
+    let bases: &[&str] = if tag.starts_with(news::NIGHTLY_TAG) { &[NIGHTLY_DOWNLOADS] } else { &REPO_DOWNLOADS };
+    let ours = bases.iter().any(|base| url.strip_prefix(base).and_then(|r| r.strip_prefix(tag)).and_then(|r| r.strip_prefix('/')).is_some_and(|file| file == name));
     ours || (test_aids() && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")))
 }
+
+/// Where the nightly repository's releases keep their files (docs/design/nightly-channel.md §2).
+pub const NIGHTLY_DOWNLOADS: &str = "https://github.com/LootJunkieAzza/NVForever-Nightly/releases/download/";
 
 pub fn checksums_asset(assets: &[Asset]) -> Option<&Asset> {
     assets.iter().find(|a| a.name == CHECKSUMS)
@@ -177,7 +182,15 @@ impl Staging {
 /// installed, or a download given up on), to remove at start.
 pub fn stale_staging(cache: &Path, current: &str) -> Vec<PathBuf> {
     let Ok(rd) = fs::read_dir(updates_dir(cache)) else { return Vec::new() };
-    rd.flatten().filter(|e| !news::is_newer(&e.file_name().to_string_lossy(), current)).map(|e| e.path()).collect()
+    rd.flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // A nightly's download folder is named by its tag; its version is the build id.
+            let version = name.strip_prefix(news::NIGHTLY_TAG).unwrap_or(&name);
+            !news::is_newer(version, current)
+        })
+        .map(|e| e.path())
+        .collect()
 }
 
 /// Whether the launcher in `dir` runs from a release folder the updater may change: not a
@@ -747,7 +760,7 @@ pub fn prepare(latest: &Latest, cache: &Path, game: Option<&GameInstall>, send: 
     let sums_asset = checksums_asset(&latest.assets).ok_or_else(|| format!("v{} publishes no {CHECKSUMS}, so its download cannot be checked", latest.version))?;
     for (url, name) in [(&asset.browser_download_url, &asset.name), (&sums_asset.browser_download_url, &sums_asset.name)] {
         if !fetchable(url, &latest.tag, name) {
-            return Err(format!("the release names a download address outside {REPO_DOWNLOADS}{}/: {url}", latest.tag));
+            return Err(format!("the release names a download address outside the project's release {}: {url}", latest.tag));
         }
     }
     let sums = news::get_text(&news::agent(), &sums_asset.browser_download_url)?;
@@ -801,6 +814,32 @@ pub fn install(install: &Path, ready: &Ready, current: &str, game: Option<&GameI
     let _ = fs::remove_dir_all(&ready.staging);
     Ok(ready.version.clone())
 }
+
+/// Install `ready` into a new, empty folder `dir` (the first nightly, in `<install>/nightly`,
+/// docs/design/nightly-channel.md §5): the same checked copy as an update, with nothing to set
+/// aside. Refused when `dir` already holds a game program (that is an update's job) or would be
+/// inside the game folder.
+pub fn install_new(dir: &Path, ready: &Ready, game: Option<&GameInstall>) -> Result<String, String> {
+    if dir.join(&programs()[0]).exists() {
+        return Err(format!("{} already holds NVForever", dir.display()));
+    }
+    if game.is_some_and(|g| g.contains(dir)) {
+        return Err("the folder is inside the game folder, which NVForever never writes to".into());
+    }
+    guard_write(dir, game).map_err(|e| e.to_string())?;
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let exists = |p: &Path| p.exists();
+    let plan = plan(dir, &ready.files, exists, None, NOTHING_BEFORE, &ready.version)?;
+    apply(dir, &ready.payload, &plan, game)?;
+    // Nothing was set aside: no previous version to keep.
+    let _ = fs::remove_dir(&plan.backup);
+    let _ = fs::remove_dir(previous_dir(dir));
+    let _ = fs::remove_dir_all(&ready.staging);
+    Ok(ready.version.clone())
+}
+
+/// The version an empty folder is replaced from, for [`plan`]'s backup name (removed again).
+const NOTHING_BEFORE: &str = "none";
 
 /// Put the kept previous version back (the current one is kept in its place, so a second
 /// roll back goes forward again).
@@ -862,14 +901,20 @@ mod tests {
         assert!(choose_asset(&assets, "v0.7.0", "x86_64-pc-windows-msvc").is_none());
         assert!(choose_asset(&assets, "v0.8.0", "aarch64-apple-darwin").is_none());
         assert_eq!(checksums_asset(&assets).unwrap().name, CHECKSUMS);
-        let ours = format!("{REPO_DOWNLOADS}v0.8.0/NVForever-v0.8.0-x86_64-pc-windows-msvc.zip");
+        let [base] = REPO_DOWNLOADS;
+        let ours = format!("{base}v0.8.0/NVForever-v0.8.0-x86_64-pc-windows-msvc.zip");
         assert!(fetchable(&ours, "v0.8.0", "NVForever-v0.8.0-x86_64-pc-windows-msvc.zip"));
         assert!(!fetchable(&ours, "v0.8.0", "SHA256SUMS.txt"), "the address must name the asset itself");
         assert!(fetchable("http://127.0.0.1:8765/y.zip", "v0.8.0", "y.zip"), "the tests' local server");
         for bad in [
-            format!("{REPO_DOWNLOADS}v0.7.0/x.zip"),
-            format!("{REPO_DOWNLOADS}v0.8.0/../v0.7.0/x.zip"),
-            format!("{REPO_DOWNLOADS}v0.8.0/"),
+            format!("{base}v0.7.0/x.zip"),
+            format!("{base}v0.8.0/../v0.7.0/x.zip"),
+            format!("{base}v0.8.0/"),
+            // Nuclear Sunset fork: never upstream's releases, under either owner.
+            "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.0/x.zip".to_string(),
+            "https://github.com/Forever-Engine/NVForever/releases/download/v0.8.0/x.zip".to_string(),
+            "https://github.com/Forever-Engine/else/releases/download/v0.8.0/x.zip".to_string(),
+            "https://github.com/Forever-Engine-x/NVForever/releases/download/v0.8.0/x.zip".to_string(),
             "https://github.com/someone/else/releases/download/v0.8.0/x.zip".to_string(),
             "http://github.com/y.zip".into(),
             "file:///C:/y.zip".into(),
@@ -1439,5 +1484,54 @@ mod tests {
         let p = plan(install, &list_files(&dir).unwrap(), |p| p.exists(), read_manifest(install).as_ref(), current, &version)?;
         apply(install, &dir, &p, None)?;
         Ok(version)
+    }
+
+    #[test]
+    fn a_nightly_comes_from_the_nightly_repository_only() {
+        let name = "NVForever-nightly-20261212.1-x86_64-pc-windows-msvc.zip";
+        let (n, k) = archive_name("nightly-20261212.1", "x86_64-pc-windows-msvc");
+        assert_eq!((n.as_str(), k), (name, ArchiveKind::Zip), "the nightly workflow's archive name");
+        let ours = format!("{NIGHTLY_DOWNLOADS}nightly-20261212.1/{name}");
+        assert!(fetchable(&ours, "nightly-20261212.1", name));
+        // A nightly tag from the main repository, a stable tag from the nightly one: refused.
+        for main in REPO_DOWNLOADS {
+            assert!(!fetchable(&format!("{main}nightly-20261212.1/{name}"), "nightly-20261212.1", name));
+        }
+        assert!(!fetchable(&format!("{NIGHTLY_DOWNLOADS}v0.9.3/x.zip"), "v0.9.3", "x.zip"));
+        assert!(!fetchable(&ours, "nightly-20261213.1", name), "another nightly's file");
+    }
+
+    #[test]
+    fn nightly_downloads_older_than_this_one_are_stale() {
+        let d = tmp("stale-nightly");
+        for t in ["nightly-20261210.1", "nightly-20261212.1", "nightly-20261212.2", "nightly-20261213.1"] {
+            fs::create_dir_all(updates_dir(&d).join(t)).unwrap();
+        }
+        let mut stale: Vec<_> = stale_staging(&d, "20261212.1").into_iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        stale.sort();
+        assert_eq!(stale, ["nightly-20261210.1", "nightly-20261212.1"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_first_nightly_installs_into_an_empty_folder() {
+        let d = tmp("install-new");
+        let stable = d.join("NVForever");
+        fixture_install(&stable, "0.9.2");
+        let zip_path = d.join("NVForever-nightly-20261212.1-x86_64-pc-windows-msvc.zip");
+        fixture_zip(&zip_path, "NVForever-nightly-20261212.1-x86_64-pc-windows-msvc", "20261212.1", &[]);
+        let payload = unpack(&zip_path, ArchiveKind::Zip, &d.join("cache").join("unpacked")).unwrap();
+        let files = list_files(&payload).unwrap();
+        let ready = Ready { version: "20261212.1".into(), payload, files, staging: d.join("cache") };
+        let nightly = stable.join("nightly");
+        assert_eq!(install_new(&nightly, &ready, None), Ok("20261212.1".into()));
+        assert_eq!(read(&nightly.join(&programs()[0])), format!("{} 20261212.1", programs()[0]));
+        assert_eq!(read_manifest(&nightly).unwrap().version, "20261212.1");
+        assert_eq!(previous_version(&nightly), None, "nothing was replaced, so nothing is kept");
+        assert!(!previous_dir(&nightly).exists());
+        assert_eq!(read(&stable.join(&programs()[0])), format!("{} 0.9.2", programs()[0]), "the stable install is untouched");
+        // A second first install is refused: updates go through install().
+        assert!(install_new(&nightly, &ready, None).is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 }

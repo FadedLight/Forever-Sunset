@@ -351,11 +351,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         "gethitnode" => {
             let hit = subject.and_then(|r| g.extra.get(&r).and_then(|e| e.last_hit).map(|h| (r, h.location)));
             let node = hit.and_then(|(r, loc)| {
-                let base = crate::functions::base_of(g, r)?;
-                let bptd = match crate::nvse::record_value(g, base, "PNAM", "") {
-                    Some(XVal::Ref(b)) if g.data.sig(base) == Some(*b"CREA") => FormId(b),
-                    _ => return None,
-                };
+                let bptd = g.creature_body_part_data(r)?;
                 g.body_part_text(bptd, i64::from(loc), "BPNN").filter(|s| !s.is_empty())
             });
             XVal::Str(node.unwrap_or_else(|| "NULL".to_string()))
@@ -387,7 +383,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             };
             XVal::Num(subject.and_then(|r| center_pos(g, r)).map_or(0.0, |c| f64::from(c[i])))
         }
-        "getconditiondamagepenalty" => XVal::Num(f64::from(g.condition_damage_penalty())),
+        "getconditiondamagepenalty" => XVal::Num(f64::from(g.jip_condition_damage_penalty())),
         // `list`: its forms in list order as an array; no array for another form
         // [observed: cmd2.listtoarray 18 of 18, first and last as ListGetNthForm;
         // listtoarray.notlist ar_Size -1] (§3.5).

@@ -143,9 +143,53 @@ struct Shared {
     /// A guest: the host's key, once its session is made and the service's key for the host
     /// was the one it answered with (a joined-by-address game has none).
     host_key: Option<[u8; 32]>,
+    /// A guest: the address its session with the host is at, once it is made.
+    host_at: Option<SocketAddr>,
+    /// This game's local ports (IPv4, IPv6).
+    ports: (Option<u16>, Option<u16>),
     banned: Vec<[u8; 32]>,
     events: Vec<OnlineEvent>,
     asks: Vec<Ask>,
+}
+
+/// What a guest's next run needs to go straight back to the host it is with (a load
+/// restarts the game): where the host answers, the key it proved, and this game's local
+/// ports, which the routers on the way still know. The next run shakes hands there again
+/// ([`Stack::guest_again`]) instead of asking the matchmaking service, as guests do after a
+/// host's own load [design].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resume {
+    pub host: SocketAddr,
+    pub host_key: [u8; 32],
+    pub v4: Option<u16>,
+    pub v6: Option<u16>,
+}
+
+impl Resume {
+    /// One line of text, for the next run's environment.
+    pub fn to_text(&self) -> String {
+        format!("{} {} {} {}", self.host, nvf_signal::wire::key_hex(&self.host_key), self.v4.unwrap_or(0), self.v6.unwrap_or(0))
+    }
+
+    /// [`Resume::to_text`] read back; None for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split_whitespace();
+        let host: SocketAddr = parts.next()?.parse().ok()?;
+        let hex = parts.next()?;
+        if hex.len() != 64 || !hex.is_ascii() {
+            return None;
+        }
+        let mut host_key = [0u8; 32];
+        for (i, b) in host_key.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+        }
+        let port = |p: Option<&str>| p?.parse::<u16>().ok();
+        let (v4, v6) = (port(parts.next())?, port(parts.next())?);
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self { host, host_key, v4: Some(v4).filter(|p| *p != 0), v6: Some(v6).filter(|p| *p != 0) })
+    }
 }
 
 /// Bounds what the game has not read yet.
@@ -184,6 +228,18 @@ impl Control {
     /// (`None` before the session is made, and for a join by address).
     pub fn host_key(&self) -> Option<[u8; 32]> {
         lock(&self.0).host_key
+    }
+
+    /// A guest: what its next run needs to go straight back to this host ([`Resume`]).
+    /// None before the session is made, and for a host reached through another player or
+    /// a relay: that path is not an address the next run can ask at.
+    pub fn resume(&self) -> Option<Resume> {
+        let s = lock(&self.0);
+        let host = s.host_at?;
+        if !matches!(Path::of(host), Path::Lan | Path::Direct) {
+            return None;
+        }
+        Some(Resume { host, host_key: *s.keys.get(&host)?, v4: s.ports.0, v6: s.ports.1 })
     }
 
     /// Whether `key` is banned in this lobby.
@@ -264,6 +320,9 @@ struct Inner {
     hs_sent: HashMap<SocketAddr, Instant>,
     /// The address its session with the host is at.
     host_path: Option<SocketAddr>,
+    /// The only key taken as the host's, when this run goes straight back to the host of
+    /// the run before it ([`Stack::guest_again`]).
+    pin: Option<[u8; 32]>,
     /// Where the checks found the host (an online code).
     online_path: Option<SocketAddr>,
     host_heard: Option<Instant>,
@@ -279,7 +338,8 @@ impl Inner {
     fn new(socks: Sockets, me: Identity, host: bool, lobby: Option<u32>) -> (Self, Control) {
         let mut secure = Secure::new(me);
         secure.set_lobby(lobby);
-        let shared = Arc::new(Mutex::new(Shared::default()));
+        let ports = (socks.local_addr().ok().filter(SocketAddr::is_ipv4).map(|a| a.port()), socks.local_addr_v6().map(|a| a.port()));
+        let shared = Arc::new(Mutex::new(Shared { ports, ..Shared::default() }));
         let s = Self {
             socks,
             secure,
@@ -291,6 +351,7 @@ impl Inner {
             waiting: VecDeque::new(),
             hs_sent: HashMap::new(),
             host_path: None,
+            pin: None,
             online_path: None,
             host_heard: None,
             host_lost: false,
@@ -543,7 +604,8 @@ impl Inner {
                 let Some(key) = self.secure.remote_key(at) else { return };
                 if !self.host {
                     // With an online code, the host is the key the service gave: no other.
-                    let pinned = self.online.as_ref().and_then(Online::host_key);
+                    // Going straight back after a load, it is the key the run before proved.
+                    let pinned = self.pin.or_else(|| self.online.as_ref().and_then(Online::host_key));
                     if pinned.is_some_and(|want| want != key) {
                         self.secure.forget(at);
                         self.event(OnlineEvent::Note(format!("{at} answered with key {}, not the host's: ignored", crate::noise::fingerprint(&key))));
@@ -553,6 +615,7 @@ impl Inner {
                         lock(&self.shared).host_key = Some(key);
                     }
                     self.host_path = Some(at);
+                    lock(&self.shared).host_at = Some(at);
                     self.host_heard = Some(now);
                     self.host_lost = false;
                     for m in std::mem::take(&mut self.waiting) {
@@ -642,11 +705,20 @@ impl Stack {
         (Self(i.into()), c)
     }
 
+    /// A guest's stack that goes straight back to the host of the run before it (a load
+    /// restarted the game, [`Resume`]): only a host that proves `host_key` is taken.
+    pub fn guest_again(socks: Sockets, me: Identity, host_key: [u8; 32]) -> (Self, Control) {
+        let (mut i, c) = Inner::new(socks, me, false, Some(0));
+        i.pin = Some(host_key);
+        (Self(i.into()), c)
+    }
+
     /// A guest's stack for joining by online `code`, with the lobby's password (empty:
     /// none): the session joins [`ONLINE_HOST`].
-    pub fn join_online(service: &str, code: nvf_signal::code::Code, name: &str, load_order_hash: &str, password: &str, me: Identity) -> io::Result<(Self, Control)> {
+    /// `edition`: this game's store edition ([`crate::online::HostInfo::edition`]).
+    pub fn join_online(service: &str, code: nvf_signal::code::Code, name: &str, load_order_hash: &str, edition: &str, password: &str, me: Identity) -> io::Result<(Self, Control)> {
         let (mut s, c) = Inner::new(Sockets::guest_anywhere()?, me, false, Some(0));
-        s.online = Some(Online::guest(service, code, name, load_order_hash, s.local_candidates(), password));
+        s.online = Some(Online::guest(service, code, name, load_order_hash, edition, s.local_candidates(), password));
         Ok((Self(s.into()), c))
     }
 
@@ -724,10 +796,19 @@ impl seam::Transport for Stack {
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.0.borrow().socks.local_addr()
     }
+
+    /// The matchmaking side is let go without its `bye`: the service sees the socket close
+    /// and keeps a host's lobby for its grace, for the new run to take back with the lobby's
+    /// secret; a `bye` would end it at once (`host_left`) for every guest, one that rejoined
+    /// the old run a moment before included (#7517). The router's port is not released.
+    fn part_quietly(&mut self) {
+        self.0.get_mut().online = None;
+    }
 }
 
 impl Drop for Stack {
-    /// Leaving: the service is told, and the router's port closed.
+    /// Leaving: the service is told, and the router's port closed (not after
+    /// [`seam::Transport::part_quietly`], which let the service go already).
     fn drop(&mut self) {
         let s = self.0.get_mut();
         if let Some((to, b)) = s.online.as_mut().and_then(Online::bye) {
@@ -775,6 +856,68 @@ mod tests {
         (he, ge)
     }
 
+    /// A host's lobby on the matchmaking service (the stand-in on loopback): its link, and
+    /// the code and secret once the service gave them.
+    fn online_host(service: &str, again: Option<(&str, &str)>) -> (crate::net::Link, String, String) {
+        let socks = Sockets::host(0, Scope::Loopback).unwrap();
+        let (mut stack, ctl) = Stack::host(socks, Identity::generate(), None);
+        match again {
+            Some((code, secret)) => stack.go_online_again(service, code, secret),
+            None => {
+                let info = HostInfo { name: "Host".into(), ..HostInfo::default() };
+                stack.go_online(service, info);
+            }
+        }
+        let adm = stack.admission();
+        let link = crate::net::Link::new(Session::host_on(Box::new(stack), Box::new(adm))).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            for e in ctl.events() {
+                match e {
+                    OnlineEvent::Code { code, secret } => return (link, code, secret),
+                    OnlineEvent::Failed(why) => panic!("the service refused the host: {why}"),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("no code from the service");
+    }
+
+    fn lobbies_after(server: &nvf_signal_server::Server, wait: Duration, want: usize) -> usize {
+        let until = Instant::now() + wait;
+        while Instant::now() < until && server.lobbies() != want {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server.lobbies()
+    }
+
+    /// A host whose game restarts for a load lets its link go without a goodbye
+    /// ([`crate::net::Link::abandon`]): the service keeps the lobby for the new run, which takes
+    /// it back with the secret. Before #7517 the stack still told the service `bye`, which
+    /// ended the lobby (`host_left`) for every guest, one the old run had just let in included.
+    /// A host that really leaves still ends it at once.
+    #[test]
+    #[cfg_attr(windows, ignore = "opens a TCP listener on Windows")]
+    fn a_host_restarting_for_a_load_keeps_its_online_lobby() {
+        let cfg = nvf_signal_server::deployment_config(crate::net::FAMILY, Vec::new());
+        let server = nvf_signal_server::Server::start(SocketAddr::from(([127, 0, 0, 1], 0)), cfg).unwrap();
+        let service = format!("http://{}", server.addr);
+
+        let (old_run, code, secret) = online_host(&service, None);
+        assert_eq!(server.lobbies(), 1);
+        old_run.abandon();
+        assert_eq!(lobbies_after(&server, Duration::from_millis(500), 0), 1, "a load's restart does not end the lobby");
+
+        let compact: String = code.chars().filter(|c| *c != '-').collect();
+        let (new_run, again, _) = online_host(&service, Some((&compact, &secret)));
+        assert_eq!(again, code, "the new run has the lobby's code back");
+        assert_eq!(server.lobbies(), 1);
+
+        drop(new_run);
+        assert_eq!(lobbies_after(&server, Duration::from_secs(5), 0), 0, "a host leaving ends the lobby");
+    }
+
     #[test]
     fn a_guest_joins_over_noise_and_the_host_knows_its_key() {
         let (mut host, ctl, at) = host_session();
@@ -786,6 +929,62 @@ mod tests {
         let g_at = guest.local_addr().unwrap();
         let g_at = SocketAddr::from((Ipv4Addr::LOCALHOST, g_at.port()));
         assert_eq!(ctl.key_at(g_at), Some(me.public()));
+    }
+
+    /// A guest's load: its next run takes the same local port and shakes hands with the
+    /// host's address again. The host knows the player by its key and gives it its place
+    /// back, with no service and no question in between.
+    #[test]
+    fn a_guests_next_run_goes_straight_back_to_its_host() {
+        let socks = Sockets::host(0, Scope::Loopback).unwrap();
+        let (stack, _host_ctl) = Stack::host(socks, Identity::generate(), None);
+        let (at, host_key) = (stack.local_addr().unwrap(), stack.identity().public());
+        let adm = stack.admission();
+        let mut host = Session::host_on(Box::new(stack), Box::new(adm));
+        let me = Identity::generate();
+        let (stack, ctl) = Stack::guest(Sockets::guest(&[at]).unwrap(), me.clone(), 0);
+        assert_eq!(ctl.resume(), None, "nothing to go back to before the session is made");
+        let adm = stack.admission();
+        let mut guest = Session::join_on(Box::new(stack), Box::new(adm), &[at], 0, "Guest", token_of(&me.public()));
+        let (_, ge) = run(&mut host, &mut guest, |e| e.contains(&Event::Welcomed(1)));
+        assert!(ge.contains(&Event::Welcomed(1)), "{ge:?}");
+        let r = ctl.resume().expect("joined: the way back is known");
+        assert_eq!((r.host, r.host_key), (at, host_key));
+        assert_eq!(r.v4, guest.local_addr().ok().map(|a| a.port()));
+        // Handed to the next run as text, and read back the same.
+        assert_eq!(Resume::parse(&r.to_text()), Some(r));
+        for bad in ["", "127.0.0.1:1", "127.0.0.1:1 zz 1 0", &format!("{} extra", r.to_text())] {
+            assert_eq!(Resume::parse(bad), None, "{bad:?}");
+        }
+        // The old run ends without a goodbye; the new one is on its port.
+        drop(guest);
+        let socks = Sockets::guest_on(&[r.host], r.v4.unwrap(), 0).unwrap();
+        let (stack, ctl) = Stack::guest_again(socks, me.clone(), r.host_key);
+        let adm = stack.admission();
+        let mut guest = Session::join_on(Box::new(stack), Box::new(adm), &[r.host], 0, "Guest", token_of(&me.public()));
+        let (_, ge) = run(&mut host, &mut guest, |e| e.iter().any(|e| matches!(e, Event::Welcomed(_))));
+        assert!(ge.contains(&Event::Welcomed(1)), "the same player, in its place again: {ge:?}");
+        assert_eq!(ctl.resume().map(|r| r.host), Some(at), "and the run after it can go back too");
+    }
+
+    /// Going straight back, only the host the run before was with is taken: something else
+    /// answering at that address by another key is not the host.
+    #[test]
+    fn going_back_takes_no_host_by_another_key() {
+        let (mut host, _ctl, at) = host_session();
+        let me = Identity::generate();
+        let (stack, ctl) = Stack::guest_again(Sockets::guest(&[at]).unwrap(), me.clone(), Identity::generate().public());
+        let adm = stack.admission();
+        let mut guest = Session::join_on(Box::new(stack), Box::new(adm), &[at], 0, "Guest", token_of(&me.public()));
+        let mut notes = Vec::new();
+        let (he, ge) = run(&mut host, &mut guest, |_| {
+            notes.extend(ctl.events());
+            !notes.is_empty()
+        });
+        assert!(notes.iter().any(|e| matches!(e, OnlineEvent::Note(n) if n.contains("not the host's"))), "{notes:?}");
+        assert!(!ge.iter().any(|e| matches!(e, Event::Welcomed(_))), "{ge:?}");
+        assert!(!he.iter().any(|e| matches!(e, Event::Joined { .. })), "{he:?}");
+        assert_eq!(ctl.resume(), None);
     }
 
     #[test]
@@ -828,7 +1027,7 @@ mod tests {
         let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         // A plaintext Hello of the game's protocol: never opened, never passed up.
         let mut hello = crate::net::MAGIC.to_vec();
-        hello.extend_from_slice(&[crate::net::VERSION, 1]);
+        hello.extend_from_slice(&[1]);
         hello.extend_from_slice(&[0; 24]);
         raw.send_to(&hello, at).unwrap();
         std::thread::sleep(Duration::from_millis(50));

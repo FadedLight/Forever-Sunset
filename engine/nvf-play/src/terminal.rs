@@ -7,7 +7,8 @@
 //! (`fnv_game::terminal::opening`). Winning the hacking game is the lock picking's
 //! crime when someone else owns the terminal (`crate::lockpick::LockOpened`). The menu
 //! lists the items whose conditions hold; choosing one runs its result script, shows its
-//! result text at the bottom, shows its note or opens its sub menu.
+//! result text at the bottom, shows its note or opens its sub menu. A result script that
+//! opens the barter menu (ShowBarterMenu) closes the terminal first ([`leave_for_barter`]).
 //!
 //! The screen is drawn into a picture ([`TerminalImage`]) that the engine puts on the
 //! screen of the game's monitor model (nvforever `terminal_view.rs`), as the original
@@ -24,10 +25,15 @@
 //! pointer moves it and a click enters. The cursor follows the pointer at once, but its
 //! hover sound (`UiEvent::Focus`) is asked for at most once every [`HOVER_SOUND_GAP`] of
 //! real time (a sound whose file is still being read can start later); the moves in
-//! between are silent and their sounds are dropped, not played later (#2216) [design]. A key's move always sounds. In the menu Up / Down choose, Enter or E
+//! between are silent and their sounds are dropped, not played later (#2216) [design]. A key's move
+//! is not held here; `crate::ui_sounds` holds every menu's hover sound, keys' too, to the same
+//! gap (#8383) [design]. In the menu Up / Down choose, Enter or E
 //! (or a click) takes the item. Tab or Backspace go back: from a note to the list, from a
 //! sub menu to its parent, else out of the terminal; Esc leaves at once. [hypothesis: the
-//! original's PC keys beyond Tab are not captured]
+//! original's PC keys beyond Tab are not captured] An open note names its way back at the
+//! right of the bottom line ([`back_hint`]: "[Tab] Back", "[B] Back" with a controller),
+//! since a player who did not know it left notes by closing the terminal (#8728) [design;
+//! observer check 8728].
 //!
 //! A terminal whose model has "Open" and "Close" sequences (the wall terminal
 //! `Terminals\Terminal01.NIF`: the keyboard slides out, then the screen; its "Open" is
@@ -84,8 +90,10 @@ pub const LOCKED_SECONDS: f32 = 1.5;
 
 /// The pointer's hover sound in the hacking game is asked for at most this often (real time):
 /// the hover record's file is a click 66.6 ms long (issue #2216), so this is that rounded
-/// up, whatever the frame rate [design]. Keys and the menu's rows are not held to it.
-pub const HOVER_SOUND_GAP: Duration = Duration::from_millis(70);
+/// up, whatever the frame rate [design]. The menus' own gap, one constant for both
+/// ([`crate::ui_sounds::HOVER_SOUND_GAP`], #8383): this one only decides which pointer
+/// moves the hacking screen asks a sound for (and counts the rest).
+pub const HOVER_SOUND_GAP: Duration = crate::ui_sounds::HOVER_SOUND_GAP;
 
 /// The game's word list [observed: `Fallout - Misc.bsa`].
 pub const DICTIONARY: &str = "menus\\falloutdict.txt";
@@ -520,7 +528,7 @@ impl Plugin for TerminalPlugin {
             .add_systems(Startup, (read_words, setup_image, touch::load))
             .add_systems(
                 Update,
-                (run_aid, follow_open, open, backdrop, touch::input, (keys, mouse, apply, timers).chain().run_if(in_state(PlayState::Menu)), draw.in_set(TerminalDrawSet))
+                (run_aid, follow_open, open, backdrop, touch::input, (keys, mouse, apply, leave_for_barter, timers).chain().run_if(in_state(PlayState::Menu)), draw.in_set(TerminalDrawSet))
                     .chain()
                     .after(crate::menu::open_menus)
                     .in_set(PlaySet::Ui),
@@ -853,7 +861,7 @@ fn keys(keys: crate::pad::ActionButtons<KeyCode>, screen: Res<TerminalScreen>, m
         send(TerminalInput::Exit);
         return;
     }
-    if keys.any_just_pressed([Tab, Backspace]) {
+    if keys.any_just_pressed(back_keys(false).iter().copied()) {
         send(TerminalInput::Back);
         return;
     }
@@ -883,6 +891,26 @@ fn keys(keys: crate::pad::ActionButtons<KeyCode>, screen: Res<TerminalScreen>, m
     if hacking && keys.any_just_pressed([ArrowRight, KeyD]) {
         send(TerminalInput::Step(1, 0));
     }
+}
+
+/// The words an open note shows for going back to the list (#8728), for the device in use:
+/// the key that goes back ("[Tab] Back"; "[Backspace] Back" while the player's tweak makes
+/// Tab close the terminal) or the controller's button for it ("[B] Back", #8304), in the
+/// bracket shape of the dialogue's Goodbye hint [design: our own words, LEGAL.md].
+pub fn back_hint(tab_closes: bool) -> String {
+    back_hint_as(tab_closes, crate::pad::labels())
+}
+
+/// The keys that go back a page from a note ([`keys`]): Tab or Backspace, Backspace alone
+/// under the tweak; the first is the one named.
+fn back_keys(tab_closes: bool) -> &'static [KeyCode] {
+    if tab_closes { &[KeyCode::Backspace] } else { &[KeyCode::Tab, KeyCode::Backspace] }
+}
+
+/// [`back_hint`] with the labels `l`.
+fn back_hint_as(tab_closes: bool, l: crate::pad::Labels) -> String {
+    let key = crate::pad::hint_name_as(back_keys(tab_closes), crate::pad::at_menu(MENU_TERMINAL), l);
+    format!("[{key}] {}", fnv_util::words::tr("Back"))
 }
 
 /// The pointer on the screen's canvas ([`TerminalPointer`]) puts the cursor on the dump
@@ -942,6 +970,20 @@ fn mouse(
                 out.write(TerminalInput::Back);
             }
         }
+    }
+}
+
+/// A script asked for the barter menu while the terminal is up (a result script's
+/// ShowBarterMenu: the Lucky 38 suite's "Upgrade Suite?", #7737): the terminal closes,
+/// and the barter menu opens over the world once it has (`crate::menu` holds the request
+/// while a terminal is open) [hypothesis: the owner's recollection that the original
+/// closes the terminal; an observer check can confirm].
+pub(crate) fn leave_for_barter(screen: Res<TerminalScreen>, script: Option<Res<ScriptState>>, mut next: ResMut<NextState<PlayState>>) {
+    if screen.0.is_none() {
+        return;
+    }
+    if script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| !rt.game.barter_requests.is_empty()) {
+        leave(&mut next, "a script opens the barter menu");
     }
 }
 
@@ -1310,7 +1352,7 @@ fn draw(
     mut typed: Query<(&screen::Typed, &mut Node)>,
     time: Res<Time<Real>>,
     image: Option<Res<TerminalImage>>,
-    (mut rows, read): (ResMut<MenuRows>, Res<ReadEntries>),
+    (mut rows, read, tweaks): (ResMut<MenuRows>, Res<ReadEntries>, Option<Res<crate::tweaks::TweakSettings>>),
     mut faces: Local<Option<screen::Faces>>,
     mut shown: Local<Option<(String, u32)>>,
     (mut page, mut logged): (Local<Option<PageShown>>, Local<Option<String>>),
@@ -1319,7 +1361,13 @@ fn draw(
     // picture of it on the window scales (`screen::spawn_backdrop`, #1631).
     let _canvas = crate::interface::original_units();
     let grey = grey_read();
-    let key = screen.0.as_ref().map(|s| (format!("{}:{grey}", view_key(s)), crate::cjk_font::revision()));
+    // The way back from a note names the device in use: a change of it draws a note's page
+    // again (only a note's: no other page shows it, peer review on #8932).
+    let back = back_hint(tweaks.as_ref().is_some_and(|t| t.tab_closes_terminals));
+    let key = screen.0.as_ref().map(|s| {
+        let on_note = matches!(&s.page, Page::Menu(m) if m.note.is_some());
+        (format!("{}:{grey}:{}", view_key(s), if on_note { back.as_str() } else { "" }), crate::cjk_font::revision())
+    });
     // A closing screen keeps its picture while it fades (`fade_out`); one opened meanwhile
     // takes its place at once.
     if !fading.is_empty() {
@@ -1376,7 +1424,7 @@ fn draw(
         }
         loaded
     });
-    rows.0 = screen::spawn(&mut commands, image.camera, faces, s, &rt.game, on, grey.then_some(&*read), typed_for, picture.as_ref());
+    rows.0 = screen::spawn(&mut commands, image.camera, faces, s, &rt.game, on, grey.then_some(&*read), typed_for, picture.as_ref(), &back);
 }
 
 /// How long the screen fades out as it closes, seconds [documented:
@@ -1416,7 +1464,7 @@ fn fade_out(mut commands: Commands, time: Res<Time<Real>>, mut fading: Query<(En
 }
 
 #[allow(clippy::too_many_arguments)]
-fn close(
+pub(crate) fn close(
     mut commands: Commands,
     mut screen: ResMut<TerminalScreen>,
     roots: Query<Entity, With<screen::ScreenRoot>>,
@@ -1514,6 +1562,23 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<TerminalStats>) {
 mod tests {
     use super::*;
     use fnv_game::hacking::{Word, ATTEMPTS, DUMP_CHARS};
+
+    /// #8728: an open note names its way back for the device in use, a key that goes back a
+    /// page and not one that closes the terminal.
+    #[test]
+    fn a_note_names_its_way_back() {
+        use crate::pad::Labels;
+        assert_eq!(back_hint_as(false, Labels::Keys), "[Tab] Back");
+        assert_eq!(back_hint_as(false, Labels::Xbox), "[B] Back", "B goes back a page (#8304)");
+        // The tweak makes Tab close the terminal: Backspace still goes back, and is named.
+        assert_eq!(back_hint_as(true, Labels::Keys), "[Backspace] Back");
+        assert_eq!(back_hint_as(true, Labels::Xbox), "[B] Back");
+        for tab_closes in [false, true] {
+            let named = back_keys(tab_closes)[0];
+            assert!(named != KeyCode::Escape && !(tab_closes && named == KeyCode::Tab), "{tab_closes}: {named:?}");
+            assert!(back_keys(false).contains(&named), "the key named goes back in `keys`");
+        }
+    }
 
     #[test]
     fn read_entries_are_kept_by_terminal_and_item() {

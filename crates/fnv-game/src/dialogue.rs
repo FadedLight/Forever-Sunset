@@ -521,49 +521,56 @@ impl<'a> Game<'a> {
     pub(crate) fn select_line_as(&mut self, speaker: FormId, listener: Option<FormId>, topic: FormId, keep: impl Fn(&InfoDef) -> bool, says: Says) -> Option<FormId> {
         let data = self.data;
         let lines = data.lines_tried(topic);
-        self.select_among(speaker, listener, &lines, &keep, false, says)
+        self.select_among(speaker, listener, &lines, &keep, says)
     }
 
-    /// [`Game::select_line_where`] for a topic the player chooses from a list: lines that
-    /// another line names as its follow-up (TCFU) are passed over while a line of the
-    /// topic that is not one can be said (they count as lines the speaker cannot say, so
-    /// Random pools keep their bounds); they are said after the line that leads to them
-    /// (§3.4). Only when no other line can be said is a follow-up line taken
-    /// [hypothesis: Old World Blues' Think Tank answers the chosen "Topic001" with its
-    /// chip line 0x01013559, stored after the five-line chain that Topic000's line leads
-    /// into; that chip line is the only way to the Sink; dialogue.md §3.4, observer check
-    /// 34]. Greetings and SayTo keep the plain rule: there the stored first line is said
-    /// (the Legion's and Yes Man's chains need it).
+    /// [`Game::select_line_where`] for a topic the player chooses from a list: the
+    /// topic's own lines that carry on a chain inside it (a line stored under the same
+    /// topic names them as its follow-up, [`GameData::chain_continuations`]) are passed
+    /// over while another line of the topic can be said (they count as lines the speaker
+    /// cannot say, so Random pools keep their bounds); they are said after the line that
+    /// leads to them (§3.4). Only when no other line can be said is one taken, so a chain
+    /// whose Say Once opener is spent is entered further down [design, fitted to the data:
+    /// a topic stores a conditioned opener, its unconditioned follow-ups and then the
+    /// opener for the other case; dialogue.md §3.4, observer check 37].
+    ///
+    /// Not passed over: a line the topic shares (INFC / INFX), placed there by its Info
+    /// Index, and a line that only lines of other topics name as their follow-up. Both
+    /// were until #8178, which kept Old World Blues' Think Tank from ever opening the
+    /// scene that hands over the Sonic Emitter: its closing topics share that Say Once
+    /// scene line, a follow-up of a line elsewhere, ahead of their plain line. Greetings
+    /// and SayTo take the first sayable line whatever it continues (the Legion's and Yes
+    /// Man's chains need it).
     pub(crate) fn select_choice_line(&mut self, speaker: FormId, listener: Option<FormId>, topic: FormId, keep: impl Fn(&InfoDef) -> bool) -> Option<FormId> {
         let data = self.data;
         let dv = self.dialogue_view();
         let lines = data.lines_tried(topic);
-        if lines.iter().any(|i| dv.is_follow_up(i)) {
-            if let Some(i) = self.select_among(speaker, listener, &lines, &keep, true, Says::Actor) {
+        let continues: BTreeSet<FormId> = lines.iter().copied().filter(|i| dv.continues_chain_in(topic, i)).collect();
+        if !continues.is_empty() {
+            if let Some(i) = self.select_among_but(speaker, listener, &lines, &keep, Says::Actor, &BTreeSet::new(), &continues) {
                 return Some(i);
             }
         }
-        self.select_among(speaker, listener, &lines, &keep, false, Says::Actor)
+        self.select_among(speaker, listener, &lines, &keep, Says::Actor)
     }
 
-    /// Steps 2 and 3 of [`Game::select_line`] over `lines` in their order; with
-    /// `lead_only`, follow-up lines ([`GameData::follow_up_targets`]) count as lines the
-    /// speaker cannot say.
-    fn select_among(&mut self, speaker: FormId, listener: Option<FormId>, lines: &[FormId], keep: &impl Fn(&InfoDef) -> bool, lead_only: bool, says: Says) -> Option<FormId> {
-        self.select_among_but(speaker, listener, lines, keep, lead_only, says, &BTreeSet::new())
+    /// Steps 2 and 3 of [`Game::select_line`] over `lines` in their order.
+    fn select_among(&mut self, speaker: FormId, listener: Option<FormId>, lines: &[FormId], keep: &impl Fn(&InfoDef) -> bool, says: Says) -> Option<FormId> {
+        self.select_among_but(speaker, listener, lines, keep, says, &BTreeSet::new(), &BTreeSet::new())
     }
 
     /// [`Game::select_among`], a pool picking among its lines that are not in `stale`
     /// while it has one ([`Game::say_hello_fresh`]). Which plain line or which pool is
     /// taken does not change: a stale line still counts as one the speaker can say, so a
-    /// line stored further down is not said in its place.
+    /// line stored further down is not said in its place. The lines in `passed_over`
+    /// count as lines the speaker cannot say ([`Game::select_choice_line`]).
     #[allow(clippy::too_many_arguments)]
-    fn select_among_but(&mut self, speaker: FormId, listener: Option<FormId>, lines: &[FormId], keep: &impl Fn(&InfoDef) -> bool, lead_only: bool, says: Says, stale: &BTreeSet<FormId>) -> Option<FormId> {
+    fn select_among_but(&mut self, speaker: FormId, listener: Option<FormId>, lines: &[FormId], keep: &impl Fn(&InfoDef) -> bool, says: Says, stale: &BTreeSet<FormId>, passed_over: &BTreeSet<FormId>) -> Option<FormId> {
         let dv = self.dialogue_view();
         // Once for all the lines: a talking activator listens as its talking actor
         // ([`Game::line_verdict`], [`Game::conditions_target`]).
         let listener = listener.map(|l| self.conditions_target(l));
-        let kept = |i: &FormId| !(lead_only && dv.is_follow_up(i)) && dv.info(i).is_some_and(keep);
+        let kept = |i: &FormId| !passed_over.contains(i) && dv.info(i).is_some_and(keep);
         let mut at = 0;
         while at < lines.len() {
             let end = group_end(&dv, lines, at);
@@ -760,6 +767,8 @@ impl<'a> Game<'a> {
         if let Some(c) = &self.dialogue {
             return Err(format!("a conversation with {} is running", data.name(c.actor)));
         }
+        // What an earlier conversation's world asked for is not this one's.
+        self.break_after_line = None;
         // A talking activator speaks for its talking actor, else for itself
         // (`crate::talking_activators`): the activator must be there, the actor alive.
         let (actor, through) = self.talker(actor);
@@ -786,14 +795,26 @@ impl<'a> Game<'a> {
         // choices, which trade, play and change chips only (`crate::coop`).
         if self.coop_guest {
             if forced {
-                return Err(format!("{} does not start conversations with a co-op guest", data.name(actor)));
+                // Party mode: a script's force greet (StartConversation) is asked of the
+                // host, with its topic, as the player's own talk is: the host's world runs
+                // it for this player, so a story that opens with a forced talk (Old World
+                // Blues' Think Tank, #7518) goes on from a guest's seat too [design].
+                if self.party.remote {
+                    tracing::info!("party mode: {}'s force greet is asked of the host", data.name(actor));
+                    return self.party_ask_open_topic(actor, Some(topic).filter(|t| Some(*t) != data.greeting));
+                }
+                // Without it the talk is the host's: the host's game runs the same script
+                // with the host's player. E on the actor says to wait for the host
+                // (`Game::host_holds_talk`), not nothing (#7518).
+                self.coop_host_talks.insert(self.talker(actor).0, self.time);
+                return Err(format!("{} does not start conversations with a co-op guest: the host's game holds this talk", data.name(actor)));
             }
             // Party mode: the host's world runs the conversation (`crate::coop_party`).
             if self.party.remote {
                 return self.party_ask_open(actor);
             }
             let choices = self.guest_opening(actor, topic);
-            if !choices.iter().any(|c| Some(c.topic) != data.goodbye) {
+            if !choices.iter().any(|c| self.guest_offers(c)) {
                 if self.coop_view.lost {
                     return Err("The host cannot find you yet.".to_string());
                 }
@@ -803,6 +824,7 @@ impl<'a> Game<'a> {
             self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
             let serial = self.dialogue_serial;
             self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
+            self.force_greeter = None;
             self.consume_wake_talk(actor);
             self.emit(EventKind::DialogueStarted { actor, topic });
             self.dialogue_transition();
@@ -846,17 +868,22 @@ impl<'a> Game<'a> {
             self.emit(EventKind::NoLine { speaker: actor, topic });
             return Err(format!("{} has no line of {} to say", data.name(actor), data.name(topic)));
         };
+        // Its talk with another actor, when the AI started it, ends here (#9090).
+        self.interrupt_ai_conversation(actor);
         // Through a talking activator a Goodbye greeting opens a conversation too, which
         // the line ends (`crate::talking_activators`).
         if !forced && through.is_none() && Some(topic) == data.greeting && dv.info(&info).is_some_and(|d| d.goodbye) {
             self.consume_wake_talk(actor);
             self.extra.entry(actor).or_default().talked_to_pc = true;
+            self.greeted_in = Some((actor, self.extra.get(&actor).and_then(|e| e.current_package)));
             self.say_line(actor, listener, topic, info, LineKind::Greeting);
             return Ok((info, None));
         }
         self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
         let serial = self.dialogue_serial;
         self.dialogue = Some(Conversation { actor, through, line: None, choices: Vec::new(), topic_list: false, lines: 0, then: None, ending: false });
+        // Who started it, for GetDialogueSubject (#7074).
+        self.force_greeter = forced.then_some(actor);
         // [design, #2724] Opening by any route fulfils this actor's pending walk-up;
         // consume it before the first line's scripts can run (`Game::speak`).
         self.walk_up_greets.remove(&actor);
@@ -1030,6 +1057,10 @@ impl<'a> Game<'a> {
         if between && self.break_off_for_combat(actor) {
             return;
         }
+        if between && self.break_after_line.is_some() {
+            self.end_dialogue_as(ended::BROKEN);
+            return;
+        }
         let Some(mut line) = current else { return };
         let Some(def) = dv.info(&line.info) else { return };
         let order = def.response_order();
@@ -1037,7 +1068,9 @@ impl<'a> Game<'a> {
         // The player's tweak: a response that has run out waits for the player's click
         // (`Game::skip_response`, which calls with no time passing) [design: docs/design/tweaks.md].
         // A line whose responses were all passed over (`Game::speak_from`) has none to hold.
-        if self.tweaks.no_auto_continue_dialogue && dt > 0.0 && line.remaining <= 1e-9 && line.response < order.len() {
+        // Not while the conversation waits for the line to end it (`Game::break_off_after_line`):
+        // the player who walked away is not there to click.
+        if self.tweaks.no_auto_continue_dialogue && self.break_after_line.is_none() && dt > 0.0 && line.remaining <= 1e-9 && line.response < order.len() {
             line.remaining = HELD_RESPONSE;
             if let Some(c) = self.dialogue.as_mut() {
                 c.line = Some(line);
@@ -1163,6 +1196,13 @@ impl<'a> Game<'a> {
         // Co-op: a fight breaks the conversation off after the line, before anything is held
         // for a menu (the menu stays up on its own, as after a Goodbye line).
         if self.break_off_for_combat(actor) {
+            return;
+        }
+        // Co-op: the player walked away while the line was said; it has finished, its end
+        // script ran, and the conversation closes now ([`Game::break_off_after_line`]).
+        if let Some(why) = self.break_after_line.take() {
+            tracing::info!("co-op: dialogue with {} ends after line {info}: {why}", self.data.name(actor));
+            self.end_dialogue_as(ended::BROKEN);
             return;
         }
         // A menu the end script opened (ShowBarterMenu, ShowRepairMenu, ShowRecipeMenu, a
@@ -1438,11 +1478,14 @@ impl<'a> Game<'a> {
     /// GOODBYE topic is offered last, if it has one [documented: Quest and Dialogue
     /// Tutorial: the generic GOODBYE of the Conversation tab appears when no listed
     /// topic says goodbye; Conversation Tab: the topic is also what NPCs say when the
-    /// player leaves the menu]. A listed Goodbye line with an end script does not count:
-    /// it ends the conversation to do something else (start a game of Caravan, hire a
-    /// follower), not to say goodbye [hypothesis, owner playtest 2026-10-12: Johnson
-    /// Nash's list, whose only Goodbye line is CaravanOffer's, should end with a
-    /// Goodbye].
+    /// player leaves the menu]. A listed Goodbye line with a result script that does
+    /// something, begin or end, does not count: it ends the conversation to do something
+    /// else (start a game of Caravan, hire a follower, tell a companion to wait), not to say
+    /// goodbye [hypothesis, owner playtest 2026-10-12: Johnson Nash's list, whose only
+    /// Goodbye line is CaravanOffer's (end script), should end with a Goodbye; #8956: Fallout
+    /// 3's MS15TLSydneyWaitHere (0x0001D524), a wait order given in its begin script: she follows
+    /// again only through her GOODBYE lines' scripts, which Tab says and runs
+    /// ([`Game::choice_only_leaves`])].
     pub fn build_choices(&mut self, actor: FormId, topic: FormId, def: &InfoDef) -> Vec<Choice> {
         let data = self.data;
         let dv = self.dialogue_view();
@@ -1474,7 +1517,7 @@ impl<'a> Game<'a> {
             listed.sort_by(|a, b| key(&a.topic).list_cmp(&key(&b.topic)));
         }
         let mut out = self.offer(actor, &listed);
-        if !out.iter().any(|c| c.goodbye && dv.info(&c.info).is_some_and(|d| d.end.is_none())) {
+        if !out.iter().any(|c| c.goodbye && dv.info(&c.info).is_some_and(|d| d.begin.into_iter().chain(d.end).all(|u| self.unit_is_empty(u)))) {
             if let Some(bye) = data.goodbye.filter(|b| !out.iter().any(|c| c.topic == *b)) {
                 out.extend(self.offer(actor, &[Link { topic: bye, from: None }]));
             }
@@ -1628,16 +1671,19 @@ impl<'a> Game<'a> {
     /// What Tab picks.
     pub fn choice_only_leaves(&self, c: &Choice) -> bool {
         let data = self.data;
-        let empty = |u: crate::data::UnitId| {
-            let mut n = 0usize;
-            data.unit(u).program.walk(&mut |_| n += 1);
-            n == 0
-        };
         let goodbye_topic = data.goodbye == Some(c.topic);
         c.goodbye
             && data.infos.get(&c.info).is_some_and(|d| {
-                d.choices.is_empty() && d.follow_ups.is_empty() && d.add_topics.is_empty() && (goodbye_topic || d.begin.into_iter().chain(d.end).all(empty))
+                d.choices.is_empty() && d.follow_ups.is_empty() && d.add_topics.is_empty() && (goodbye_topic || d.begin.into_iter().chain(d.end).all(|u| self.unit_is_empty(u)))
             })
+    }
+
+    /// Whether a result script has no statement in it (an empty begin or end script does
+    /// nothing).
+    fn unit_is_empty(&self, u: crate::data::UnitId) -> bool {
+        let mut n = 0usize;
+        self.data.unit(u).program.walk(&mut |_| n += 1);
+        n == 0
     }
 
     /// Whether the player is dim: Intelligence at or below
@@ -2011,6 +2057,32 @@ impl<'a> Game<'a> {
         self.end_dialogue_as(ended::BROKEN)
     }
 
+    /// Co-op: the world ends this player's conversation (the player walked away from the
+    /// speaker, nvf-play `coop_talk`), but as a fight does ([`Game::break_off_for_combat`]):
+    /// a line being said finishes first, its end script runs, and the conversation closes
+    /// after it, before its follow-up or choices ([`Game::finish_line`]); between lines it
+    /// closes at once. `why` is kept for the log. Returns whether it closed now; while it
+    /// waits for the line, [`Game::breaks_off_after_line`] says so [design, #7792: Sunny's
+    /// reward line (INFO 0x0010B3DB) cut at response 3 of 4 lost the end script VCG02 goes
+    /// on from; the line keeps its end script, as for a fight].
+    pub fn break_off_after_line(&mut self, why: &'static str) -> bool {
+        let Some(c) = self.dialogue.as_ref() else { return false };
+        // The host running a guest's talk says that talk's lines itself (`crate::coop_party`):
+        // nothing waits there.
+        if (c.line.is_some() || c.ending) && self.party.guest.is_none() {
+            self.break_after_line.get_or_insert(why);
+            return false;
+        }
+        self.break_after_line = None;
+        self.end_dialogue_as(ended::BROKEN)
+    }
+
+    /// Why the conversation closes once the line being said is over, if the world asked it
+    /// to ([`Game::break_off_after_line`]).
+    pub fn breaks_off_after_line(&self) -> Option<&'static str> {
+        self.break_after_line.filter(|_| self.dialogue.is_some())
+    }
+
     /// A Say Once line with choices that the world cut off before the player answered
     /// one (the conversation's last line, [`ended::BROKEN`] or [`ended::COMBAT`]) may be
     /// said again: it is no longer remembered as said [design, issue #7170: in co-op the
@@ -2034,6 +2106,7 @@ impl<'a> Game<'a> {
 
     pub(crate) fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
         let Some(c) = self.dialogue.take() else { return false };
+        self.break_after_line = None;
         if reason == ended::BROKEN || reason == ended::COMBAT {
             self.keep_unanswered_line(c.actor);
         }
@@ -2043,6 +2116,7 @@ impl<'a> Game<'a> {
         if self.party.guest.take().is_some() && !self.party.closing_now() {
             self.party.out.push(crate::coop_party::Request::Leave);
         }
+        self.force_greeter = None;
         if let Some(l) = c.line {
             self.emit(EventKind::LineEnded { speaker: c.actor, info: l.info, cut: true });
         }
@@ -2108,9 +2182,52 @@ impl<'a> Game<'a> {
             self.emit(EventKind::NoLine { speaker, topic });
             return Err(format!("{} has no line of {} to say to {}", data.name(speaker), data.name(topic), data.name(target)));
         };
+        // A script's conversation is not the AI's, whatever these two said before.
+        self.ai_talkers.remove(&speaker);
+        self.ai_talkers.remove(&target);
         self.emit(EventKind::ActorConversationStarted { speaker, target, topic });
         self.say_line(speaker, Some(target), topic, info, LineKind::Conversation(1));
         Ok(info)
+    }
+
+    /// [`Game::start_actor_conversation`] for a conversation the AI starts (a Dialogue
+    /// package, a chat between two actors), not a script: the player's talk with either
+    /// side ends it ([`Game::open_dialogue`], #9090).
+    pub fn start_ai_conversation(&mut self, speaker: FormId, target: FormId, topic: Option<FormId>) -> Result<FormId, String> {
+        let info = self.start_actor_conversation(speaker, target, topic)?;
+        self.ai_talkers.extend([speaker, target]);
+        Ok(info)
+    }
+
+    /// The player talks to `actor`: a conversation between actors that the AI started
+    /// and `actor` is in ends here, the line being said cut without its end script
+    /// (`ended::CUT`) [hypothesis, #9090: in TTW's water standoff (FFEU03) the settlers'
+    /// talk, a Dialogue package's, went on after the player talked them into sharing and
+    /// its last line's end script started the fight the persuasion had settled; the
+    /// persuasion's `EvaluatePackage` cannot stop it, as the package's conditions do not
+    /// read the outcome]. A script's conversation (StartConversation) goes on: a quest
+    /// may wait on its lines' end scripts.
+    fn interrupt_ai_conversation(&mut self, actor: FormId) {
+        if !self.ai_talkers.contains(&actor) || !self.in_actor_conversation(actor) {
+            return;
+        }
+        let other = self.speech.iter().find(|s| s.conversation.is_some() && (s.speaker == actor || s.target == Some(actor))).map(|s| if s.speaker == actor { s.target.unwrap_or(actor) } else { s.speaker });
+        tracing::info!("dialogue: the player talks to {}: its conversation with {} ends", self.data.name(actor), other.map_or_else(String::new, |o| self.data.name(o).to_string()));
+        self.cut_line_where(|s| s.conversation.is_some() && (s.speaker == actor || s.target == Some(actor)));
+        self.ai_talkers.remove(&actor);
+        if let Some(o) = other {
+            self.ai_talkers.remove(&o);
+        }
+    }
+
+    /// The conversation between `speaker` and `target` is over (`reason`, after `lines`
+    /// lines): said, and neither side is an AI conversation's talker any more
+    /// ([`Game::ai_talkers`]), so a later talk the player has with either one cuts nothing
+    /// and the set does not grow with every chat that ended on its own (#9090).
+    pub(crate) fn actor_conversation_ended(&mut self, speaker: FormId, target: FormId, reason: &'static str, lines: u32) {
+        self.ai_talkers.remove(&speaker);
+        self.ai_talkers.remove(&target);
+        self.emit(EventKind::ActorConversationEnded { speaker, target, reason, lines });
     }
 
     /// The HELLO line `speaker` would open a conversation with `target` with now (Link
@@ -2173,7 +2290,7 @@ impl<'a> Game<'a> {
         let data = self.data;
         let lines = data.lines_tried(topic);
         let listener = Some(FormId::PLAYER_REF);
-        let Some(info) = self.select_among_but(actor, listener, &lines, &keep, false, Says::Actor, &stale) else {
+        let Some(info) = self.select_among_but(actor, listener, &lines, &keep, Says::Actor, &stale, &BTreeSet::new()) else {
             if kind != LineKind::Hello {
                 self.emit(EventKind::NoLine { speaker: actor, topic });
             }
@@ -2191,6 +2308,29 @@ impl<'a> Game<'a> {
     /// actors.
     pub fn in_actor_conversation(&self, actor: FormId) -> bool {
         self.speech.iter().any(|s| s.conversation.is_some() && (s.speaker == actor || s.target == Some(actor)))
+    }
+
+    /// Whether `actor` says a SayTo line to another actor, or another actor says one to
+    /// it: not a line to the player, nor one said to the speaker itself, nor a line said
+    /// through a talking activator, and not while `actor` fights. The engine keeps both
+    /// where they stand until the line is over, as it does the two of a conversation
+    /// between actors (`nvforever`'s residents) [design, issue #8281; hypothesis: a SayTo
+    /// line between two actors is a conversation of one line. A scripted exchange is a
+    /// chain of such lines, each one's end script calling the next SayTo, so the two stay
+    /// for the whole exchange: Camp McCarran's Lt. Boyd, called back by Silus, has her AI
+    /// reset by VFreeformMcCarran2BoydInterrogationTriggerSCRIPT (SCPT 0x000FA740) as she
+    /// starts her lines to him, and without the hold walked back out under her exit
+    /// patrol while they talked. A SayTo line to the player does not hold: Ringo walking
+    /// on his package went on walking through one, observer check 218].
+    pub fn in_say_to_between_actors(&self, actor: FormId) -> bool {
+        self.awareness.state(actor) != crate::awareness::State::Combat
+            && self.speech.iter().any(|s| {
+                s.say_to
+                    && s.conversation.is_none()
+                    && s.through.is_none()
+                    && s.target.is_some_and(|t| t != s.speaker && t != FormId::PLAYER_REF && s.speaker != FormId::PLAYER_REF)
+                    && (s.speaker == actor || s.target == Some(actor))
+            })
     }
 
     /// Whether `actor` talks to another actor in a conversation a script started with
@@ -2227,7 +2367,7 @@ impl<'a> Game<'a> {
         let data = self.data;
         let dv = self.dialogue_view();
         let (speaker, Some(listener)) = (said.speaker, said.target) else { return };
-        let end = |g: &mut Self, reason: &'static str| g.emit(EventKind::ActorConversationEnded { speaker, target: listener, reason, lines });
+        let end = |g: &mut Self, reason: &'static str| g.actor_conversation_ended(speaker, listener, reason, lines);
         let Some(def) = dv.info(&said.info) else { return end(self, ended::NO_LINKS) };
         // A Goodbye line ends the conversation [documented: Conversation Tab], unless it
         // links on (Link To, follow-ups): then the conversation goes on [hypothesis from
@@ -2279,7 +2419,13 @@ impl<'a> Game<'a> {
             let (who, through) = self.talker(who);
             self.talking_through = through.map(|t| (who, t));
             for link in self.links_after(said.topic, def) {
-                if let Some(i) = self.link_line_where(who, Some(to), link, between_actors, Says::Actor) {
+                // A line whose Link From names its own topic does not answer itself: another
+                // line of the topic may follow, else the conversation ends. Doctor Li's
+                // last intercom line (TTW, INFO 0x06037817, no Link To, Link From its own
+                // topic 0x0003780F) was said over and over (#9540) [hypothesis: the missing
+                // Link To is the author's end of the chain; not checked in the original].
+                let keep = |d: &InfoDef| between_actors(d) && !(link.from.is_some() && std::ptr::eq(d, def));
+                if let Some(i) = self.link_line_where(who, Some(to), link, keep, Says::Actor) {
                     let repeats_ok = dv.info(&i).and_then(|d| d.quest).and_then(|q| data.quests.get(&q)).is_some_and(|q| q.repeated_topics());
                     if earlier.contains(&link.topic) && !repeats_ok {
                         continue;
@@ -2329,7 +2475,7 @@ impl<'a> Game<'a> {
         let Some(at) = lines.iter().position(|&i| i == said.info) else { return };
         let later: Vec<FormId> = lines[at + 1..].to_vec();
         let listener = said.target.or(Some(FormId::PLAYER_REF));
-        let Some(info) = self.select_among(speaker, listener, &later, &|_: &InfoDef| true, false, Says::Actor) else { return };
+        let Some(info) = self.select_among(speaker, listener, &later, &|_: &InfoDef| true, Says::Actor) else { return };
         let kind = if said.say_to { LineKind::SayTo } else { LineKind::Say };
         self.say_line(speaker, said.target, said.topic, info, kind);
         self.set_line_look(speaker, said.look);

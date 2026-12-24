@@ -645,10 +645,12 @@ pub fn part_uses(a: &Appearance, world: &ActorWorld, ctx: &mut ActorCtx, stats: 
         }
         // The hair model holds a `NoHat` and a `Hat` shape (actors.md §2.4).
         let mut hidden_shapes = if p.role == "hair" { vec![if a.hat { "NoHat" } else { "Hat" }.to_string()] } else { Vec::new() };
-        // The Pip-Boy light's glow shows only with the light on, which is not built, and
-        // outfits hold a left sleeve for wearing a Pip-Boy and one for not (actors.md §1.2).
+        // The Pip-Boy light's glow shows only with the light on, which only the player has
+        // (the player's third-person rig draws it then: player_body.rs `keep_light_glow`,
+        // flashlight.rs), and outfits hold a left sleeve for wearing a Pip-Boy and one for
+        // not (actors.md §1.2).
         hidden_shapes.extend(part.shapes.iter().filter_map(|s| s.name.clone().filter(|n| fnv_actor::mesh::hidden_for_pipboy(n, pipboy))));
-        uses.push((pi, PartUse { meshes, part, materials, layers, hidden_shapes, by_ancestor: false, no_shadow: is_internal_head_part(&p.role) }));
+        uses.push((pi, PartUse { meshes, part, materials, layers, hidden_shapes, hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: false, no_shadow: is_internal_head_part(&p.role) }));
     }
     uses
 }
@@ -865,7 +867,25 @@ pub fn spawn_creature_body(
         }
         let materials = part.shapes.iter().map(|s| s.material.clone()).collect();
         let meshes = vec![None; part.shapes.len()];
-        uses.push(PartUse { meshes, part, materials, layers: Vec::new(), hidden_shapes: Vec::new(), by_ancestor: true, no_shadow: false });
+        uses.push(PartUse { meshes, part, materials, layers: Vec::new(), hidden_shapes: Vec::new(), hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: true, no_shadow: false });
+    }
+    // A creature with no body-part models (an empty NIFZ) whose skeleton file holds its
+    // skinned body is drawn from that file (#9511: Vault 87's FEVSubject, CREA
+    // 0x0004C67D, MODL `failedfevsubject.nif`, one skinned shape beside the bones and no
+    // NIFZ) [observed: fnvtool nif decode; hypothesis: the original draws a skeleton's own
+    // skinned shapes]. A file with no skinned shape is not a body: the other creatures
+    // with a model of their own and no NIFZ name the editor's `marker_creature.nif`
+    // (LvlTurretCeiling1024Securitron 0x0013A2AD, Zeta's DLC05TESTLvlAlienGun) [observed:
+    // a survey of the ten game masters, TTW and YUPTTW].
+    if c.parts.is_empty() {
+        if let Some(part) = ctx.part(&c.skeleton).filter(|p| p.shapes.iter().any(|s| s.skin.is_some())) {
+            if first_creature_report(base, &c.skeleton) {
+                info!("creature parts: {} ({base:08X}): no body-part models; {} shape(s) drawn from its skeleton {}", c.edid.as_deref().unwrap_or(""), part.shapes.len(), c.skeleton);
+            }
+            let materials = part.shapes.iter().map(|s| s.material.clone()).collect();
+            let meshes = vec![None; part.shapes.len()];
+            uses.push(PartUse { meshes, part, materials, layers: Vec::new(), hidden_shapes: Vec::new(), hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: true, no_shadow: false });
+        }
     }
     // The creature's base scale (BNAM) on top of the reference's [hypothesis, §10.1].
     drop(parts_span);
@@ -905,6 +925,7 @@ pub fn spawn_creature_body(
         Name::new(format!("Creature {reference:08X} {}", c.edid.as_deref().unwrap_or(""))),
         RefVisual(reference),
         ActorRig { reference, base, body: c.body.0, skeleton: c.skeleton.clone(), skel: skel.clone(), nodes: spawned.nodes.clone(), base_scale: c.base_scale as f32 },
+        crate::limbs::CreatureBody,
     ));
     if let Some(half_width) = skel.bbx_half_width {
         commands.entity(spawned.root).insert(nvf_play::hitvol::CreatureBbx { reference, half_width });

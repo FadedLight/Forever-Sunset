@@ -868,7 +868,7 @@ pub fn convert_fos_with_cosave(
     // 6. Player identity, level, SPECIAL, tag skills, XP/Karma, inventory, and place.
     if !fos.header.player_name.is_empty() {
         g.player.name = Some(fos.header.player_name.clone());
-        g.name_overrides.insert(FormId(PLAYER_BASE), fos.header.player_name.clone());
+        g.set_name_override(FormId(PLAYER_BASE), fos.header.player_name.clone());
     }
     if fos.header.level >= 1 {
         g.player.level = Some(fos.header.level as i32);
@@ -1241,7 +1241,7 @@ pub fn convert_fos_with_cosave(
                         }
                     }
                 }
-                let script = mgef.as_ref().and_then(|m| m.script).filter(|s| data.scripts.contains_key(s));
+                let script = mgef.as_ref().and_then(|m| m.script).filter(|s| data.enabled_script(*s).is_some());
                 let usage = if eff_item.effect == USAGE_MONITOR { f64::from(mag_u32) } else { 0.0 };
                 let id = g.next_effect;
                 g.next_effect += 1;
@@ -1261,6 +1261,7 @@ pub fn convert_fos_with_cosave(
                     usage,
                     worn: None,
                     inactive,
+                    aid_state: Default::default(),
                 });
                 inc_ok("player_active_effects");
             }
@@ -2204,6 +2205,7 @@ pub fn convert_fos_with_cosave(
             if !name.is_empty() {
                 g.forms.names.remove(&bid);
                 g.forms.saved_names.insert(bid, name.clone());
+                g.names_changed();
                 inc_ok("actor_base_names");
                 applied_any = true;
             }
@@ -2257,6 +2259,7 @@ pub fn convert_fos_with_cosave(
             if !name.is_empty() {
                 g.forms.names.remove(&tid);
                 g.forms.saved_names.insert(tid, name.clone());
+                g.names_changed();
                 inc_ok("tact_names");
                 applied_any = true;
             }
@@ -3199,13 +3202,13 @@ fn apply_ref_script_vars(
     let script_id = sv
         .script
         .and_then(|raw| map_id(raw).ok())
-        .filter(|&sid| data.script(sid).is_some())
+        .filter(|&sid| data.enabled_script(sid).is_some())
         .or_else(|| {
             refs.get(rid)
                 .map(|r| r.base)
                 .or_else(|| g.world.peek(rid).map(|s| s.base))
                 .and_then(|base| data.script_of_base(base))
-                .filter(|&sid| data.script(sid).is_some())
+                .filter(|&sid| data.enabled_script(sid).is_some())
         });
     let Some(sid) = script_id else {
         if !sv.vars.is_empty() {

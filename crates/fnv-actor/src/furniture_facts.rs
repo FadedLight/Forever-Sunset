@@ -9,7 +9,7 @@
 //! skeleton that cannot be found leaves the answer unknown for anyone.
 
 use crate::anims::{actor_folder, file_name, parent, SkeletonIndex};
-use crate::furniture::{markers, Furniture, Marker, UseIdles};
+use crate::furniture::{entry_points, is_bed, markers, one_per_marker, sleeping_places, Furniture, Marker, UseIdles};
 use crate::idle::meshes_path;
 use fnv_nif::file::NifFile;
 use fnv_nif::scene::Decoded;
@@ -25,6 +25,8 @@ struct Base {
     marker_ids: Option<Vec<u8>>,
     /// The skeleton folders of the clips the tree can give for getting on it.
     clip_folders: BTreeSet<String>,
+    /// How many may use it at once ([`FurnitureFacts::users_at_once`]); 0 is one.
+    users_at_once: usize,
 }
 
 /// The facts of a run.
@@ -72,6 +74,18 @@ impl AssetFacts {
             if let Some(m) = b.model.as_ref().and_then(|m| models.get(m)) {
                 let ids: Vec<u8> = m.iter().enumerate().filter(|(i, _)| b.marker_enabled(*i)).map(|(_, m)| m.ref_1).collect();
                 base.clip_folders = ids.iter().flat_map(|id| clips_for(*id, b.id)).map(|c| skeletons.skeleton_for(c).folder).collect();
+                // Every marker a seat of its own, or every marker a bed's, enabled or not,
+                // as the engine's seating reads them (`engine/nvforever/src/furniture.rs`,
+                // `plan`): a seat each, a sleeping place each on a bed wide enough (#9016).
+                let all: Vec<u8> = m.iter().map(|x| x.ref_1).collect();
+                if one_per_marker(&all) {
+                    base.users_at_once = if all.iter().all(|id| is_bed(*id)) {
+                        let points: Vec<_> = entry_points(m, [0.0; 3], 0.0, 1.0).into_iter().filter(|p| b.marker_enabled(p.index)).collect();
+                        sleeping_places(&points)
+                    } else {
+                        ids.len()
+                    };
+                }
                 base.marker_ids = Some(ids);
             }
             known.insert(b.id, base);
@@ -89,6 +103,10 @@ impl AssetFacts {
 impl FurnitureFacts for AssetFacts {
     fn marker_ids(&self, furniture_base: FormId) -> Option<&[u8]> {
         self.bases.get(&furniture_base)?.marker_ids.as_deref()
+    }
+
+    fn users_at_once(&self, furniture_base: FormId) -> usize {
+        self.bases.get(&furniture_base).map_or(1, |b| b.users_at_once.max(1))
     }
 
     fn fit(&self, kind: ActorKind, skeleton: &str, furniture_base: FormId) -> Fit {
@@ -192,6 +210,44 @@ mod tests {
             out
         };
         AssetFacts::assemble(paths, [DOWN, PERCHING], clips_for, &bases, &models)
+    }
+
+    #[test]
+    fn a_bench_whose_markers_are_all_seats_takes_one_user_per_enabled_seat() {
+        let bench = FormId(0x16);
+        let mixed = FormId(0x17);
+        let bases = [base(bench, "meshes\\bench.nif", 0x4000_0007), base(mixed, "meshes\\mixed.nif", 0x4000_0003)];
+        let models = HashMap::from([
+            // Four seats, the fourth off: three at once.
+            ("meshes\\bench.nif".to_string(), vec![marker(14), marker(15), marker(14), marker(14)]),
+            // A seat and a chair's marker: one at once, as the engine seats it.
+            ("meshes\\mixed.nif".to_string(), vec![marker(14), marker(11)]),
+        ]);
+        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), &bases, &models);
+        assert_eq!(f.users_at_once(bench), 3);
+        assert_eq!(f.users_at_once(mixed), 1);
+        // A chair, and a base not known; a one-marker bed.
+        assert_eq!(facts().users_at_once(BED), 1);
+        assert_eq!(facts().users_at_once(SEAT), 1);
+        assert_eq!(f.users_at_once(FormId(0x99)), 1);
+    }
+
+    /// A bed's sides: one sleeper on a twin bed whose two sides lead to its middle, one
+    /// per enabled side on a queen bed whose sides lead to halves apart (#9016).
+    #[test]
+    fn a_two_sided_bed_takes_a_sleeper_per_sleeping_place() {
+        let side = |x: f32, orientation: u16, id: u8| Marker { offset: [x, 0.0, 0.0], orientation, ref_1: id, ref_2: id };
+        let (twin, queen, queen_right) = (FormId(0x18), FormId(0x19), FormId(0x1A));
+        let bases = [base(twin, "meshes\\twin.nif", 0x8000_0003), base(queen, "meshes\\queen.nif", 0x8000_0003), base(queen_right, "meshes\\queen.nif", 0x8000_0002)];
+        let models = HashMap::from([
+            ("meshes\\twin.nif".to_string(), vec![side(-68.6, 1571, 1), side(68.6, 4712, 2)]),
+            ("meshes\\queen.nif".to_string(), vec![side(-95.0, 1571, 1), side(95.0, 4712, 2)]),
+        ]);
+        let f = AssetFacts::assemble([], [], |_, _| Vec::new(), &bases, &models);
+        assert_eq!(f.users_at_once(twin), 1);
+        assert_eq!(f.users_at_once(queen), 2);
+        // Only one side enabled (as BedQueenRight): one sleeper.
+        assert_eq!(f.users_at_once(queen_right), 1);
     }
 
     #[test]

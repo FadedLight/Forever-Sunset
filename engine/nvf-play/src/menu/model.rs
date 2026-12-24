@@ -33,6 +33,12 @@
 //! [hypothesis: mods use nameless items as hidden tokens because the original's menus
 //! leave them out; observer check in docs/handoff/observer-checks.md].
 //!
+//! Carried entries that are not items are not listed in any inventory either, nor counted
+//! in the rows (#9520: the Omerta thugs' inventories name GomorrahLightAmbWarm 0x0011995F,
+//! a LIGH without "Can be Carried" [observed: `fnvtool esm decode`], which read as its
+//! FormID) [hypothesis: the original leaves them out; observer check
+//! 9520-light-in-an-inventory]. They stay with their holder.
+//!
 //! Quest items (`World::is_quest_item`: the record's "Quest Item" header flag, or a
 //! script's SetQuestObject) are listed and marked; dropping one is refused by the
 //! simulation and the status line says so [documented: GECK wiki Category:Items, the
@@ -102,8 +108,8 @@ pub struct Row {
     pub name: String,
     pub count: i32,
     /// Weight of one unit as authored (`None`: not decoded). Ammunition weighs nothing in
-    /// the totals outside Hardcore mode (the simulation's rule), but its row shows the
-    /// authored weight.
+    /// the totals outside Hardcore mode (the simulation's rule); the item figures show the
+    /// weight the player's rules count (`crate::pipboy::items::info_of`, #7396).
     pub weight: Option<f32>,
     /// Value of one unit.
     pub value: Option<i32>,
@@ -293,15 +299,39 @@ pub fn modded_name(name: String, mods: u8) -> String {
 }
 
 /// Whether a menu lists `item` in an inventory, the player's (`players`) or another
-/// holder's: a playable item by `Item::listed`, and one with a name (module notes). A form
-/// the store does not know is listed, by its FormID.
+/// holder's: a playable item by `Item::listed`, and one with a name (module notes). A
+/// record that is not an item (`FormStore::is_not_an_item`) is not; a form the load order
+/// does not define is listed, by its FormID.
 pub fn shown(forms: &FormStore, item: FormId, players: bool) -> bool {
+    if forms.is_not_an_item(item) {
+        return false;
+    }
     let Some(b) = forms.get(item) else { return true };
     b.name.as_deref().is_some_and(|n| !n.trim().is_empty()) && forms.item(item).is_none_or(|i| i.listed(players))
 }
 
-/// Display name of a form: its FULL name, else its Editor ID, else its FormID.
-pub fn display_name(forms: &FormStore, id: FormId) -> String {
+/// Display name of a form: the name a script gave it at run time or a save baked in
+/// (SetName and its family, as GetName reads it: `World::renamed`, #7305), else its FULL
+/// name, else its Editor ID, else its FormID.
+pub fn display_name(world: &World<'_>, id: FormId) -> String {
+    renamed_or_record(world.renamed(id), world.forms, id)
+}
+
+/// [`display_name`] with the run-time names taken beforehand (`World::renames`).
+pub fn display_name_in(renames: &BTreeMap<FormId, String>, forms: &FormStore, id: FormId) -> String {
+    renamed_or_record(renames.get(&id).map(String::as_str), forms, id)
+}
+
+fn renamed_or_record(renamed: Option<&str>, forms: &FormStore, id: FormId) -> String {
+    match renamed.filter(|n| !n.trim().is_empty()) {
+        Some(n) => n.to_string(),
+        None => record_name(forms, id),
+    }
+}
+
+/// [`display_name`] from the records alone: their FULL name, else the Editor ID, else
+/// the FormID. Only for a form no script can rename.
+pub fn record_name(forms: &FormStore, id: FormId) -> String {
     match forms.get(id) {
         Some(b) => b.name.clone().filter(|n| !n.trim().is_empty()).or_else(|| b.edid.clone()).unwrap_or_else(|| id.to_string()),
         None => id.to_string(),
@@ -310,8 +340,9 @@ pub fn display_name(forms: &FormStore, id: FormId) -> String {
 
 /// A failed command in words for the player: items by name, not FormID. Starts with
 /// "Cannot" (the menu draws such lines as warnings).
-pub fn plain_error(forms: &FormStore, e: &SimError) -> String {
-    let name = |id: &FormId| forms.get(*id).and_then(|b| b.name.clone().or_else(|| b.edid.clone())).unwrap_or_else(|| "this item".into());
+pub fn plain_error(world: &World<'_>, e: &SimError) -> String {
+    let forms = world.forms;
+    let name = |id: &FormId| world.renamed(*id).filter(|n| !n.trim().is_empty()).map(str::to_string).or_else(|| forms.get(*id).and_then(|b| b.name.clone().or_else(|| b.edid.clone()))).unwrap_or_else(|| "this item".into());
     match e {
         SimError::NotEquippable(item) => format!("Cannot equip or use {}", name(item)),
         SimError::NotCarried { item, .. } => format!("Cannot find {} in the inventory", name(item)),
@@ -446,6 +477,7 @@ fn sort_rows(rows: &mut [Row]) {
 /// The rows of `holder`'s inventory, sorted by name.
 pub fn listing(world: &mut World<'_>, holder: FormId) -> Result<Listing, SimError> {
     let forms = world.forms;
+    let renames = world.renames();
     let hardcore = world.config().hardcore;
     // The holder's perks (Pack Rat, Heavyweight) in the total (perk-entry-points.md §7).
     let rules = world.weight_rules(holder);
@@ -472,7 +504,7 @@ pub fn listing(world: &mut World<'_>, holder: FormId) -> Result<Listing, SimErro
             r.equipped |= extra.equipped;
             continue;
         }
-        let name = modded_name(display_name(forms, item), extra.mods);
+        let name = modded_name(display_name_in(&renames, forms, item), extra.mods);
         rows.push(Row {
             item,
             at,
@@ -522,7 +554,7 @@ fn add_dropped_beside(world: &World<'_>, holder: FormId, l: &mut Listing) {
         let row = Row {
             item: s.base,
             at,
-            name: modded_name(display_name(forms, s.base), s.extra.mods),
+            name: modded_name(display_name(world, s.base), s.extra.mods),
             count: s.count.max(1),
             weight: it.as_ref().and_then(|i| i.weight),
             value: it.as_ref().and_then(|i| i.worth()),
@@ -617,15 +649,20 @@ impl Category {
         Self::ORDER[(i + by).rem_euclid(n) as usize]
     }
 
-    /// The player's list title [observed: "ITEMS", "MISC"; the others hypotheses].
+    /// The player's list title [observed: "ITEMS", "MISC"; the others hypotheses]. A
+    /// localized install's language plugin names them (`sContainerItemsTitle`,
+    /// `sInventoryWeapons` … `sInventoryAmmo`) [observed: the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956;
+    /// hypothesis: `sContainerItemsTitle` is the menus' word for all items, by its
+    /// name], and its words are shown; else ours in the language shown.
     pub fn title(self) -> &'static str {
+        use crate::pipboy::labels::word;
         match self {
-            Category::All => "ITEMS",
-            Category::Weapons => "WEAPONS",
-            Category::Apparel => "APPAREL",
-            Category::Aid => "AID",
-            Category::Misc => "MISC",
-            Category::Ammo => "AMMO",
+            Category::All => word("sContainerItemsTitle", "ITEMS"),
+            Category::Weapons => word("sInventoryWeapons", "WEAPONS"),
+            Category::Apparel => word("sInventoryApparel", "APPAREL"),
+            Category::Aid => word("sInventoryAid", "AID"),
+            Category::Misc => word("sInventoryMisc", "MISC"),
+            Category::Ammo => word("sInventoryAmmo", "AMMO"),
         }
     }
 }
@@ -774,6 +811,10 @@ pub struct Quantity {
     /// The row it is for.
     pub side: Side,
     pub row: usize,
+    /// Stable item identity when the list can reorder while the prompt is open (co-op barter).
+    pub item: Option<FormId>,
+    /// Stable row-units identity when multiple rows share `item` (condition/mods in co-op barter).
+    pub units: Option<Units>,
     /// The stack's size, the most it can move.
     pub max: i32,
     pub amount: i32,
@@ -891,6 +932,27 @@ impl Trade {
     /// The multipliers in use, buying and selling (GetBarterPriceMult).
     pub fn mults(&self) -> [f32; 2] {
         [self.mult(Side::Container), self.mult(Side::Player)]
+    }
+
+    /// What holds a side's caps, in the order they are paid from: the merchant's stock,
+    /// then the merchant's own inventory when the stock is a merchant container. The Sink
+    /// CIU (Old World Blues) keeps its 10000 caps in its own CNTO and its merchant
+    /// container is an empty footlocker (#9033); caravan already counts both
+    /// (`caravan::caps_of`, caravan.md §3) [hypothesis: the original pays from both;
+    /// observer check 9033-merchant-own-caps].
+    fn caps_holders(&self, side: Side) -> impl Iterator<Item = FormId> {
+        let own = (side == Side::Container && self.stock != self.merchant).then_some(self.merchant);
+        std::iter::once(self.holder(side)).chain(own)
+    }
+
+    /// The caps a side holds ([`Trade::caps_holders`]); a merchant with no inventory of its
+    /// own adds none.
+    fn caps_held(&self, world: &mut World<'_>, side: Side) -> Result<i32, SimError> {
+        let mut n = world.item_count(self.holder(side), self.caps)?.max(0);
+        for h in self.caps_holders(side).skip(1) {
+            n = n.saturating_add(world.item_count(h, self.caps).unwrap_or(0).max(0));
+        }
+        Ok(n)
     }
 
     /// What holds a side's items.
@@ -1256,7 +1318,7 @@ fn add_owned_loose(world: &World<'_>, merchant: FormId, l: &mut Listing) {
         l.rows.push(Row {
             item,
             at: None,
-            name: display_name(forms, item),
+            name: display_name(world, item),
             count,
             weight: it.as_ref().and_then(|i| i.weight),
             value: it.as_ref().and_then(|i| i.worth()),
@@ -1394,7 +1456,7 @@ impl MenuModel {
     /// Open the container menu. Fails when the reference has no inventory.
     pub fn open_container(world: &mut World<'_>, container: FormId) -> Result<MenuModel, SimError> {
         let base = world.get(container)?.base;
-        let title = display_name(world.forms, base);
+        let title = display_name(world, base);
         let mut m = MenuModel::empty(Mode::Container(container), title);
         m.focus = Side::Container;
         m.refresh(world)?;
@@ -1413,7 +1475,7 @@ impl MenuModel {
     /// when either has no inventory.
     pub fn open_barter(world: &mut World<'_>, merchant: FormId, stock: FormId, caps: FormId, skill: f32, discount: i32) -> Result<MenuModel, SimError> {
         let base = world.get(merchant)?.base;
-        let title = display_name(world.forms, base);
+        let title = display_name(world, base);
         let mut m = MenuModel::empty(Mode::Barter(merchant), title);
         m.trade = Some(Trade {
             merchant,
@@ -1648,7 +1710,7 @@ impl MenuModel {
                     if self.hide_misc_quest {
                         l.rows.retain(|r| !r.quest);
                     }
-                    self.fold(&mut l, forms);
+                    self.fold(&mut l, world);
                 }
                 self.lists[side as usize] = l;
             }
@@ -2011,7 +2073,7 @@ impl MenuModel {
                 add_owned_loose(world, t.merchant, &mut l);
             }
             weights[i] = l.weight;
-            t.purse[i] = world.item_count(t.holder(side), t.caps)?;
+            t.purse[i] = t.caps_held(world, side)?;
             let mult = t.mult(side);
             let prices = t.prices;
             let mut withheld = Vec::new();
@@ -2102,7 +2164,8 @@ impl MenuModel {
     /// When ySI defines Misc-tab categories (`tab == 3`), Caravan cards from `AddCardToPlayer`
     /// are merged into `l.rows` and vanilla Keyring/Caravan Cards pre-folding is deferred to
     /// [`MenuModel::fold_ysi_categories`] so ySI's own Misc categories govern grouping.
-    fn fold(&self, l: &mut Listing, forms: &FormStore) {
+    fn fold(&self, l: &mut Listing, world: &World<'_>) {
+        let forms = world.forms;
         if self.has_ysi_categories_for_tab(3) {
             if !self.cards.is_empty() {
                 for &card in &self.cards {
@@ -2111,7 +2174,7 @@ impl MenuModel {
                         None => l.rows.push(Row {
                             item: card,
                             at: None,
-                            name: display_name(forms, card),
+                            name: display_name(world, card),
                             count: 1,
                             weight: None,
                             value: None,
@@ -2156,7 +2219,7 @@ impl MenuModel {
                             None => held.push(Row {
                                 item: card,
                                 at: None,
-                                name: display_name(forms, card),
+                                name: display_name(world, card),
                                 count: 1,
                                 weight: None,
                                 value: None,
@@ -2382,7 +2445,7 @@ impl MenuModel {
                 self.amount = None;
                 self.status = Some(match r {
                     Ok(msg) => msg,
-                    Err(e) => plain_error(world.forms, &e),
+                    Err(e) => plain_error(world, &e),
                 });
                 if out.changed {
                     if let Err(e) = self.refresh(world) {
@@ -2515,10 +2578,22 @@ impl MenuModel {
             cmd,
             side: self.focus,
             row: self.selected[self.focus as usize],
+            item: None,
+            units: None,
             max,
             amount: max,
             label: None,
         })
+    }
+
+    /// The live row a quantity prompt targets, preferring its stable unit/item identity when set.
+    pub fn quantity_row(&self, q: &Quantity) -> Option<&Row> {
+        let rows = &self.list(q.side).rows;
+        match (q.units, q.item) {
+            (Some(units), _) => rows.iter().find(|r| r.units() == units),
+            (None, Some(item)) => rows.iter().find(|r| r.item == item),
+            (None, None) => rows.get(q.row),
+        }
     }
 
     /// The weapon units an inventory drop is about to commit, if any.
@@ -2572,7 +2647,6 @@ impl MenuModel {
 
     /// The commands that change inventories; returns the status message.
     fn act(&mut self, world: &mut World<'_>, cmd: Command, out: &mut Applied) -> Result<String, SimError> {
-        let forms = world.forms;
         let sel = self.selected_row(self.focus).cloned();
         let name = |r: &Row| r.name.clone();
         match (self.mode, cmd) {
@@ -2756,7 +2830,7 @@ impl MenuModel {
                 }
                 let e = match world.equip_at(PLAYER, r.item, r.pick()) {
                     Err(SimError::EquipLocked { item, .. }) if item == r.item => return Ok(format!("{} can't be equipped", name(&r))),
-                    Err(SimError::EquipLocked { item, .. }) => return Ok(format!("{} can't be equipped while {} is worn", name(&r), display_name(forms, item))),
+                    Err(SimError::EquipLocked { item, .. }) => return Ok(format!("{} can't be equipped while {} is worn", name(&r), display_name(world, item))),
                     Err(SimError::NoPowerArmorTraining(_)) => {
                         out.power_armor_refused = true;
                         return Ok(format!("Cannot wear {} without Power Armor Training", name(&r)));
@@ -2766,7 +2840,7 @@ impl MenuModel {
                 if e.consumed {
                     out.used = Some(r.item);
                 }
-                let off: Vec<String> = e.unequipped.iter().map(|&i| display_name(forms, i)).collect();
+                let off: Vec<String> = e.unequipped.iter().map(|&i| display_name(world, i)).collect();
                 Ok(match (e.consumed, off.is_empty()) {
                     (true, _) => format!("Used {}", name(&r)),
                     (false, true) => format!("Equipped {}", name(&r)),
@@ -2829,7 +2903,21 @@ impl MenuModel {
         }
         let paid = t.paid();
         match paid {
-            p if p > 0 => world.transfer(t.stock, PLAYER, t.caps, p as i32)?,
+            // From its stock first, then its own inventory ([`Trade::caps_holders`]).
+            p if p > 0 => {
+                let mut left = p as i32;
+                for (k, h) in t.caps_holders(Side::Container).collect::<Vec<_>>().into_iter().enumerate() {
+                    if left <= 0 {
+                        break;
+                    }
+                    let have = if k == 0 { left } else { world.item_count(h, t.caps).unwrap_or(0).clamp(0, left) };
+                    if have > 0 {
+                        left -= world.transfer(h, PLAYER, t.caps, have)?;
+                    }
+                }
+                p as i32 - left
+            }
+            // Caps the merchant is paid go to its stock, as its goods do.
             p if p < 0 => world.transfer(PLAYER, t.stock, t.caps, (-p) as i32)?,
             _ => 0,
         };
@@ -2946,6 +3034,9 @@ mod tests;
 #[cfg(test)]
 #[path = "model/ysi_categories_tests.rs"]
 mod ysi_categories_tests;
+#[cfg(test)]
+#[path = "model/rename_tests.rs"]
+mod rename_tests;
 /// [design, #2403] Synthetic list/quantity/confirmation states for detector regressions.
 #[cfg(feature = "report-test-support")]
 #[doc(hidden)]
@@ -2987,7 +3078,7 @@ pub fn report_progress_fixture(mode: Mode, step: usize) -> MenuModel {
         m.category[0] = Category::Weapons;
     }
     if step >= 4 {
-        m.quantity = Some(Quantity { cmd: Command::One, side: Side::Player, row: 0, max: 3, amount: 1, label: None });
+        m.quantity = Some(Quantity { cmd: Command::One, side: Side::Player, row: 0, item: None, units: None, max: 3, amount: 1, label: None });
     }
     if step >= 5 {
         m.quantity.as_mut().unwrap().amount = 2;

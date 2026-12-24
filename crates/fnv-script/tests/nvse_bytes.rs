@@ -5,6 +5,7 @@
 
 use fnv_script::decode::xnvse;
 use fnv_script::ir::{FuncId, XAssign, XCall, XExpr, XForEach, XOp, XUnary, FUNCTION_BLOCK};
+use fnv_script::unit::{Header, ScriptKind, ScriptUnit, UnitOwner};
 use fnv_script::{decode_unit, Arg, FunctionTable, Program, RefIndex, Stmt, Token, VarDecl, VarLetter, VarRef, VarSlot, VarType};
 
 fn table() -> FunctionTable {
@@ -111,7 +112,18 @@ fn assign(op: XAssign, t: XExpr, v: XExpr) -> XExpr {
 }
 
 fn run(bytes: &[u8]) -> (Program, fnv_script::Report) {
-    let d = decode_unit(bytes, &table(), &vars());
+    let unit = ScriptUnit {
+        plugin: "Test.esm".into(),
+        owner: UnitOwner::Script { form: 0x0100_0800 },
+        kind: ScriptKind::Object,
+        header: Header { compiled_size: bytes.len() as u32, ..Default::default() },
+        variables: vars(),
+        refs: Vec::new(),
+        has_scda: true,
+        bytes: bytes.to_vec(),
+        source: None,
+    };
+    let d = decode_unit(&unit, &table());
     (d.program, d.report)
 }
 fn body(bytes: &[u8]) -> Vec<Stmt> {

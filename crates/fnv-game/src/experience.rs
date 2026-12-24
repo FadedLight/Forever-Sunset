@@ -238,17 +238,20 @@ pub fn level_up_due(g: &Game) -> bool {
 /// (Combat) or searching for them (Alert, Lost: the sneak word's [CAUTION]) with the
 /// player among their targets or an alarm the player raised [owner, 2026-10-16: "the
 /// level up screen should not show up until the player is out of combat and not in a
-/// cautious state (enemies are looking for the player)"].
+/// cautious state (enemies are looking for the player)"]. Who counts is
+/// [`Game::in_players_fight`]: the sneak word's rule ([`Game::hunts_player`]: not a
+/// disabled actor, one with its AI off, nor one searching for a player it would not
+/// attack, #3139), and the hostile ones near in a fight with the player's companions or
+/// called to it by an ally (#9444).
 pub fn hunters(g: &Game) -> usize {
-    let me = FormId::PLAYER_REF;
     g.awareness
         .actors
-        .iter()
-        .filter(|(id, a)| a.state.in_combat() && !g.is_dead(**id) && (a.targets.contains_key(&me) || a.alarms.iter().any(|x| x.owner == me)))
+        .keys()
+        .filter(|&&id| g.in_players_fight(id))
         // Only actors still about: one left behind in a cell that was let go keeps its
         // awareness but hunts nobody [observed: upstream issue #3030, "level up waits: 3
         // actors fighting or searching" after "the fight is over", then no level-up].
-        .filter(|(id, _)| g.present(**id) && g.cell_of(**id).is_some_and(|c| g.loaded_cells.contains(&c)))
+        .filter(|&&id| g.present(id) && g.cell_of(id).is_some_and(|c| g.loaded_cells.contains(&c)))
         .count()
 }
 

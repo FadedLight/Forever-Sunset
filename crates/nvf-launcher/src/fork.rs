@@ -22,6 +22,9 @@ pub const REPO: &str = "https://github.com/FadedLight/Forever-Sunset";
 pub const RELEASES: &str = "https://api.github.com/repos/FadedLight/Forever-Sunset/releases?per_page=10";
 /// Where this fork's releases keep their files.
 pub const DOWNLOADS: &str = "https://github.com/FadedLight/Forever-Sunset/releases/download/";
+/// Whether this fork publishes nightly builds (upstream's are upstream's launcher and game,
+/// without this fork's work, so the switch to them is hidden).
+pub const NIGHTLIES: bool = false;
 /// The fork's release tags start with this.
 pub const TAG_PREFIX: &str = "ns-";
 /// This build, as its release tag names it without [`TAG_PREFIX`].
@@ -50,7 +53,7 @@ mod tests {
     #[test]
     fn every_address_is_the_forks() {
         #[cfg(feature = "desktop")]
-        assert_eq!(crate::update::REPO_DOWNLOADS, DOWNLOADS);
+        assert_eq!(crate::update::REPO_DOWNLOADS, [DOWNLOADS]);
         for url in [REPO, RELEASES, DOWNLOADS, crate::news::RELEASES] {
             assert!(url.contains("FadedLight/Forever-Sunset"), "{url}");
         }

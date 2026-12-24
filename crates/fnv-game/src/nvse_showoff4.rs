@@ -84,8 +84,11 @@ impl Game<'_> {
         } / aim_move_div.max(1.0);
         let standing = if m.sneaking { 0.0 } else { setting(self, "fStandingSpreadPenalty", 0.1) };
 
-        let left_arm = self.is_crippled(actor, crate::combat::LEFT_ARM);
-        let right_arm = self.is_crippled(actor, crate::combat::RIGHT_ARM);
+        // Ignore Crippled Limbs (72) takes the crippled arms out of the spread
+        // [documented: GECK wiki Stats List].
+        let ignore = self.ignores_crippled_limbs(actor);
+        let left_arm = !ignore && self.is_crippled(actor, crate::combat::LEFT_ARM);
+        let right_arm = !ignore && self.is_crippled(actor, crate::combat::RIGHT_ARM);
         // Crippled-arm spread penalty by `WEAP.DNAM.animation_type`
         // [observed: `w4d_09_spread_all_anim_types` in `wave4d_extenders.json` (#3802 / PR #3803)
         // and `w6t2p2_07_spread_anim_7_9_2_1_0` in `wave6_t2_observed_matches.json` (2026-11-24:
@@ -344,6 +347,7 @@ impl Game<'_> {
     fn enable_change(&mut self, r: FormId, change: impl FnOnce(&mut Game) -> Result<(), String>) -> Result<(), String> {
         let before = self.world.is_enabled(r).map_err(|e| e.to_string())?;
         let own_before = self.world.get(r).map_err(|e| e.to_string())?.enabled();
+        let descendants = self.enable_descendants(r);
         change(self)?;
         let after = self.world.is_enabled(r).map_err(|e| e.to_string())?;
         let own_after = self.world.get(r).map_err(|e| e.to_string())?.enabled();
@@ -352,6 +356,7 @@ impl Game<'_> {
             self.emit(if after { EventKind::RefEnabled { reference: r, fade: false } } else { EventKind::RefDisabled { reference: r, fade: false } });
             if after {
                 self.note_enabled(r);
+                self.note_newly_enabled(&descendants);
             }
             self.dispatch_event(event, vec![XVal::Ref(r.0), XVal::Num(0.0)], None);
         }
