@@ -1326,10 +1326,13 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   the Mojave 23:00 views by several EV (windmill and buildings far lighter than the
   original's, whose frames match ours without adaptation). With the mask those views
   match; the Dead Money exteriors, the Strip and Primm (fx audit spots) move by 0.1 EV
-  or less. Still lifted: a view that is mostly sky with a dark object (the windmill seen
-  60° up, 10 % / 50 % / 90 % levels (0, 0, 1) original, (10, 27, 131) ours): the dark
+  or less. A view that is mostly sky with a dark object was still lifted (the windmill
+  seen 60° up, 10 % / 50 % / 90 % levels (0, 0, 1) original, (10, 27, 131) ours): the dark
   object alone averages under the reference. The original's meter may be a plain
-  average, which bright lights and the moon would hold up [hypothesis, unchecked].
+  average, which bright lights and the moon would hold up [hypothesis, unchecked]. As
+  built since 2026-12-25: the lift fades with the world's share of the picture, all of it
+  from three tenths, none up to a tenth (`eye_adapt.rs` `lift_share`) [engineering choice;
+  not yet compared with the original's frame again].
   The Strip at night (2026-10-25): its adapter NVTheStripNightIS sets Target LUM 4, so
   the reference is −5.3 EV, and with Bevy's default meter (the 10-90 % of the histogram)
   the frames of the owner's spot (also `fx_strip_b`) were lifted about 0.3 EV (sidewalk

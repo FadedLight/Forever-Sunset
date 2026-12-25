@@ -132,6 +132,14 @@ fn compute_histogram(
     }
 }
 
+/// NVForever world share: how much of the brightening a picture keeps, by the share of it
+/// that is the world and not the sky dome. The engine's metering mask (nvforever
+/// `eye_mask.wesl`) weighs a world pixel 16 and a sky pixel 1, so the mean weight gives the
+/// share; a full mask gives 1. The CPU mirror is `eye_adapt.rs` `lift_share`.
+fn nvf_lift_share(mean_weight: f32) -> f32 {
+    return smoothstep(0.1, 0.3, (mean_weight - 1.0) / 15.0);
+}
+
 @compute @workgroup_size(1, 1, 1)
 fn compute_average(@builtin(local_invocation_index) local_index: u32) {
     var histogram_sum = 0u;
@@ -184,11 +192,25 @@ fn compute_average(@builtin(local_invocation_index) local_index: u32) {
     let lut_pos = saturate(u) * 255.0;
     let lut_i = i32(floor(lut_pos));
     let lut_j = min(lut_i + 1, 255);
-    let target_exposure = mix(
+    var target_exposure = mix(
             textureLoad(tex_compensation, lut_i, 0).r,
             textureLoad(tex_compensation, lut_j, 0).r,
             lut_pos - f32(lut_i))
         - avg_lum;
+
+    // NVForever world share: an object alone against a night sky is dark, and its average
+    // alone would brighten the picture by several EV. What the curve brightens over its value
+    // for an ordinary picture (-3 EV, where neither of the engine's curves has a lift) fades
+    // with the share of the world.
+    let ordinary = -3.0;
+    let ordinary_pos = saturate((ordinary - compensation_curve.min_log_lum) * compensation_curve.inv_log_lum_range) * 255.0;
+    let neutral = textureLoad(tex_compensation, i32(round(ordinary_pos)), 0).r
+        - (compensation_curve.min_log_lum + round(ordinary_pos) / 255.0 / compensation_curve.inv_log_lum_range);
+    if target_exposure > neutral {
+        let pixels = textureDimensions(tex_color);
+        let share = nvf_lift_share(f32(histogram_sum) / f32(max(pixels.x * pixels.y, 1u)));
+        target_exposure = neutral + (target_exposure - neutral) * share;
+    }
 
     // Smoothly adjust the `exposure` towards the `target_exposure`
     // NVForever (#3917): use exact exponential decay (1 - exp(-k * dt)) and clamp the step

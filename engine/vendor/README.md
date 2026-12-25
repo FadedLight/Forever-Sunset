@@ -321,6 +321,13 @@ A third auto-exposure change (#3917), marked `NVForever (#3917)`, in `src/auto_e
   (switching Light glow off via Quality Low) left the compute pass running on SDR views
   and carried stale GPU exposure state into a later switch back up.
 
+A fourth auto-exposure change, marked `NVForever world share`, in
+`src/auto_exposure/auto_exposure.wesl` (`compute_average`, `nvf_lift_share`): what the curve
+brightens fades with the share of the picture that is the world and not the sky dome, worked
+out from the metering mask's weights (nvforever `eye_adapt.rs`, docs/spec-notes/world.md §6
+"Eye adaptation"). A full mask changes nothing. It belongs to the engine's mask, so upstream
+has no use for it; reapply it after upgrading Bevy.
+
 Auto-exposure and bloom bind-group / mip-view caching ([design, #5873 / #5969]):
 `src/auto_exposure/mod.rs` and `src/auto_exposure/buffers.rs` add
 `AutoExposureBindGroupCache` (keyed by canonicalized target-view pairs in
