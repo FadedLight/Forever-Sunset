@@ -79,6 +79,16 @@ incremental = true
 [profile.release-quick.package."*"]
 opt-level = 3
 
+# For an exe to play, not to test with: release with link-time optimisation across the crates and one
+# code unit a crate, in its own folder (target/play). `cargo build --profile play --bin nvforever`.
+# Measured on the shared crates' headless work (fnvtool, 2026-12-24, 4 to 5 runs each): 3 to 4 %
+# faster than release (0 to 7 % by the work) with the same output, for 2.7 times the build. Full LTO
+# was no faster than thin; `target-cpu=x86-64-v3` changed computed results, so it is not used.
+[profile.play]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+
 [profile.dev]
 opt-level = 1
 

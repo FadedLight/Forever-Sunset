@@ -154,6 +154,15 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
   default: textures load small and sharpen as you come close), **Texture size**, **Adaptive quality**,
   a choice of graphics card, **Sprint mode** (Hold or Toggle), a free camera in conversations and
   subtitle rows.
+- **Also in: upstream's `main` up to `91b57c519`** (about 800 more changes after `v0.10.2`). Among them:
+  a perk added by a code mod is a real perk (level-up list, Pip-Boy, perk functions); the Mods page skips
+  code mods with nothing to set and no longer spills over its box; text files that scripts read are found
+  in Mod Organizer 2 mod folders; followers no longer go back and forth through a load door; fighters turn
+  to whoever shoots at them; creatures keep to their own attacks up close; bodies settle against
+  furniture; the Pip-Boy radio plays on through loading screens; vendor discounts and prices follow the
+  original's order; long message boxes scroll.
+- **A faster way to build the game to play** (`--profile play`): 3 to 4% less time in the shared game
+  code, measured without the game running; not measured as frames per second yet.
 - **Added from upstream's newer code**: FSR 3.1 frame generation beside DLSS upscaling, faster Pip-Boy
   lists, four speed-ups, and a crash fixed when a container's list went empty.
 - **New Game asks about extra traits.** When a mod raises the trait limit (Nuclear Sunset's list allows
