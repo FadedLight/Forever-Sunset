@@ -11705,6 +11705,8 @@ impl<'a> Game<'a> {
             return results;
         }
         let outer = std::mem::replace(&mut self.condition_target, target);
+        // One copy of the label for the whole list, shared by its calls.
+        let label: std::sync::Arc<str> = label.into();
         for c in conds {
             let on = match c.run_on {
                 RunOn::Subject => subject,
@@ -11715,7 +11717,7 @@ impl<'a> Game<'a> {
                 RunOn::CombatTarget => subject.and_then(|s| self.combat_target_of(s)),
                 RunOn::Other(_) => None,
             };
-            let value = self.condition_value(c, on, label);
+            let value = self.condition_value_of(c, on, &label);
             let rhs = match c.rhs {
                 Operand::Value(x) => x,
                 Operand::Global(Some(g)) => self.world.global(FormId(g)).map(|v| v as f64).unwrap_or(0.0),
@@ -11762,8 +11764,13 @@ impl<'a> Game<'a> {
     }
 
     pub fn condition_value(&mut self, c: &Condition, on: Option<FormId>, label: &str) -> f64 {
+        self.condition_value_of(c, on, &label.into())
+    }
+
+    /// [`Game::condition_value`] with a label its caller shares between conditions.
+    fn condition_value_of(&mut self, c: &Condition, on: Option<FormId>, label: &std::sync::Arc<str>) -> f64 {
         let ctx = Ctx {
-            unit: label.into(),
+            unit: label.clone(),
             opcode: c.opcode(),
             on,
             self_ref: on,
