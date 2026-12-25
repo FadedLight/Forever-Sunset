@@ -294,6 +294,9 @@ pub struct App {
     /// The Game folder page's Mod Organizer 2 instance box and profile (`[Launcher]` `Mo2Instance`, `Mo2Profile`).
     mo2_edit: String,
     mo2_profile: String,
+    /// What [`App::folder_boxes`] held when the INI was last read: typed over since, the page
+    /// has unsaved boxes.
+    boxes_read: [String; 3],
     /// "Find my modlists": the search running, and what the last one found.
     mo2_scan: Option<std::sync::mpsc::Receiver<Vec<launch::Mo2Check>>>,
     mo2_found: Option<Vec<launch::Mo2Check>>,
@@ -1063,6 +1066,12 @@ pub(crate) struct Clash {
     pub(crate) wins: bool,
 }
 
+/// Whether the INI on disk is another than the one in memory. An empty file where there was
+/// text is one being written: not taken.
+fn changed_elsewhere(in_memory: &str, on_disk: &str) -> bool {
+    on_disk != in_memory && !(on_disk.trim().is_empty() && !in_memory.trim().is_empty())
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -1099,6 +1108,7 @@ impl App {
             game_edit: String::new(),
             mo2_edit: String::new(),
             mo2_profile: String::new(),
+            boxes_read: Default::default(),
             mo2_scan: None,
             mo2_found: None,
             pad: Default::default(),
@@ -1467,6 +1477,26 @@ impl App {
         self.home.as_ref().map(EngineHome::config_file)
     }
 
+    /// The Game folder page's typed boxes: the game's folder, Mod Organizer 2's and its profile.
+    fn folder_boxes(&self) -> [String; 3] {
+        [self.game_edit.clone(), self.mo2_edit.clone(), self.mo2_profile.clone()]
+    }
+
+    /// The window got focus back: the INI is read again when something else wrote it meanwhile
+    /// (a game started outside the launcher, a text editor), so the pages do not show old
+    /// values. Not while a game or a benchmark runs (its end reads it), and not over unsaved
+    /// changes; a save then still writes only its own keys over the file as it is on disk.
+    fn reread_changed_ini(&mut self) {
+        let unsaved = !self.edits.is_empty() || self.ini_form_dirty() || self.folder_boxes() != self.boxes_read;
+        if self.child.is_some() || self.bench.is_some() || unsaved {
+            return;
+        }
+        let Some(on_disk) = self.ini_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+        if changed_elsewhere(&self.ini_text, &on_disk) {
+            self.reload_ini();
+        }
+    }
+
     fn reload_ini(&mut self) {
         self.ini_text = self.ini_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         // As the game reads them: an older pair as the row that took it over (catalog::stored_rows).
@@ -1487,6 +1517,7 @@ impl App {
                 self.game_edit = f.display().to_string();
             }
         }
+        self.boxes_read = self.folder_boxes();
         // The nightly always starts its own game: the shared INI's Exe is the stable one's.
         let configured = ini_get(&self.ini_text, LAUNCHER, "Exe").filter(|s| !s.is_empty() && Channel::this() == Channel::Stable).map(PathBuf::from);
         let game = self.game();
@@ -11095,6 +11126,14 @@ mod tests {
         assert!(menu_fits(&menu::Kind::List { choices: hdr }, "On;peak=600;paper=80"));
         assert_eq!(with_list_choice("On;peak=600;paper=80", "Off"), "Off;peak=600;paper=80");
         assert_eq!(with_list_choice("Quality", "Balanced"), "Balanced");
+    }
+
+    #[test]
+    fn the_ini_is_read_again_only_when_it_changed_and_is_whole() {
+        assert!(!changed_elsewhere("[Launcher]\nNews=1\n", "[Launcher]\nNews=1\n"));
+        assert!(changed_elsewhere("[Launcher]\nNews=1\n", "[Launcher]\nNews=0\n"));
+        assert!(changed_elsewhere("", "[Launcher]\nNews=0\n"), "written for the first time");
+        assert!(!changed_elsewhere("[Launcher]\nNews=1\n", ""), "being written");
     }
 
     #[test]
