@@ -1240,6 +1240,10 @@ impl Runtime {
         if blasts > 0 {
             info!("load: {blasts} references of explosions long over left out");
         }
+        let arrays = s.drop_unheld_arrays();
+        if arrays > 0 {
+            info!("load: {arrays} script arrays nothing holds left out");
+        }
         let world = World::restore(sim.forms, sim.refs, &s.sim)?;
         // Moves the save caught during their fade are made as the game restores: those
         // references are redrawn too, changed by the save or not.

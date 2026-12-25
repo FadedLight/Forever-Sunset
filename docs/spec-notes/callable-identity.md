@@ -31,6 +31,8 @@ existing internal regions. Travel packages use the same exclusions in either
 allocation order. A handle already returned
 to a script is not rewritten. Lambda snapshots carry an optional explicit handle;
 older snapshots retain the previous base-plus-position interpretation. A snapshot
+keeps the lambdas of units made at run time (Script Runner files, `CompileScript`) only
+where one has the highest handle: they cannot run after a load (ext-save.md §3). One
 with duplicate or record-colliding handles is ambiguous and cannot be silently
 retargeted; this is an engine validation limit, not an original-game observation.
 

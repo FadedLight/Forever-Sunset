@@ -3531,6 +3531,22 @@ pub struct SavedLambda {
     pub inst: Option<InstKey>,
 }
 
+/// Whether a unit of this key is made while the game runs, a Script Runner file or a
+/// `CompileScript` one: it is in no plugin, so a load never finds it again and a lambda
+/// written in it cannot run after one.
+fn made_at_run_time(unit: &str) -> bool {
+    unit.starts_with("ScriptRunner\\") || unit.starts_with("CompileScript|")
+}
+
+/// Whether a save keeps the lambda `handle` of `unit`, given the highest handle there is.
+/// Those of units [`made_at_run_time`] are left out: every start makes its own set, and
+/// keeping the dead ones grew a save by some 1.3 MB each time it was played on [observed:
+/// 9,708 lambdas, 13.5 of 19.8 MB, in a save played over 14 starts]. The newest stays,
+/// whatever its unit, so that no handle a saved variable may still name is given out again.
+fn lambda_kept(handle: u32, unit: &str, newest: Option<u32>) -> bool {
+    Some(handle) == newest || !made_at_run_time(unit)
+}
+
 /// The message and, when known, serial of one queued showing.
 pub type BoxIdentity = (FormId, Option<u64>);
 
@@ -3946,6 +3962,64 @@ impl GameSnapshot {
         self.queued_ref_events.retain(|(id, ..)| !gone.contains(id));
         self.fade_moves.retain(|id, _| !gone.contains(id));
         self.fading_out.retain(|id| !gone.contains(id));
+        gone.len()
+    }
+
+    /// Drop the script arrays nothing in this save names, not even another array that is
+    /// named: their holders were not saved (a Script Runner file's variables, a lambda's),
+    /// so no script can reach them, and a save kept them for good [documented: xNVSE 6
+    /// keeps an array while something refers to it, ext-save.md §3; observed: 1,147 of
+    /// 2,095 arrays, 4.3 of 4.6 MB, in a save played over 14 starts]. What names an array
+    /// is a plain number in most places, so any number equal to its ID keeps it. Only for
+    /// a load that starts a run: a running game's handlers are not in the save. Returns
+    /// how many went.
+    pub fn drop_unheld_arrays(&mut self) -> usize {
+        use fnv_script::vm::XVal;
+        if self.ext.arrays.is_empty() {
+            return 0;
+        }
+        let mut arrays = std::mem::take(&mut self.ext.arrays);
+        let lambdas = std::mem::take(&mut self.lambdas);
+        let rest = serde_json::to_value(&*self);
+        self.lambdas = lambdas;
+        let Ok(rest) = rest else {
+            self.ext.arrays = arrays;
+            return 0;
+        };
+        let mut todo: Vec<u32> = Vec::new();
+        let mut walk = vec![&rest];
+        let id_of = |x: f64| (x.fract() == 0.0 && x >= 1.0 && x <= f64::from(u32::MAX)).then_some(x as u32);
+        while let Some(v) = walk.pop() {
+            match v {
+                serde_json::Value::Array(a) => walk.extend(a),
+                serde_json::Value::Object(o) => {
+                    todo.extend(o.keys().filter_map(|k| k.parse::<u32>().ok()));
+                    walk.extend(o.values());
+                }
+                serde_json::Value::Number(n) => todo.extend(n.as_f64().and_then(id_of)),
+                serde_json::Value::String(s) => todo.extend(s.parse::<f64>().ok().and_then(id_of)),
+                _ => {}
+            }
+        }
+        let mut held = BTreeSet::new();
+        while let Some(id) = todo.pop() {
+            if let Some(a) = arrays.get(&id).filter(|_| held.insert(id)) {
+                todo.extend(a.entries.iter().filter_map(|(_, v)| if let XVal::Array(c) = v { Some(*c) } else { None }));
+            }
+        }
+        let gone: Vec<u32> = arrays.keys().copied().filter(|id| !held.contains(id)).collect();
+        for id in &gone {
+            let Some(a) = arrays.remove(id) else { continue };
+            // What a dropped array held has one holder fewer.
+            for (_, v) in a.entries {
+                if let XVal::Array(c) = v {
+                    if let Some(c) = arrays.get_mut(&c) {
+                        c.refs = c.refs.saturating_sub(1).max(1);
+                    }
+                }
+            }
+        }
+        self.ext.arrays = arrays;
         gone.len()
     }
 
@@ -12013,6 +12087,7 @@ impl<'a> Game<'a> {
         } else {
             (self.menu, self.menu_under.filter(|&m| m != menus::BOOK))
         };
+        let newest_lambda = self.lambdas.iter().map(|d| d.handle).max();
         let mut snap = GameSnapshot {
             format: match (retired_scene_bases.is_empty(), self.lambdas.is_empty()) {
                 (true, true) => SNAPSHOT_FORMAT,
@@ -12023,7 +12098,7 @@ impl<'a> Game<'a> {
             retired_scene_bases,
             clone_sequence_floor,
             ext: self.ext.clone(),
-            lambdas: self.lambdas.iter().map(|d| SavedLambda { handle: Some(d.handle), unit: d.key.clone(), lambda: (*d.lambda).clone(), inst: d.inst }).collect(),
+            lambdas: self.lambdas.iter().filter(|d| lambda_kept(d.handle, &d.key, newest_lambda)).map(|d| SavedLambda { handle: Some(d.handle), unit: d.key.clone(), lambda: (*d.lambda).clone(), inst: d.inst }).collect(),
             // A created reference deleted since keeps no variables: its FormID is not
             // used again, so they could never be read.
             nx: crate::ext_state::nvse_nx::NxVars(self.nx.0.iter().filter(|(id, _)| !sim.deleted_created.contains_key(id) && !self.world.is_transient_reference(**id) && !self.world.spent_explosion(**id)).map(|(k, v)| (*k, v.clone())).collect()),
@@ -12136,15 +12211,21 @@ impl<'a> Game<'a> {
         g.retired_scene_bases = s.retired_scene_bases.clone();
         g.clone_seq = s.clone_sequence_floor.unwrap_or(0);
         g.ext = s.ext.clone();
+        let saved_handle = |ordinal: usize, l: &SavedLambda| match l.handle {
+            Some(handle) => Some(handle),
+            None => u32::try_from(ordinal).ok().and_then(|n| LAMBDA_BASE.checked_add(n)),
+        };
+        let newest_lambda = s.lambdas.iter().enumerate().filter_map(|(i, l)| saved_handle(i, l)).max();
         for (ordinal, l) in s.lambdas.iter().enumerate() {
-            let handle = match l.handle {
-                Some(handle) => handle,
-                None => LAMBDA_BASE.checked_add(u32::try_from(ordinal).map_err(|_| "too many saved lambdas")?).ok_or("too many saved lambdas")?,
-            };
+            let handle = saved_handle(ordinal, l).ok_or("too many saved lambdas")?;
             if !(LAMBDA_BASE..FormId::FIRST_DYNAMIC.0).contains(&handle) || g.lambda_slots.contains_key(&handle) || data.sig(FormId(handle)).is_some() {
                 return Err(format!("saved lambda handle {handle:08X} is not an unambiguous runtime callable"));
             }
             g.next_lambda = g.next_lambda.max(handle + 1);
+            // Saves from before they were left out hold thousands.
+            if !lambda_kept(handle, &l.unit, newest_lambda) {
+                continue;
+            }
             g.lambda_slots.insert(handle, g.lambdas.len());
             // A lambda whose unit is gone (a plugin removed, a console line) keeps its place,
             // so the later ones keep their names; calling it fails.
