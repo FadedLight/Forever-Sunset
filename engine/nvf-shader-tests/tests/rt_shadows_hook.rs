@@ -311,7 +311,11 @@ fn faithful_keeps_its_composed_text() {
     // NVF_SOFT_FADE, so `placed_soft_distance` itself is stripped from the hashed text; what moves the hashes is `soft_fade`'s new
     // signature, its call and the four constants SOFT_DISTANCE, SOFT_SIZE_SHARE, SOFT_SCALE_SAME, SOFT_SCALE_UNIFORM where the composer keeps unused
     // constants (the soft-fade variant is compiled
-    // by `blended_discard.rs`)), and for the Nuclear Sunset fork, whose `nif_material.wesl` holds an ordinary lit emitter's light to
+    // by `blended_discard.rs`),
+    // and for #8996, whose `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT` in vendored `mesh_view_types.wesl` and last-cascade fade in `shadows.wesl` change the composed text,
+    // and for #9699, whose only change to the composed text is `nif_material.wesl`'s vertex colours: an additive shape's
+    // are made linear by the power 2.2 (`emissive_rule.z` 2)),
+    // and for the Nuclear Sunset fork, whose `nif_material.wesl` holds an ordinary lit emitter's light to
     // its surface colour (`emissive_rule.y` on a lit shape): with upstream v0.10.2's nif_material.wesl and nif_surface_bindings.wesl
     // put in place of the fork's, upstream's four values came out again (2026-12-24), with the four sets of definitions
     // below. Sorting removes cache traversal order. Every mismatch is said at once, with the

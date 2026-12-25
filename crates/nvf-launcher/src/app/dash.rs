@@ -521,7 +521,7 @@ impl App {
             ui.horizontal(|ui| {
                 for (i, name) in BLADES.iter().enumerate() {
                     let on = i == self.dash.blade;
-                    let b = egui::Button::new(head(name, if on { 22.0 } else { 18.0 }, if on { back } else { ink_c })).fill(if on { ink_c } else { back }).stroke(Stroke::new(1.0, dim)).min_size(Vec2::new(122.0, 40.0));
+                    let b = theme::button(theme::Kind::Own, head(name, if on { 22.0 } else { 18.0 }, if on { back } else { ink_c })).fill(if on { ink_c } else { back }).stroke(Stroke::new(1.0, dim)).min_size(Vec2::new(122.0, 40.0));
                     if ui.add(b).clicked() {
                         self.dash.blade = i;
                         self.dash.tab = None;

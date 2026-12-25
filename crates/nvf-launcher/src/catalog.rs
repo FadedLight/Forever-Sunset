@@ -409,6 +409,8 @@ pub fn list_choices() -> HashMap<&'static str, &'static [&'static str]> {
         ("flashlight-type", &["Spot", "Point"][..]),
         // nvforever renderer_choice.rs `CHOICES` (the Renderer row, Windows only, 2026-12-12).
         ("renderer", &["Vulkan", "DirectX 12"][..]),
+        // nvforever room_beam.rs `INTERIOR_BEAMS_CHOICES` (#4698).
+        ("interior-beams", &["Off", "High"][..]),
     ])
 }
 
@@ -703,6 +705,10 @@ mod tests {
         for (variant, name) in variants {
             assert!(src.contains(&format!("Reflections::{variant} => \"{name}\"")), "authored-reflections: {name} is no longer a choice in graphics.rs");
         }
+        // The Interior light beams row's (room_beam.rs `INTERIOR_BEAMS_CHOICES`).
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/room_beam.rs")).unwrap();
+        let listed = list_choices()["interior-beams"].iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        assert!(src.contains(&format!("pub const INTERIOR_BEAMS_CHOICES: [&str; 2] = [{listed}];")), "interior-beams: the engine's INTERIOR_BEAMS_CHOICES are no longer {listed}");
         // The Flashlight Type row's (flashlight.rs `LightKind::name`).
         let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/flashlight.rs")).unwrap();
         for name in list_choices()["flashlight-type"] {
