@@ -968,7 +968,12 @@ fn a_scripted_tint_stays_drawn_after_a_swap_to_another_authored_set() {
         swaps.0.by_ref.insert(FormId(reference.0), vec![("concreteflatshape".into(), r"textures\swapped\card.dds".into())]);
         swaps.0.generation += 1;
     }
-    app.update();
+    // The new texture is decoded on the read pool first, so the copy comes some frames later.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.world().get::<MeshMaterial3d<NifMaterial>>(shape).unwrap().0 == private && std::time::Instant::now() < end {
+        app.update();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let swapped = app.world().get::<MeshMaterial3d<NifMaterial>>(shape).unwrap().0.clone();
     assert_ne!(swapped, private, "the swap's copy is drawn");
     let materials = app.world().resource::<Assets<NifMaterial>>();
