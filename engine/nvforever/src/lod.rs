@@ -1924,9 +1924,9 @@ mod tests {
     /// drawn, and only a walk fades: a load (no cell before) and a journey do not.
     #[test]
     fn blocks_fade_at_the_edge_of_the_reach_on_a_walk() {
-        assert_eq!(block_range(1.0), fade::complement(0));
-        assert_eq!(block_range(0.0), fade::complement(fade::STEPS));
-        assert_eq!(block_range(0.25), fade::complement(12));
+        assert!(block_range(1.0) == fade::complement(0));
+        assert!(block_range(0.0) == fade::complement(fade::STEPS));
+        assert!(block_range(0.25) == fade::complement(12));
         assert!(walked(Some((3, -4)), (4, -5)) && walked(Some((3, -4)), (5, -4)));
         assert!(!walked(None, (0, 0)) && !walked(Some((3, -4)), (6, -4)));
     }
