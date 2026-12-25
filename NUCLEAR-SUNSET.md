@@ -480,7 +480,21 @@ compared about 4,700 changed files line by line for lines either side had lost. 
 now put back: opening another settings tab lets go of the slider being changed. Every test either
 side had is still there. Tests that changed, and why: the settings page lists, counts and line numbers (the
 new upstream rows and ours), the packing size of the sun shafts' data (208 bytes), the launcher's
-address tests (this fork's addresses only), and calls whose arguments upstream changed.
+address tests (this fork's addresses only), calls whose arguments upstream changed, the shader
+text's check values (our glow limit on ordinary lit shapes; with upstream's two files in place
+its own values came out), and the three graphics rows only this fork has. Eight more upstream
+tests failed on Windows only, or on a rare random number, and were put right as upstream did
+later: `vortex_deploy` (3), the Code Mods package and test file lists, two shader text searches
+(line ends), the DLSS log lines and the terrain ray at a cell's very edge.
+
+Results on Windows, 2026-12-24: shared crates 7,323 tests, game (`nvf-play`) 4,974, engine
+program (`nvforever`) 5,683, the other engine tests 1,280; none fail. Clippy is clean on both
+workspaces. Not checked here: Linux, cargo-deny, and playing it.
+
+Scripts on the Nuclear Sunset list ("E - Hikikomori NVR Balanced"): 3,489 units run from their
+source, 3,586 before. The 97 others run from the mod's own bytes, as in the original game: 95
+of them are the same as their source step by step, one differs in a variable's label only, and
+one has source that does not compile.
 
 ## Sync with upstream, 2026-12-01
 

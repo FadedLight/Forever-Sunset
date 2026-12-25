@@ -1316,8 +1316,11 @@ proptest! {
         }
     }
 
+    // Not the last hundredth of a unit at each side: added to the cell's corner (-20480), a
+    // spot such as 4095.9995 rounds to the border itself, which belongs to the next cell too
+    // (`a_ray_on_a_cell_border_hits_the_terrain`).
     #[test]
-    fn terrain_ray_matches_analytic(seed in proptest::collection::vec(-40i32..40, SIDE * SIDE), px in 0.0f32..4096.0, py in 0.0f32..4096.0) {
+    fn terrain_ray_matches_analytic(seed in proptest::collection::vec(-40i32..40, SIDE * SIDE), px in 0.01f32..4095.99, py in 0.01f32..4095.99) {
         let heights: Vec<f32> = seed.iter().map(|&v| v as f32 * 8.0).collect();
         let mut w = PhysWorld::new(PhysParams::default());
         w.add_terrain((2, -5), &heights);
@@ -1325,6 +1328,24 @@ proptest! {
         let hit = down(&mut w, x0 + px, y0 + py).expect("hit");
         let want = height_at(&heights, px, py).unwrap();
         prop_assert!((hit.point[2] - want).abs() < 0.05, "{} vs {}", hit.point[2], want);
+    }
+}
+
+/// Exactly on the border of two loaded cells there is ground: one of the two answers.
+#[test]
+fn a_ray_on_a_cell_border_hits_the_terrain() {
+    let mut w = PhysWorld::new(PhysParams::default());
+    let heights: Vec<f32> = (0..SIDE * SIDE).map(|i| ((i * 7) % 13) as f32 * 8.0).collect();
+    // The rows and columns the two cells share have to agree, as in the game's land.
+    let north: Vec<f32> = (0..SIDE * SIDE).map(|i| if i < SIDE { heights[(SIDE - 1) * SIDE + i] } else { heights[i] }).collect();
+    w.add_terrain((2, -5), &heights);
+    w.add_terrain((2, -4), &north);
+    let (x0, border) = (2.0 * CELL_SIZE, -4.0 * CELL_SIZE);
+    for i in 1..400 {
+        let px = i as f32 * 10.24;
+        let hit = down(&mut w, x0 + px, border).unwrap_or_else(|| panic!("no ground at {px} on the border"));
+        let want = height_at(&heights, px, CELL_SIZE).unwrap();
+        assert!((hit.point[2] - want).abs() < 0.05, "{px}: {} vs {want}", hit.point[2]);
     }
 }
 

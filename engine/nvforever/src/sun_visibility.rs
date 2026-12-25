@@ -1688,8 +1688,8 @@ pub(crate) mod tests {
         assert_eq!(crate::volumetric_clouds_lightvol::gpu::LV_FORMAT, TextureFormat::R16Float, "filterable without a feature");
         assert!(!wesl.contains("textureSampleLevel(nvf_terrain_texture") && !wesl.contains("textureSample(nvf_terrain_texture"));
         assert_eq!(TERRAIN_FORMAT, crate::terrain_shadows::OUTPUT_FORMAT, "the stand-in has the producer's format");
-        // Twelve vec4s on the CPU too.
-        assert_eq!(std::mem::size_of::<SunVisibilityUniform>(), 192);
+        // Thirteen vec4s on the CPU too (upstream's twelve and the fork's `wet`).
+        assert_eq!(std::mem::size_of::<SunVisibilityUniform>(), 208);
     }
 
     /// Switched on with nothing published: the plumbing is on and the views take the cloud
