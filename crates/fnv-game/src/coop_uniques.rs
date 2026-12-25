@@ -415,7 +415,13 @@ impl Game<'_> {
     /// stage it did not claim (its prerequisites were not met there, or it joined after,
     /// or the host went on without it) goes with the rest of the host's story [design: only
     /// progress made together reaches the own save, coop-shared-progress.md §2].
+    ///
+    /// Every save asks, a solo game's too: with nothing recorded there is nothing to sort,
+    /// and the uniques (a walk over the load order's scripts, some 100 ms) stay unbuilt.
     pub fn coop_story_to_undo(&self) -> crate::coop_story::CoopStory {
+        if self.coop_story.is_empty() {
+            return self.coop_story.clone();
+        }
         let uniques = self.coop_uniques();
         let claims = &self.player.claims;
         self.coop_story.without(|f| !uniques.is_companion_perk(f) && uniques.quest_of(f).is_some_and(|q| claimed_any(claims, q))).with_hand_outs_settled(|h| hand_out_earned(claims, h))
