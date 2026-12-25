@@ -146,6 +146,25 @@ pub fn clip_paths(folder: &str) -> [(EquipClip, Vec<String>); 3] {
     [(EquipClip::Equip, vec![p("equip")]), (EquipClip::Aim, vec![p("aim")]), (EquipClip::Unequip, vec![p("unequip"), p("holster")])]
 }
 
+/// Whether every clip of the stance in `folder` is read (or known to be missing); starts the
+/// reads of the others on the read pool. `ready` starts a file's read or says it is over,
+/// `there` whether it gave a clip: the next file stands in only for a missing one.
+fn stance_read(folder: &str, mut ready: impl FnMut(&str) -> bool, mut there: impl FnMut(&str) -> bool) -> bool {
+    let mut all = true;
+    for (_, paths) in clip_paths(folder) {
+        for p in &paths {
+            if !ready(p) {
+                all = false;
+                break;
+            }
+            if there(p) {
+                break;
+            }
+        }
+    }
+    all
+}
+
 fn load(ctx: &mut ActorCtx, rig: &ActorRig, folder: &str) -> Option<CreatureClips> {
     let mut clips = BTreeMap::new();
     let mut facts = StanceFacts::new();
@@ -162,7 +181,9 @@ type Fresh<'w> = (Entity, &'w ActorRig, &'w Locomotion);
 /// Animated creatures not looked at yet.
 type Unseen = (Without<CreatureStance>, Without<NoStance>, Without<WeaponHold>);
 
-/// Give every animated creature its stance, once.
+/// Give every animated creature its stance, once. A folder's clips are read off the main
+/// thread first: read here, a creature kind's first one held a frame for up to 45 ms. Its
+/// creatures are looked at again each frame until the clips are in.
 fn attach(
     mut commands: Commands,
     fresh: Query<Fresh, Unseen>,
@@ -179,7 +200,14 @@ fn attach(
         // A creature with an `h2h` movement set has its alert look in that, and draws the
         // stance only to warn (module notes).
         let warn_only = lo.alert.is_some();
-        let found = folder.starts_with("meshes\\creatures\\").then(|| {
+        let creature = folder.starts_with("meshes\\creatures\\");
+        if creature && !stances.0.contains_key(&folder) {
+            let ctx = std::cell::RefCell::new(&mut ctx);
+            if !stance_read(&folder, |p| ctx.borrow_mut().clip_ready(p), |p| ctx.borrow_mut().clip(p).is_some()) {
+                continue;
+            }
+        }
+        let found = creature.then(|| {
             stances
                 .0
                 .entry(folder.clone())
@@ -253,6 +281,28 @@ mod tests {
         assert_eq!(p[0].1, [r"meshes\creatures\deathclaw\h2hequip.kf"]);
         assert_eq!(p[2].1, [r"meshes\creatures\deathclaw\h2hunequip.kf", r"meshes\creatures\deathclaw\h2hholster.kf"]);
         assert_eq!(folder_of(r"Creatures\Ghoul\Skeleton.NIF"), r"meshes\creatures\ghoul");
+    }
+
+    #[test]
+    fn a_stance_waits_for_its_reads_and_starts_them_together() {
+        let folder = r"meshes\creatures\deathclaw";
+        let asked = std::cell::RefCell::new(Vec::new());
+        let stem = |p: &str| p.rsplit('\\').next().unwrap_or_default().to_string();
+        let read = |done: &[&str], there: &[&str]| {
+            asked.borrow_mut().clear();
+            stance_read(folder, |p| {
+                asked.borrow_mut().push(stem(p));
+                done.contains(&stem(p).as_str())
+            }, |p| there.contains(&stem(p).as_str()))
+        };
+        assert!(!read(&[], &[]));
+        assert_eq!(*asked.borrow(), ["h2hequip.kf", "h2haim.kf", "h2hunequip.kf"]);
+        // No unequip clip: the holster clip is waited for too.
+        assert!(!read(&["h2hequip.kf", "h2haim.kf", "h2hunequip.kf"], &["h2hequip.kf", "h2haim.kf"]));
+        assert!(read(&["h2hequip.kf", "h2haim.kf", "h2hunequip.kf", "h2hholster.kf"], &["h2hequip.kf", "h2haim.kf"]));
+        // With one, the holster clip is not read.
+        assert!(read(&["h2hequip.kf", "h2haim.kf", "h2hunequip.kf"], &["h2hequip.kf", "h2haim.kf", "h2hunequip.kf"]));
+        assert!(!asked.borrow().contains(&"h2hholster.kf".to_string()));
     }
 
     #[test]
