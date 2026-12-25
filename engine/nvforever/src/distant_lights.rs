@@ -43,7 +43,9 @@
 //!   #5036), while placed LIGH sources and unflagged activators stay until the cell loads.
 //! - **Budget.** Lights of a cell within [`MERGE_DISTANCE`] of each other are one glow
 //!   (a bucket grid, [`merge`]); of all glows the [`CAP`] with the most light for their
-//!   distance are drawn ([`select`], a partial selection, not a full sort).
+//!   distance are drawn ([`select`], a partial selection, not a full sort). Walking and
+//!   turning change which those are, so a glow that joins or leaves fades over
+//!   [`SWAP_SECS`] ([`SwapFade`]) rather than appearing or vanishing in one frame.
 //! - **Drawing.** One mesh for all glows (distant_lights.wesl): camera-facing cards, sized
 //!   from the light's radius ([`half_size`]) and never under [`MIN_PIXELS`] output pixels
 //!   (nor one render pixel) in half size, faded over the reach's last [`FADE_CELLS`] cells
@@ -121,6 +123,9 @@ pub const LOW_LIGHT_LIFT: f32 = 18.0;
 /// Maximum dusk onset shift (degrees of sun elevation) under full overcast in Physical mode
 /// so towns light up earlier beneath storm/overcast skies [design].
 pub const OVERCAST_DUSK_BIAS: f32 = 5.0;
+/// Seconds a glow takes to fade in when it joins the drawn ones and out when it leaves them
+/// ([`SwapFade`]) [design].
+pub const SWAP_SECS: f32 = 0.6;
 /// The reach's last cells, over which the glows fade out [design].
 pub const FADE_CELLS: f32 = 2.0;
 /// The brightest a glow's core is, as a share of its colour (display values; the sum with
@@ -871,6 +876,64 @@ pub fn select<'a>(cells: impl IntoIterator<Item = (Grid, &'a [Glow], (f32, f32))
     select_for_view(cells, eye, Vec3::ZERO, cap)
 }
 
+/// The drawn glows with how far each has faded in: the choice changes in steps (the camera's
+/// cell, its heading, a script's lamp), the light on screen does not.
+#[derive(Default)]
+struct SwapFade {
+    glows: Vec<Fading>,
+}
+
+struct Fading {
+    glow: Glow,
+    /// 0..1, how much of its strength is drawn.
+    level: f32,
+    /// Still chosen; else it fades out.
+    wanted: bool,
+}
+
+impl SwapFade {
+    /// Which glow this is from one choice to the next: its place, size and kind of source
+    /// (its strength changes with its cell's fade).
+    fn key(g: &Glow) -> ([u32; 3], u32, bool, bool, bool) {
+        (g.pos.map(f32::to_bits), g.radius.to_bits(), g.halo, g.in_ring, g.shaft.is_some())
+    }
+
+    /// Take a new choice. `at_once` (nothing was drawn before: switched on, a load, a
+    /// journey): all of it stands at full strength and nothing is left to fade out.
+    fn choose(&mut self, chosen: &[Glow], at_once: bool) {
+        if at_once {
+            self.glows = chosen.iter().map(|g| Fading { glow: *g, level: 1.0, wanted: true }).collect();
+            return;
+        }
+        let old = std::mem::take(&mut self.glows);
+        let levels: HashMap<_, f32> = old.iter().map(|f| (Self::key(&f.glow), f.level)).collect();
+        self.glows = chosen.iter().map(|g| Fading { glow: *g, level: levels.get(&Self::key(g)).copied().unwrap_or(0.0), wanted: true }).collect();
+        let kept: HashSet<_> = chosen.iter().map(Self::key).collect();
+        self.glows.extend(old.into_iter().filter(|f| f.level > 0.0 && !kept.contains(&Self::key(&f.glow))).map(|f| Fading { wanted: false, ..f }));
+    }
+
+    /// Move the fades on by `dt` seconds; whether anything changed.
+    fn step(&mut self, dt: f32) -> bool {
+        let by = dt / SWAP_SECS;
+        if by <= 0.0 {
+            return false;
+        }
+        let mut changed = false;
+        self.glows.retain_mut(|f| {
+            let level = if f.wanted { (f.level + by).min(1.0) } else { (f.level - by).max(0.0) };
+            changed |= level != f.level;
+            f.level = level;
+            f.wanted || level > 0.0
+        });
+        changed
+    }
+
+    /// The glows as drawn now.
+    fn drawn(&self) -> Vec<Glow> {
+        self.glows.iter().filter(|f| f.level > 0.0).map(|f| Glow { strength: f.glow.strength * f.level, ..f.glow }).collect()
+    }
+}
+
 /// A glow's own half size (game units) for a light of `radius`.
 pub fn half_size(radius: f32) -> f32 {
     (radius * SIZE_PER_RADIUS).clamp(MIN_HALF, MAX_HALF)
@@ -915,6 +978,8 @@ pub const CARD_HALO: f32 = 3.0;
 pub const CARD_SKYGLOW: f32 = 4.0;
 /// Subtle ground-bounce light pool beneath a cluster (Physical lighting only).
 pub const CARD_POOL: f32 = 5.0;
+/// The round card a shaft gives way to where it is too short on screen ([`shaft_share`]).
+pub const CARD_SHAFT_DOT: f32 = -1.0;
 
 /// Cluster radii (game units) used to aggregate dense clusters into unified town skyglow
 /// domes (large enough that a settlement never splits across grid boundaries) and localized
@@ -1205,13 +1270,16 @@ pub fn card_profile(corner: [f32; 2], kind: f32) -> f32 {
     (-4.0 * r2).exp() * (1.0 - r2)
 }
 
-/// Whether a shaft is drawn as one: its ends' distance on screen at least two floors in
-/// output pixels ([`MIN_PIXELS`]) and in render pixels ([`MIN_RENDER_PIXELS`]); shorter, it
-/// is drawn as its round glow. The shader decides it once for the whole card, from both
-/// ends, with the end-on and behind-the-eye tests of [`axial_corners`] (its own copy).
+/// The share of its light a shaft gives as a shaft, the rest as its round glow
+/// ([`CARD_SHAFT_DOT`]): none while its length across the line of sight is under two floors in
+/// output pixels ([`MIN_PIXELS`]) or in render pixels ([`MIN_RENDER_PIXELS`]), all of it from
+/// four, so walking up to a beam never swaps one card for the other in a frame. The shader
+/// works it out alike for both cards (its own copy), from the shaft's place and the eye's
+/// only: turning the camera does not change it.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn shaft_shows(length_px: f32, length_render_px: f32) -> bool {
-    length_px >= 2.0 * MIN_PIXELS && length_render_px >= 2.0 * MIN_RENDER_PIXELS
+pub fn shaft_share(length_px: f32, length_render_px: f32) -> f32 {
+    let floors = (length_px / (2.0 * MIN_PIXELS)).min(length_render_px / (2.0 * MIN_RENDER_PIXELS));
+    fnv_world::sky::smoothstep(1.0, 2.0, floors)
 }
 
 /// The four corners of a shaft's card (corner order of [`glow_mesh`]: `a` side across −1
@@ -1236,10 +1304,11 @@ pub fn axial_corners(a: Vec3, b: Vec3, half_a: f32, half_b: f32, eye: Vec3) -> O
 /// its normalized display hue in rgb and strength in alpha; NORMAL a shaft's half vector
 /// from the centre to its bright end `a` (zero for a round card); TANGENT a shaft's half
 /// widths at `a` and `b`, its light per pixel ([`shaft_factor`]), and the card's kind
-/// (`CARD_*`). `physical` (Physical lighting): a placed light's card is raised by
+/// (`CARD_*`). A shaft has a second card, its round glow ([`CARD_SHAFT_DOT`]).
+/// `physical` (Physical lighting): a placed light's card is raised by
 /// [`LOW_LIGHT_LIFT`].
 pub fn glow_mesh_with_macros(glows: &[Glow], macros: &[MacroGlow], origin: Vec3, physical: bool) -> Mesh {
-    let n = glows.len() + macros.len();
+    let n = glows.len() + glows.iter().filter(|g| g.shaft.is_some()).count() + macros.len();
     let (mut pos, mut corner, mut size, mut color, mut idx) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(6 * n));
     let (mut offset, mut shape) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n));
     for g in glows {
@@ -1248,7 +1317,6 @@ pub fn glow_mesh_with_macros(glows: &[Glow], macros: &[MacroGlow], origin: Vec3,
             world_pos.z += LOW_LIGHT_LIFT;
         }
         let at = (world_pos - origin).to_array();
-        let first = pos.len() as u32;
         let (half, card) = match &g.shaft {
             Some(seg) => {
                 let mid = (Vec3::from_array(seg.a) + Vec3::from_array(seg.b)) * 0.5;
@@ -1260,15 +1328,19 @@ pub fn glow_mesh_with_macros(glows: &[Glow], macros: &[MacroGlow], origin: Vec3,
             Some(seg) => (((Vec3::from_array(seg.a) + Vec3::from_array(seg.b)) * 0.5) - origin).to_array(),
             None => at,
         };
-        for c in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
-            pos.push(at);
-            corner.push(c);
-            size.push([half_size(g.radius), g.motion as f32 + g.seed.clamp(0.0, 0.999)]);
-            color.push([g.color[0], g.color[1], g.color[2], g.strength]);
-            offset.push(half);
-            shape.push(card);
+        let dot = g.shaft.is_some().then_some([card[0], card[1], 1.0, CARD_SHAFT_DOT]);
+        for card in std::iter::once(card).chain(dot) {
+            let first = pos.len() as u32;
+            for c in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+                pos.push(at);
+                corner.push(c);
+                size.push([half_size(g.radius), g.motion as f32 + g.seed.clamp(0.0, 0.999)]);
+                color.push([g.color[0], g.color[1], g.color[2], g.strength]);
+                offset.push(half);
+                shape.push(card);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
         }
-        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
     }
     for m in macros {
         let at = (Vec3::from_array(m.pos) - origin).to_array();
@@ -1434,6 +1506,8 @@ pub struct DistantLights {
     /// What the drawn mesh was built for: the centre, quantized camera heading, and a digest
     /// of the cells' shares and keys.
     built: Option<(Grid, u8, u64)>,
+    /// The chosen glows as they fade in and out of the mesh.
+    swaps: SwapFade,
     since_check: f32,
     entity: Option<Entity>,
     /// Reusable GPU mesh handle mutated in place on rebuilds.
@@ -1468,6 +1542,7 @@ impl DistantLights {
         self.checking = None;
         self.merging.clear();
         self.built = None;
+        self.swaps = SwapFade::default();
     }
 
     /// Stop the scan's job: its next check sees the epoch moved on; the handle is dropped.
@@ -1542,6 +1617,7 @@ impl DistantLights {
         self.pass.clear();
         self.checking = None;
         self.built = None;
+        self.swaps = SwapFade::default();
         self.mesh = None;
         self.entity.take()
     }
@@ -1825,6 +1901,7 @@ fn update(
         st.built = None;
         st.scan_models = 0;
         if jumped {
+            st.swaps = SwapFade::default();
             st.stop_scan();
             st.models.clear_pending();
             for cell in st.cells.values() {
@@ -1918,11 +1995,18 @@ fn update(
     // every light is drawn regardless of camera yaw.
     let octant = if total_candidates > limits.cap { yaw_octant(forward) } else { 0 };
     let key = (c, octant, st.digest(share));
-    if st.built != Some(key) {
+    let rechosen = st.built != Some(key);
+    if rechosen {
         st.built = Some(key);
         let cells = st.want.iter().filter_map(|g| st.glows.get(g).map(|cg| (*g, cg.glows.as_slice(), share(*g))));
         let chosen = select_for_view(cells, eye, forward, limits.cap);
         st.stats.most_drawn = st.stats.most_drawn.max(chosen.len());
+        let at_once = st.swaps.glows.is_empty();
+        st.swaps.choose(&chosen, at_once);
+    }
+    // And while a glow fades in or out.
+    if st.swaps.step(time.delta_secs()) || rechosen {
+        let chosen = st.swaps.drawn();
         let origin = Vec3::new(c.0 as f32 * CELL_SIZE, c.1 as f32 * CELL_SIZE, 0.0);
         if chosen.is_empty() {
             if let Some(e) = st.entity.take() {
@@ -2093,6 +2177,33 @@ mod tests {
         let mut all: Vec<Glow> = many.clone();
         all.sort_by(|x, y| (y.weight() / (y.pos[0] * y.pos[0] + CELL_SIZE * CELL_SIZE)).total_cmp(&(x.weight() / (x.pos[0] * x.pos[0] + CELL_SIZE * CELL_SIZE))).then(x.pos[0].total_cmp(&y.pos[0])));
         assert_eq!(picked, all[..40].to_vec());
+    }
+
+    /// A glow that joins the choice comes in from nothing and one that leaves goes out to
+    /// nothing, over [`SWAP_SECS`]; one that stays keeps its light; a first choice is there at
+    /// once.
+    #[test]
+    fn a_changed_choice_fades_its_glows() {
+        let (stays, leaves, joins) = (glow(10_000.0, 1.0), glow(20_000.0, 0.8), glow(30_000.0, 0.6));
+        let mut s = SwapFade::default();
+        s.choose(&[stays, leaves], true);
+        assert!(!s.step(0.1), "nothing to fade");
+        assert_eq!(s.drawn(), [stays, leaves]);
+        // The one that stays with its cell half handed over: the new strength at once.
+        let half = Glow { strength: 0.5, ..stays };
+        s.choose(&[half, joins], false);
+        assert_eq!(s.drawn(), [half, leaves], "the frame of the change draws what was drawn");
+        assert!(!s.step(0.0), "held while the game is paused");
+        assert!(s.step(SWAP_SECS * 0.5));
+        let mid: Vec<f32> = s.drawn().iter().map(|g| g.strength).collect();
+        assert!(mid.len() == 3 && mid[0] == 0.5 && (mid[1] - 0.3).abs() < 1e-5 && (mid[2] - 0.4).abs() < 1e-5, "{mid:?}");
+        // Chosen again half way out: it comes back from there.
+        s.choose(&[half, joins, leaves], false);
+        assert!((s.drawn()[2].strength - 0.4).abs() < 1e-5);
+        s.choose(&[half, joins], false);
+        s.step(SWAP_SECS);
+        assert_eq!(s.drawn(), [half, joins]);
+        assert!(!s.step(1.0), "done");
     }
 
     #[test]
@@ -2473,6 +2584,9 @@ mod tests {
         assert_eq!(o[0], [0.0, -1000.0, 0.0]);
         let Some(VertexAttributeValues::Float32x4(k)) = m.attribute(Mesh::ATTRIBUTE_TANGENT) else { panic!() };
         assert_eq!((k[0][0], k[0][1], k[0][3]), (10.0, 200.0, CARD_SHAFT_DIRECTED));
+        // Its round glow is the second card, at the same place and with the same ends.
+        assert_eq!((m.count_vertices(), m.indices().unwrap().len()), (8, 12));
+        assert_eq!((p[4], o[4], k[4]), (p[0], o[0], [10.0, 200.0, 1.0, CARD_SHAFT_DOT]));
         assert!((k[0][2] - shaft_factor(4000.0, &beam())).abs() < 1e-6);
     }
 
@@ -2511,9 +2625,12 @@ mod tests {
     /// a shaft's integrated light is SHAFT_BRIGHTNESS times its dot's, held to the gain cap.
     #[test]
     fn short_shafts_go_round_and_beams_keep_their_light() {
-        assert!(!shaft_shows(2.0 * MIN_PIXELS - 0.1, 100.0));
-        assert!(!shaft_shows(100.0, 2.0 * MIN_RENDER_PIXELS - 0.1), "under the render floor (an upscaler)");
-        assert!(shaft_shows(2.0 * MIN_PIXELS, 2.0 * MIN_RENDER_PIXELS));
+        assert_eq!(shaft_share(2.0 * MIN_PIXELS, 100.0), 0.0);
+        assert_eq!(shaft_share(100.0, 2.0 * MIN_RENDER_PIXELS), 0.0, "at the render floor (an upscaler)");
+        assert_eq!(shaft_share(4.0 * MIN_PIXELS, 4.0 * MIN_RENDER_PIXELS), 1.0);
+        assert_eq!(shaft_share(3.0 * MIN_PIXELS, 100.0), 0.5, "half shaft, half dot between");
+        let shader = include_str!("distant_lights.wesl");
+        assert!(shader.contains("as_shaft = smoothstep(1.0, 2.0, min(across / (2.0 * glow.shape.w * px.x), across / (2.0 * glow.extra.z * px.y)))"), "the shader's share is this one");
         // The round profile's integral over the unit disc: pi (1 - e^-4) / 4 - pi (1 - 5 e^-4) / 16.
         let e4 = (-4.0f32).exp();
         let exact = std::f32::consts::PI * ((1.0 - e4) / 4.0 - (1.0 - 5.0 * e4) / 16.0);

@@ -4046,15 +4046,18 @@ what the feature mostly shows.
   centre with a half-cell diagonal margin (`CELL_SIZE / sqrt(2)`) so walking across a cell
   never reveals an unlisted cell inside the reach.
   The batched mesh is rebuilt when the camera's cell, a cell's share (16 steps) or a cell's
-  set of present lights changes: a few hundred cards, a few times a second at most during
-  fades.
+  set of present lights changes, and each frame while a glow fades in or out (below): a few
+  hundred cards.
 - **Budget.** Lights of one cell within 192 units of each other are one glow (brightest
   first, each joining the earliest glow in reach; the strength-weighted mean position and
   colour, the largest radius, the summed strength held to 2), found through a grid of
   buckets 192 units wide by the glows' current positions (3 x 3 buckets per light, the
   same result as a search over every glow, tested). Of all glows the 400 with the most light
   for their distance (strength x brightest channel x size / (distance^2 + one cell^2)) are
-  drawn, taken by a partial selection with only those 400 sorted.
+  drawn, taken by a partial selection with only those 400 sorted. A glow that joins or leaves
+  the drawn ones (the camera's cell or heading changed under the cap, a lamp was switched)
+  fades over 0.6 s (`SWAP_SECS`, `SwapFade`); the first choice after the switch, a load or a
+  journey stands at once.
 - **Drawing.** One mesh for all glows under the world root, no frustum culling (one
   draw). Each card faces the camera, spread in the view's plane in the vertex shader (as the
   leaf cards, tree.wesl). Half size: the light's radius x 0.5, held to 24..320 units, and
@@ -4096,10 +4099,11 @@ what the feature mostly shows.
     about 30 % less: 20,231 against 28,907 for the test beam). The profile is one function
     across times one along, so its integrals are computed once per kind (`shaft_moments`)
     and a shaft's costs a few multiplies when the mesh is built.
-    Whether a shaft shows as one is decided once for its whole card from both ends (never
-    half shaft, half dot): both ends between the near and far planes, neither seen end-on,
-    and its length on screen at least two floors in output and in render pixels; otherwise
-    it is drawn as its round card. Shafts are never merged with other glows. On the
+    A shaft too short on screen is drawn as its round card, a second card in the mesh: the
+    round card gives all the light while the shaft's length across the line of sight is
+    under two floors in output or in render pixels, the shaft from four, and in between they
+    share it (`shaft_share`), the same for every corner. It depends on the shaft's place and
+    the eye's only, so turning the camera never swaps the two. Shafts are never merged with other glows. On the
     beam models of the Mojave the vertex colours carry the gradient (their alpha is near 0
     at the far end; `fxlightbeambrt03`, `fxlightbeamw01dim`, HELIOS One's `fxhelios_godray1`
     are brighter at their narrow source end), so the vertex test decides; a beam with even
