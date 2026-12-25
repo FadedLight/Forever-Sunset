@@ -3982,10 +3982,14 @@ impl GameSnapshot {
         let lambdas = std::mem::take(&mut self.lambdas);
         let rest = serde_json::to_value(&*self);
         self.lambdas = lambdas;
-        let Ok(rest) = rest else {
+        let Ok(mut rest) = rest else {
             self.ext.arrays = arrays;
             return 0;
         };
+        // The ID given out last is a counter, no holder: the newest array would always stay.
+        if let Some(ext) = rest.get_mut("ext").and_then(serde_json::Value::as_object_mut) {
+            ext.remove("next");
+        }
         let mut todo: Vec<u32> = Vec::new();
         let mut walk = vec![&rest];
         let id_of = |x: f64| (x.fract() == 0.0 && x >= 1.0 && x <= f64::from(u32::MAX)).then_some(x as u32);

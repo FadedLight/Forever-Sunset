@@ -1920,8 +1920,6 @@ mod tests {
         assert!(block_squares(p, &LodSettings { far: 0.0, ..s }, (0, 0)).is_empty());
     }
 
-    /// Object blocks stop at `far` (125,000) though the terrain reaches 250,000: exactly
-    /// the level-4 squares nearer than `far` are listed, nearest first.
     /// A block at rest keeps the range it always had, one at the start of its fade is not
     /// drawn, and only a walk fades: a load (no cell before) and a journey do not.
     #[test]
@@ -1933,6 +1931,8 @@ mod tests {
         assert!(!walked(None, (0, 0)) && !walked(Some((3, -4)), (6, -4)));
     }
 
+    /// Object blocks stop at `far` (125,000) though the terrain reaches 250,000: exactly
+    /// the level-4 squares nearer than `far` are listed, nearest first.
     #[test]
     fn block_squares_stop_at_far() {
         let s = LodSettings::default();
