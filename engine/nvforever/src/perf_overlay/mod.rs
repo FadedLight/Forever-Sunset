@@ -55,7 +55,7 @@ mod draw;
 #[cfg(any(target_os = "linux", test))]
 mod drm_usage;
 mod graph;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 mod nvml;
 mod readings;
 pub(crate) mod split;
@@ -67,6 +67,7 @@ use std::sync::{Arc, OnceLock};
 use bevy::ecs::system::SystemParam;
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::PrimaryWindow;
 use nvf_assets::GameData;
 
@@ -219,6 +220,9 @@ fn generated_count(fsr: Option<&GeneratedFrames>) -> Option<u64> {
     fsr.map(|g| g.0.load(Ordering::Relaxed))
 }
 
+/// NVIDIA's PCI vendor id, as wgpu reports it.
+const NVIDIA_VENDOR: u32 = 0x10DE;
+
 /// What the upscaling row reads ([`readings::Upscale`]): the main world's effective choice,
 /// the DLSS model asked for, what the render world drew and the primary window's size.
 #[derive(SystemParam)]
@@ -278,6 +282,7 @@ fn sample(
     timing: split::SplitInputs,
     counts: LoadedCounts,
     upscale: UpscaleInputs,
+    adapter: Option<Res<RenderAdapterInfo>>,
 ) {
     // Frame generation's count, noted every frame after the frame's time, the overlay
     // shown or not ([`readings::Frames::note_generated`]).
@@ -290,7 +295,8 @@ fn sample(
     // The sampler thread only while a row reads it, started the first time one does; with
     // none on (a benchmark's rows), no thread and no system counters opened [design: #5086].
     let u = if wants_usage(&rows) {
-        let u = overlay.usage.get_or_insert_with(usage::start).clone();
+        let nvidia = adapter.is_some_and(|a| a.vendor == NVIDIA_VENDOR);
+        let u = overlay.usage.get_or_insert_with(|| usage::start(nvidia)).clone();
         u.show();
         // The CPU row reads the machine's counter and the game's processor time, the RAM row
         // the game's working set: each asked for on its own.

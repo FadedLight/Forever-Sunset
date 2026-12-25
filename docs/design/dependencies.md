@@ -118,10 +118,10 @@ has been several parallel jobs with one `ci` result since #1956.) The parity job
 stays in `parity-lab/ci/github-actions.yml`, a template for a self-hosted runner only.
 
 
-## Optional Linux GPU usage (#2249)
+## Optional NVIDIA GPU usage (#2249)
 
 [design, #2249: `engine/nvforever/Cargo.toml`, `perf_overlay/nvml.rs`]
-`nvforever` directly uses `libloading` 0.8.9 on Linux only, reusing the exact version
+`nvforever` directly uses `libloading` 0.8.9 on Linux and Windows, reusing the exact version
 already in `engine/Cargo.lock` through the graphics stack. This avoids another crate
 and hand-written loader bindings. NVML remains optional at run time; no NVIDIA SDK
 or link-time NVIDIA library is required. The library stays loaded through all calls

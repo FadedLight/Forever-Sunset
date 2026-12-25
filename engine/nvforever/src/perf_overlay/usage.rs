@@ -9,7 +9,12 @@
 //!   is missing (Windows' performance counters, PDH).
 //! - The busiest GPU engine's use: `\GPU Engine(*)\Utilization Percentage`; the instances
 //!   of one engine are summed over processes and the busiest engine is the reading, as
-//!   Task Manager does.
+//!   Task Manager does. When the game draws on an NVIDIA card, the driver's own whole-card
+//!   figure instead (NVML, `nvml`): collecting `\GPU Engine(*)` reads an instance for every
+//!   program and engine, and the game's frames waited for it, though on another thread: a
+//!   stutter of about once a second [observed: owner's play 2026-12-11, gone with the GPU
+//!   row off]. One NVML read took 0.02 ms where one collection took 0.2-0.6 ms [observed:
+//!   2026-12-24, RTX 4060 Ti, no game running].
 //! - The game's own CPU use, as cores kept busy (`readings::cores_busy`): its processor
 //!   time (`GetProcessTimes`, `crate::profile::process_cpu_secs`) over the time passed.
 //! - The game's RAM: its working set (`K32GetProcessMemoryInfo`, `WorkingSetSize`): the
@@ -275,13 +280,14 @@ fn cpu_ticks(stat: &str) -> Option<(u64, u64)> {
 }
 
 /// Starts the sampler thread (none where the parts are not read) and returns what it fills
-/// in.
-pub fn start() -> Arc<Shared> {
+/// in. `nvidia`: the game draws on an NVIDIA card (read on Windows only).
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn start(nvidia: bool) -> Arc<Shared> {
     let shared = Arc::new(Shared::new());
     #[cfg(windows)]
     {
         let s = shared.clone();
-        if let Err(e) = std::thread::Builder::new().name("fps-usage".into()).spawn(move || windows::run(&s)) {
+        if let Err(e) = std::thread::Builder::new().name("fps-usage".into()).spawn(move || windows::run(&s, nvidia)) {
             bevy::log::warn!("fps counter: no CPU/GPU usage thread: {e}");
         }
     }
@@ -333,17 +339,22 @@ mod windows {
         PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
     };
 
+    use super::super::nvml::Nvml;
     use super::{busiest_engine, step, Baselines, Shared, Source};
 
     const PERIOD: Duration = Duration::from_secs(1);
 
-    pub fn run(shared: &Shared) {
-        let mut src =
-            Counters { cpu: Counter::open(&["\\Processor Information(_Total)\\% Processor Utility", "\\Processor(_Total)\\% Processor Time"]), gpu: Counter::open(&["\\GPU Engine(*)\\Utilization Percentage"]), start: Instant::now() };
-        if src.cpu.is_none() && src.gpu.is_none() {
+    pub fn run(shared: &Shared, nvidia: bool) {
+        // NVIDIA's figure first: the whole-machine GPU counter is what the frames wait for.
+        let nvml = nvidia.then(Nvml::open).flatten();
+        let gpu = if nvml.is_none() { Counter::open(&["\\GPU Engine(*)\\Utilization Percentage"]) } else { None };
+        let cpu = Counter::open(&["\\Processor Information(_Total)\\% Processor Utility", "\\Processor(_Total)\\% Processor Time"]);
+        let mut src = Counters { cpu, gpu, nvml, start: Instant::now() };
+        if src.cpu.is_none() && src.gpu.is_none() && src.nvml.is_none() {
             bevy::log::warn!("fps counter: no performance counters, CPU/GPU use Not available");
         } else {
-            bevy::log::info!("fps counter: usage counters cpu {} gpu {}", src.cpu.is_some(), src.gpu.is_some());
+            let gpu = if src.nvml.is_some() { "NVML (whole device)".to_string() } else { src.gpu.is_some().to_string() };
+            bevy::log::info!("fps counter: usage counters cpu {} gpu {gpu}", src.cpu.is_some());
         }
         let mut baselines = Baselines::default();
         loop {
@@ -357,6 +368,8 @@ mod windows {
     struct Counters {
         cpu: Option<Counter>,
         gpu: Option<Counter>,
+        /// The driver's own figure, read in place of `gpu` ([`Nvml`]).
+        nvml: Option<Nvml>,
         start: Instant,
     }
 
@@ -366,7 +379,10 @@ mod windows {
         }
 
         fn gpu(&mut self) -> Option<f32> {
-            sample(&mut self.gpu, Counter::busiest)
+            match &self.nvml {
+                Some(n) => n.read(),
+                None => sample(&mut self.gpu, Counter::busiest),
+            }
         }
 
         fn forget(&mut self, cpu: bool, gpu: bool) {
