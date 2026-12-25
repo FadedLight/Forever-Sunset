@@ -402,7 +402,7 @@ thread_local! {
 
 /// The Graphics rows no tier sets, each with its reason [design: #6473]. The Quality row
 /// itself is not a row it sets.
-pub const LEFT_OUT: [(&str, &str); 8] = [
+pub const LEFT_OUT: [(&str, &str); 11] = [
     ("rt-bounce-look", "a look of the bounce light, not a cost"),
     ("tonemap-preset", "a look (tonemapping and grading), not a cost"),
     ("grade", "a look (the image space's grade, Off for comparisons), not a cost"),
@@ -411,6 +411,9 @@ pub const LEFT_OUT: [(&str, &str); 8] = [
     ("foot-ik", "how actors move, not a cost of the picture"),
     ("sky-clock", "whether the sky follows the clock, not a cost"),
     ("texture-streaming", "read once at the start, on by default: it moves video memory to what is on screen, not a cost"),
+    ("bloom-strength", "Nuclear Sunset fork: a look (how strong Bloom is), not a cost"),
+    ("texture-size-limit", "Nuclear Sunset fork: the player's own cap for a card short of memory"),
+    ("gpu-memory", "Nuclear Sunset fork: how much video memory the game may use, which follows the card"),
 ];
 
 /// Row `key`'s place now and the place of choice `name` in the row's order (a list's
