@@ -947,6 +947,14 @@ pub const SHADOW_FILTERS: [(&str, ShadowFilteringMethod); 3] = [
     ("Temporal", ShadowFilteringMethod::Temporal),
 ];
 
+/// The shadow filter the cameras draw with. Temporal turns its samples by a new noise every
+/// frame, which only an anti-aliasing with a history (TAA, or an upscaler that keeps one)
+/// averages out; without one the shadows crawl with grain, so they are drawn Smooth. The
+/// setting itself is kept, for when the history is back.
+fn drawn_shadow_filter(asked: ShadowFilteringMethod, history: bool) -> ShadowFilteringMethod {
+    if asked == ShadowFilteringMethod::Temporal && !history { ShadowFilteringMethod::Gaussian } else { asked }
+}
+
 /// `--msaa`'s samples as a word for the log.
 fn msaa_name(m: Msaa) -> &'static str {
     match m {
@@ -1641,10 +1649,13 @@ fn apply(
             e.remove::<Smaa>();
         }
         // Without the component Bevy filters as Gaussian: vanilla leaves the camera as it was.
-        if g.shadow_filter == ShadowFilteringMethod::Gaussian {
-            e.remove::<ShadowFilteringMethod>();
-        } else {
-            e.insert(g.shadow_filter);
+        match drawn_shadow_filter(g.shadow_filter, taa_on || temporal) {
+            ShadowFilteringMethod::Gaussian => {
+                e.remove::<ShadowFilteringMethod>();
+            }
+            method => {
+                e.insert(method);
+            }
         }
         if g.light_shafts {
             e.insert(LightShafts::default());
@@ -2371,6 +2382,16 @@ mod tests {
         crate::sky::set_shadows(&mut world, true);
         assert!(world.get::<DirectionalLight>(sun).unwrap().shadow_maps_enabled);
         assert!(world.get::<CascadeShadowConfig>(sun).is_some());
+    }
+
+    #[test]
+    fn temporal_shadows_are_drawn_smooth_without_a_history() {
+        use ShadowFilteringMethod::{Gaussian, Hardware2x2, Temporal};
+        assert_eq!(drawn_shadow_filter(Temporal, false), Gaussian);
+        for asked in [Gaussian, Hardware2x2, Temporal] {
+            assert_eq!(drawn_shadow_filter(asked, true), asked);
+        }
+        assert_eq!(drawn_shadow_filter(Hardware2x2, false), Hardware2x2);
     }
 
     #[test]

@@ -1922,8 +1922,8 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - On the page: How the sun's shadow edges are softened: Fast (harder, cheapest), Smooth (as
   vanilla) or Temporal (grainy unless Anti-aliasing is TAA).
 - In full: How the edges of the sun's shadows are softened: Fast (hardware 2x2, harder
-  edges, cheapest), Smooth (as vanilla) or Temporal (soft but grainy unless Anti-aliasing is
-  TAA). Under Physical lighting, Fast also keeps the sun's shadows off the softer
+  edges, cheapest), Smooth (as vanilla) or Temporal (soft, its grain averaged over frames by
+  TAA or an upscaler that keeps a history; without one the shadows are drawn Smooth). Under Physical lighting, Fast also keeps the sun's shadows off the softer
   contact-hardening edges that lighting gives them otherwise.
 - Android launcher play defaults to Smooth and respects saved choices. The Battery
   mobile preset selects Fast. Balanced and Quality select Smooth.

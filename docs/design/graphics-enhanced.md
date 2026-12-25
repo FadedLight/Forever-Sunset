@@ -1079,7 +1079,8 @@ How the sun's shadow maps are sampled at a shadow's edge, Bevy's `ShadowFilterin
 main camera: **Fast** (`Hardware2x2`: one hardware-filtered tap, harder and more stair-stepped
 edges), **Smooth** (`Gaussian`, Bevy's default and what vanilla has always drawn: the camera then
 carries no component at all) or **Temporal** (a rotated 8-tap pattern that changes every frame:
-soft but grainy unless TAA is the anti-aliasing, which it is meant for). Matters only with sun
+soft but grainy unless something averages frames, which it is meant for: without TAA or an
+upscaler with a history the cameras draw Smooth, `drawn_shadow_filter`). Matters only with sun
 shadows on. The names are engineering choices; Bevy's PCSS is not offered (it needs the
 `experimental_pbr_pcss` feature).
 
