@@ -451,19 +451,20 @@ fn preload(
     body: Query<&crate::body_weapons::BodyWeapon, Changed<crate::body_weapons::BodyWeapon>>,
 ) {
     let fx = &mut *fx;
-    let mut models_of = |fx: &mut ShotFx, id: fnv_sim::FormId| {
+    // Prepared on the read pool: read here, a weapon drawn held its frame for about 50 ms
+    // [measured on Nuclear Sunset's load order, 2026-12-11]. A shot before they are ready
+    // loads its own ([`load`]), as one of a weapon never seen does.
+    let mut models_of = |id: fnv_sim::FormId| {
         let Some(p) = combat.forms.projectiles.get(&id) else { return };
-        if let Some(m) = p.muzzle_flash_model.as_deref().filter(|_| p.has("Muzzle Flash")) {
-            load(&mut models, fx, "muzzle flash", m);
-        }
-        if let Some(m) = p.model.as_deref() {
-            load(&mut models, fx, "projectile", m);
+        let flash = p.muzzle_flash_model.as_deref().filter(|_| p.has("Muzzle Flash"));
+        for m in flash.into_iter().chain(p.model.as_deref()) {
+            models.models_ready([(fnv_actor::resolve::mesh_path(m).as_str(), [].as_slice())]);
         }
     };
     for w in drawn.iter().map(|h| h.weapon).chain(body.iter().map(|b| b.weapon)) {
         if fx.actor_weapons_loaded.insert(w) {
             if let Some(p) = combat.forms.chain(w, None).and_then(|c| c.projectile) {
-                models_of(fx, p);
+                models_of(p);
             }
         }
     }
@@ -473,7 +474,7 @@ fn preload(
     }
     *last = now;
     if let Some(p) = now {
-        models_of(fx, p);
+        models_of(p);
     }
 }
 

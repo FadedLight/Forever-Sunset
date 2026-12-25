@@ -30,7 +30,9 @@ use nvf_play::fade::Fading;
 use nvf_play::script::ScriptState;
 use nvf_play::sim::SimState;
 use nvf_play::RefVisual;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::world::WorldData;
 
@@ -52,9 +54,41 @@ pub(crate) struct Swapped {
     generation: u64,
     /// The swaps of `generation`, as last put on ([`Swapping::sync`]).
     applied: std::collections::BTreeMap<fnv_sim::FormId, Vec<(String, String)>>,
+    /// Textures being decoded on the read pool for a swap, each with its finished flag
+    /// ([`Swapped::ready`]).
+    warming: HashMap<String, Arc<AtomicBool>>,
+    /// The references with a swap that waits for its texture: looked at again next frame.
+    waiting: HashSet<fnv_sim::FormId>,
 }
 
 impl Swapped {
+    /// Whether `texture` can be put on now. One whose file was not read yet is decoded on
+    /// the read pool first and its swap lands a few frames later: read on the main thread
+    /// it held a frame for 240 ms [measured on Nuclear Sunset's load order, 2026-12-11].
+    fn ready(&mut self, texture: &str, models: &mut ModelCtx) -> bool {
+        if let Some(done) = self.warming.get(texture) {
+            let done = done.load(Ordering::Acquire);
+            if done {
+                self.warming.remove(texture);
+            }
+            return done;
+        }
+        let path = nvf_assets::texture::resolved_path(texture, |p| models.data.vfs.exists(p));
+        if models.textures.has_or_ahead(&path) {
+            return true;
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let (warmer, path, flag) = (models.texture_warmer(), texture.to_string(), done.clone());
+        nvf_assets::read_pool::read_pool()
+            .spawn(async move {
+                warmer.colour(&path);
+                flag.store(true, Ordering::Release);
+            })
+            .detach();
+        self.warming.insert(texture.to_string(), done);
+        false
+    }
+
     /// The swapped copies held, for the stress census.
     pub(crate) fn share(&self, materials: &Assets<NifMaterial>) -> nvf_assets::release::CacheShare {
         let mut s = nvf_assets::release::CacheShare::default();
@@ -137,17 +171,25 @@ impl Swapping<'_, '_> {
         // in one run].
         let changed = swaps.generation != swapped.generation && swaps.by_ref != swapped.applied;
         swapped.generation = swaps.generation;
-        if !changed
-            && !added
-                .iter()
-                .any(|rv| rv.is_none_or(|r| swaps.by_ref.contains_key(&fnv_sim::FormId(r.0))))
-        {
+        let waited = std::mem::take(&mut swapped.waiting);
+        let all = changed || added.iter().any(|rv| rv.is_none_or(|r| swaps.by_ref.contains_key(&fnv_sim::FormId(r.0))));
+        if !all && waited.is_empty() {
             return;
         }
         if changed {
             swapped.applied.clone_from(&swaps.by_ref);
         }
+        // The drawn meshes of the references with swaps, gathered in one pass (a shape of
+        // the player's own body has no RefVisual: it is the player's, `PlayerShape`).
+        let mut drawn_of: HashMap<fnv_sim::FormId, Vec<_>> = HashMap::new();
+        for item in &*drawn {
+            let of = item.1 .0.map_or(fnv_sim::FormId::PLAYER_REF, |rv| fnv_sim::FormId(rv.0));
+            if swaps.by_ref.contains_key(&of) && (all || waited.contains(&of)) {
+                drawn_of.entry(of).or_default().push(item);
+            }
+        }
         for (&r, list) in &swaps.by_ref {
+            let Some(meshes) = drawn_of.get(&r) else { continue };
             let model = sim
                 .base_of(r.0)
                 .and_then(|b| fnv_world::placed::base_object(world.lo, world.schema, b.0))
@@ -161,13 +203,8 @@ impl Swapping<'_, '_> {
                     .filter(|s| s.name.as_deref().is_some_and(|n| same_shape(n, shape)))
                     .map(|s| s.material.id())
                     .collect();
-                for (e, (rv, _), mat, blend, name, fading, drawing, holed, projected) in &*drawn {
+                for &(e, _, mat, blend, name, fading, drawing, holed, projected) in meshes {
                     let Some(mat) = nvf_assets::nif_surface_blend::source_material(mat, blend) else { continue };
-                    // A shape of the player's own body has no RefVisual: it is the
-                    // player's (`PlayerShape`).
-                    if rv.map_or(fnv_sim::FormId::PLAYER_REF.0, |rv| rv.0) != r.0 {
-                        continue;
-                    }
                     // A mesh drawn see-through wears `Fading`'s single copy: the swap goes
                     // to its own persistent material beneath `Fading`, any cloak override,
                     // an effect shader's holed copy and an extra camera's projected copy,
@@ -182,6 +219,10 @@ impl Swapping<'_, '_> {
                     let copy = match swapped.made.get(&key) {
                         Some(h) => h.clone(),
                         None => {
+                            if !swapped.ready(texture, models) {
+                                swapped.waiting.insert(r);
+                                continue;
+                            }
                             let a = &mut *models;
                             let Some(image) = a.textures.get(texture, true, &a.data, &mut a.images, a.formats.as_deref()) else {
                                 warn!("SwapTexture: {texture} not found (reference {:08X}, shape {shape})", r.0);
@@ -225,6 +266,8 @@ mod tests {
     struct Alphas(std::collections::BTreeMap<FormId, f32>);
 
     const TEXTURE: &str = "textures\\synthetic-fade-swap.dds";
+    /// A texture file of the fixture that nothing has read yet.
+    const ON_DISK: &str = "textures\\on-disk.dds";
     /// An unknown reference is present, so a fade in runs for it (nvf_play fade.rs `start`).
     const REFERENCE: u32 = 0xFF00_0001;
 
@@ -250,7 +293,20 @@ mod tests {
     }
 
     fn overlap_app_ordered(order: AlphaOrder) -> (App, impl Sized, Entity, Handle<NifMaterial>) {
-        let (mut app, _files) = crate::outfits::tests::asset_fixture();
+        // [documented: engine/nvf-assets/src/texture.rs tests::dds] A synthetic
+        // one-block DDS offered to the normal texture loader, no game files; the same one
+        // as a file the loader has not read.
+        let texture = TEXTURE;
+        let mut dds = vec![0u8; 136];
+        dds[..4].copy_from_slice(b"DDS ");
+        for (at, value) in [(4, 124u32), (8, 0x1007), (12, 4), (16, 4), (28, 1), (76, 32), (80, 4), (108, 0x1000)] {
+            dds[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        dds[84..88].copy_from_slice(b"DXT1");
+        let (mut app, _files) = crate::outfits::tests::asset_fixture_with(|dir| {
+            std::fs::create_dir_all(dir.join("textures")).unwrap();
+            std::fs::write(dir.join(ON_DISK.replace('\\', "/")), &dds).unwrap();
+        });
         let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
         let refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
         app.insert_resource(nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) })
@@ -268,15 +324,6 @@ mod tests {
             AlphaOrder::AfterFade => app.add_systems(Update, alpha_sync.after(nvf_play::PlaySet::Sync)),
             AlphaOrder::AfterFadeUnapplied => app.add_systems(Update, alpha_sync.after_ignore_deferred(nvf_play::PlaySet::Sync)),
         };
-        // [documented: engine/nvf-assets/src/texture.rs tests::dds] A synthetic
-        // one-block DDS offered to the normal texture loader, no game files.
-        let texture = TEXTURE;
-        let mut dds = vec![0u8; 136];
-        dds[..4].copy_from_slice(b"DDS ");
-        for (at, value) in [(4, 124u32), (8, 0x1007), (12, 4), (16, 4), (28, 1), (76, 32), (80, 4), (108, 0x1000)] {
-            dds[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        dds[84..88].copy_from_slice(b"DXT1");
         app.world_mut().resource_mut::<nvf_assets::TextureCache>().offer(texture.into(), dds, 0.0);
         // An unknown reference is present, so a fade in runs for it (nvf_play fade.rs `start`).
         let reference = REFERENCE;
@@ -671,6 +718,35 @@ mod tests {
         set(&mut app, "othershape", &[TEXTURE]);
         app.update();
         assert_ne!(worn(&app), clip_copy, "a frame that ends with other swaps puts them on");
+    }
+
+    /// A texture whose file was not read yet is decoded away from the main thread: the shape
+    /// keeps its material until then, and gets the swap with no further call of a script. A
+    /// file that is not there leaves the shape alone and is not asked for again.
+    #[test]
+    fn a_swap_waits_for_its_texture_without_holding_the_frame() {
+        let (mut app, _files, e, own) = overlap_app();
+        let worn = |app: &App| app.world().get::<MeshMaterial3d<NifMaterial>>(e).unwrap().0.clone();
+        let ask = |app: &mut App, texture: &str| assert!(app.world_mut().resource_mut::<Swaps>().0.follow_host(FormId(REFERENCE), "testshape".into(), texture.into()));
+        let settle = |app: &mut App| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !app.world().resource::<super::Swapped>().waiting.is_empty() {
+                assert!(std::time::Instant::now() < end, "the texture never came");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                app.update();
+            }
+        };
+        ask(&mut app, "textures\\not-there.dds");
+        app.update();
+        settle(&mut app);
+        assert_eq!(worn(&app), own, "no such file");
+        ask(&mut app, ON_DISK);
+        app.update();
+        assert_eq!(worn(&app), own, "not read in the frame that asks");
+        settle(&mut app);
+        assert_ne!(worn(&app), own, "put on once it is decoded");
+        assert!(app.world().resource::<Assets<NifMaterial>>().get(&worn(&app)).unwrap().base.base_color_texture.is_some());
+        assert!(app.world().resource::<super::Swapped>().warming.is_empty());
     }
 
     #[test]
