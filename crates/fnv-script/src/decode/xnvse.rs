@@ -14,8 +14,13 @@
 //!   [observed: §1 "The u16 after `01` counts the bytes that follow including itself";
 //!   hypothesis: `01` is the argument count, so a block of N arguments repeats the
 //!   length + expression N times];
-//! - the postfix tokens `V` `B` `R` `S` `X` `F` and the one-byte operators of §3
-//!   [observed]; an operator byte the note does not list is an error, never a guess;
+//! - `Call` 0x1545: the callee's block, then a second block of its arguments [observed:
+//!   §10];
+//! - a base-game call whose parameters are all expressions: `FF FF`, then an argument
+//!   block [observed: §10];
+//! - the postfix tokens `V` `B` `I` `L` `Z` `R` `G` `S` `X` `x` `F` and the one-byte
+//!   operators of §3 and §10 [observed]; an operator byte the note does not list is an
+//!   error, never a guess;
 //! - `Begin Function {…}` (event 0x000D) with its parameter bytes `01`, count, then per
 //!   parameter u16 variable index + type byte, then `00` [observed: §4, `{a, b}` and
 //!   `{ }`; hypothesis: the reading of the bytes as count and entries];
@@ -40,6 +45,8 @@ pub mod op {
     pub const FOREACH: u16 = 0x153D;
     pub const CONTINUE: u16 = 0x153E;
     pub const BREAK: u16 = 0x153F;
+    /// `Call`: the one call written as two argument blocks [observed: §10].
+    pub const CALL: u16 = 0x1545;
     /// Emitted after `Begin _GameMode` / before its `End` [observed: case 23].
     pub const OVERRIDE_BEGIN: u16 = 0x154D;
     pub const OVERRIDE_END: u16 = 0x154E;
@@ -56,7 +63,8 @@ fn err<T>(at: usize, why: impl Into<String>) -> Result<T, XErr> {
     Err(XErr { at, why: why.into() })
 }
 
-/// What an operator byte does [observed: ext-bytecode.md §3, the case after each].
+/// What an operator byte does [observed: ext-bytecode.md §3, the case after each, and
+/// §10, the operators of released plugins].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum XOperator {
     Assign(XAssign),
@@ -64,18 +72,36 @@ pub enum XOperator {
     Unary(XUnary),
     /// `<-`, only as the last token of a `foreach` head.
     Arrow,
+    /// `->`: a map's element, its key a string literal.
+    Member,
+    /// `.`: the call on its right runs on the value on its left.
+    Dot,
 }
 
-/// The operator a byte stands for, when ext-bytecode.md §3 records it.
+/// The operator a byte stands for, when ext-bytecode.md §3 or §10 records it.
 pub fn operator(b: u8) -> Option<XOperator> {
     use XOperator::*;
     Some(match b {
         0x00 => Assign(XAssign::Set),   // case 01
         0x01 => Binary(XOp::Or),        // case 21
         0x02 => Binary(XOp::And),       // case 21
+        0x03 => Binary(XOp::Slice),     // §10
+        0x04 => Binary(XOp::Eq),        // §10
+        0x05 => Binary(XOp::Ne),        // §10
         0x06 => Binary(XOp::Gt),        // case 08
         0x07 => Binary(XOp::Lt),        // case 07
+        0x08 => Binary(XOp::Ge),        // §10
+        0x09 => Binary(XOp::Le),        // §10
+        0x0B => Binary(XOp::BitAnd),    // §10
+        0x0C => Binary(XOp::Shl),       // §10
+        0x0D => Binary(XOp::Shr),       // §10
         0x0E => Binary(XOp::Add),       // cases 15, 20
+        0x0F => Binary(XOp::Sub),       // §10
+        0x10 => Binary(XOp::Mul),       // §10
+        0x11 => Binary(XOp::Div),       // §10
+        0x12 => Binary(XOp::Mod),       // §10
+        0x13 => Binary(XOp::Pow),       // §10
+        0x14 => Unary(XUnary::Neg),     // §10
         0x15 => Unary(XUnary::Not),     // case 06
         0x18 => Binary(XOp::Subscript), // cases 10, 13
         0x1A => Arrow,                  // cases 10, 11
@@ -84,16 +110,29 @@ pub fn operator(b: u8) -> Option<XOperator> {
         0x1D => Assign(XAssign::Mul),   // case 04
         0x1E => Assign(XAssign::Div),   // case 04
         0x20 => Assign(XAssign::Sub),   // cases 04, 05
+        0x21 => Unary(XUnary::Numericize), // §10
+        0x22 => Unary(XUnary::Unbox),   // §10
+        0x23 => Member,                 // §10
+        0x24 => Binary(XOp::Pair),      // §10
+        0x28 => Dot,                    // §10
+        0x29 => Assign(XAssign::BitOr), // §10
+        0x2A => Assign(XAssign::BitAnd), // §10
         _ => return None,
     })
 }
 
-/// The operand tags of §3.
+/// The operand tags of §3 and §10.
 const T_VAR: u8 = b'V';
 const T_BYTE: u8 = b'B';
+const T_U16: u8 = b'I';
+const T_U32: u8 = b'L';
+const T_F64: u8 = b'Z';
 const T_REF: u8 = b'R';
+const T_GLOBAL: u8 = b'G';
 const T_STR: u8 = b'S';
 const T_CALL: u8 = b'X';
+/// A call on the value under it, which the `.` operator after it joins.
+const T_DOT_CALL: u8 = b'x';
 const T_LAMBDA: u8 = b'F';
 
 /// A parsed expression: a value, or a `foreach` head (`var <- source`).
@@ -141,19 +180,40 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
                 let ty = r.u8().ok_or_else(|| short(&r))?;
                 let on = r.u16().ok_or_else(|| short(&r))?;
                 let index = r.u16().ok_or_else(|| short(&r))?;
-                if on != 0 {
-                    // The note saw this word as 0 only; what else it can hold is unknown.
-                    return err(at, format!("variable token with 0x{on:04X} in its second field (only 0 is recorded)"));
+                if ty > 4 {
+                    return err(at, format!("variable token of type {ty} (0-4 are recorded)"));
                 }
-                if !(1..=4).contains(&ty) {
-                    return err(at, format!("variable token of type {ty} (1-4 are recorded)"));
-                }
-                let var = VarRef { on: None, var: VarSlot::Local { index, letter: c.letter(index) } };
+                // The second field is the reference whose script holds the variable
+                // (`Quest.var`), 0 for the script's own [observed: §10]. Another script's
+                // variable list is not at hand, so the token's type gives the letter.
+                let (on, letter) = match on {
+                    0 => (None, c.letter(index)),
+                    r => (Some(RefIndex(r)), if ty == 1 { VarLetter::Short } else { VarLetter::Float }),
+                };
+                let var = VarRef { on, var: VarSlot::Local { index, letter } };
                 stack.push(XExpr::Var { var, form: ty == 4 });
             }
             T_BYTE => {
                 let v = r.u8().ok_or_else(|| short(&r))?;
                 stack.push(XExpr::Num { value: f64::from(v), text: v.to_string() });
+            }
+            T_U16 => {
+                let v = r.u16().ok_or_else(|| short(&r))?;
+                stack.push(XExpr::Num { value: f64::from(v), text: v.to_string() });
+            }
+            T_U32 => {
+                let v = r.u32().ok_or_else(|| short(&r))?;
+                stack.push(XExpr::Num { value: f64::from(v), text: v.to_string() });
+            }
+            T_F64 => {
+                let b = r.take(8).and_then(|b| <[u8; 8]>::try_from(b).ok()).ok_or_else(|| short(&r))?;
+                let v = f64::from_le_bytes(b);
+                stack.push(XExpr::Num { value: v, text: v.to_string() });
+            }
+            T_GLOBAL => {
+                let idx = r.u16().ok_or_else(|| short(&r))?;
+                let var = VarRef { on: None, var: VarSlot::Global { global: RefIndex(idx) } };
+                stack.push(XExpr::Var { var, form: false });
             }
             T_REF => {
                 let idx = r.u16().ok_or_else(|| short(&r))?;
@@ -164,12 +224,19 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
                 let s = r.take(n as usize).ok_or_else(|| short(&r))?;
                 stack.push(XExpr::Str { s: fnv_util::text::decode(s) });
             }
-            T_CALL => {
+            T_CALL | T_DOT_CALL => {
                 let on = r.u16().ok_or_else(|| short(&r))?;
                 let opcode = r.u16().ok_or_else(|| short(&r))?;
                 let n = r.u16().ok_or_else(|| short(&r))?;
+                // The length counts itself, as an argument's does [observed: §10].
+                let Some(n) = (n as usize).checked_sub(2) else {
+                    return err(at, format!("call length {n} shorter than its own field"));
+                };
                 let start = base + r.i;
-                let blob = r.take(n as usize).ok_or_else(|| short(&r))?;
+                let blob = r.take(n).ok_or_else(|| short(&r))?;
+                if t == T_DOT_CALL && (on != 0 || r.peek().and_then(operator) != Some(XOperator::Dot)) {
+                    return err(at, "call on a value without its `.`");
+                }
                 let on = (on != 0).then(|| Box::new(XExpr::Ref { r: RefIndex(on) }));
                 let call = inner_call(c, on, opcode, blob, start)?;
                 stack.push(call);
@@ -193,6 +260,16 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
                     let Some(e) = stack.pop() else { return err(at, "unary operator with no operand") };
                     stack.push(XExpr::Unary { op, e: Box::new(e) });
                 }
+                Some(XOperator::Member) => match pop2(&mut stack, at, "`->`")? {
+                    (l, XExpr::Str { s }) => stack.push(XExpr::Member { l: Box::new(l), key: s }),
+                    _ => return err(at, "`->` with a key that is not a string"),
+                },
+                Some(XOperator::Dot) => match pop2(&mut stack, at, "`.`")? {
+                    (l, XExpr::Call { call: XCall { on: None, func, args } }) => {
+                        stack.push(XExpr::Call { call: XCall { on: Some(Box::new(l)), func, args } });
+                    }
+                    _ => return err(at, "`.` without a call on its right"),
+                },
                 Some(XOperator::Arrow) => {
                     if !arrow_ok || r.left() > 0 {
                         return err(at, "`<-` outside the end of a foreach head");
@@ -218,6 +295,32 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
 /// expression. Must use `b` exactly.
 fn args_block(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<Vec<Parsed>, XErr> {
     let mut r = Rd::new(b);
+    let out = one_block(c, &mut r, base, arrow_ok)?;
+    if r.left() > 0 {
+        return err(base + r.i, format!("{} byte(s) after {} argument(s)", r.left(), out.len()));
+    }
+    Ok(out)
+}
+
+/// `Call`'s parameters: a block holding the callee, then a block of the arguments it is
+/// given [observed: §10]. Must use `b` exactly.
+fn callee_and_args(c: &mut Ctx<'_>, b: &[u8], base: usize) -> Result<Vec<XExpr>, XErr> {
+    let mut r = Rd::new(b);
+    let mut out = one_block(c, &mut r, base, false)?;
+    if out.len() != 1 {
+        return err(base, format!("Call with {} callees", out.len()));
+    }
+    if r.left() > 0 {
+        out.extend(one_block(c, &mut r, base, false)?);
+    }
+    if r.left() > 0 {
+        return err(base + r.i, format!("{} byte(s) after a Call's arguments", r.left()));
+    }
+    plain(out, base)
+}
+
+/// One argument block from where `r` stands.
+fn one_block(c: &mut Ctx<'_>, r: &mut Rd<'_>, base: usize, arrow_ok: bool) -> Result<Vec<Parsed>, XErr> {
     let Some(count) = r.u8() else { return err(base, "empty argument block") };
     let mut out = Vec::with_capacity(count as usize);
     for k in 0..count {
@@ -229,9 +332,6 @@ fn args_block(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
         let start = base + r.i;
         let Some(e) = r.take(len as usize - 2) else { return err(at, format!("argument {} runs past the block", k + 1)) };
         out.push(expression(c, e, start, arrow_ok)?);
-    }
-    if r.left() > 0 {
-        return err(base + r.i, format!("{} byte(s) after {count} argument(s)", r.left()));
     }
     Ok(out)
 }
@@ -316,6 +416,13 @@ fn mixed_args(c: &mut Ctx<'_>, opcode: u16, b: &[u8], base: usize) -> Result<Vec
 fn call_args(c: &mut Ctx<'_>, opcode: u16, b: &[u8], base: usize) -> Result<Vec<XExpr>, XErr> {
     if b.is_empty() {
         return Ok(Vec::new());
+    }
+    if opcode == op::CALL {
+        return callee_and_args(c, b, base);
+    }
+    // Every parameter an expression: `FF FF` where the count would be, then a block.
+    if let Some(rest) = b.strip_prefix(&[0xFF, 0xFF]) {
+        return args_block(c, rest, base + 2, false).and_then(|p| plain(p, base + 2));
     }
     let classic_first = c.table.get(opcode).is_some();
     if classic_first {

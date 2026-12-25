@@ -48,7 +48,7 @@ fn x(on: u16, opcode: u16, params: &[u8]) -> Vec<u8> {
     let mut b = vec![b'X'];
     b.extend(u16le(on));
     b.extend(u16le(opcode));
-    b.extend(u16le(params.len() as u16));
+    b.extend(u16le(params.len() as u16 + 2)); // the length counts itself (§10)
     b.extend(params);
     b
 }
@@ -323,14 +323,14 @@ fn compiler_override_markers_do_nothing() {
 
 #[test]
 fn an_unrecorded_operator_keeps_the_statement_raw_and_says_why() {
-    // 0x0F is not in the note's table (it may be `-`, but nothing recorded says so).
-    let e = cat(&[&v(1, 1), &v(1, 2), &byte(1), &[0x0F, 0x00]]);
+    // 0x0A is not in the note's tables (it may be `|`, but nothing recorded says so).
+    let e = cat(&[&v(1, 1), &v(1, 2), &byte(1), &[0x0A, 0x00]]);
     let a = args(&[&e]);
     let (p, r) = run(&gamemode(&stmt(0x1539, &a)));
     assert_eq!(r.raw_statements, 1);
     assert!(matches!(&p.blocks[0].body[..], [Stmt::Raw { opcode: 0x1539, .. }]));
     let i = r.issues.iter().find(|i| i.kind == "nvse_unread").expect("a reason");
-    assert!(i.detail.contains("0x0F"), "{}", i.detail);
+    assert!(i.detail.contains("0x0A"), "{}", i.detail);
 }
 
 #[test]
@@ -351,11 +351,133 @@ fn a_let_without_an_assignment_is_refused() {
 
 #[test]
 fn every_recorded_operator_byte_has_one_meaning_and_operands_are_not_operators() {
-    for b in *b"VBRSXF" {
+    for b in *b"VBILZRGSXxF" {
         assert!(xnvse::operator(b).is_none(), "{}", b as char);
     }
     let known: Vec<u8> = (0..=255u8).filter(|&b| xnvse::operator(b).is_some()).collect();
-    assert_eq!(known, vec![0x00, 0x01, 0x02, 0x06, 0x07, 0x0E, 0x15, 0x18, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x20]);
+    let mut want: Vec<u8> = (0x00..=0x09).chain(0x0B..=0x15).chain([0x18]).chain(0x1A..=0x1E).chain(0x20..=0x24).collect();
+    want.extend([0x28, 0x29, 0x2A]);
+    assert_eq!(known, want);
+}
+
+// ------------------------------------------------ §10: the forms of released plugins
+
+/// `let iA := <e>` as bytes, read back: the value.
+fn value_of(e: &[u8]) -> XExpr {
+    let b = body(&gamemode(&stmt(0x1539, &args(&[&cat(&[&v(1, 1), e, &[0x00]])]))));
+    match &b[..] {
+        [Stmt::Let { expr: XExpr::Assign { op: XAssign::Set, value, .. } }] => (**value).clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A variable of another script: `V`, type, u16 reference, u16 index.
+fn on_ref(ty: u8, r: u16, index: u16) -> Vec<u8> {
+    cat(&[&[b'V', ty], &u16le(r), &u16le(index)])
+}
+
+#[test]
+fn a_variable_token_names_the_script_that_holds_it() {
+    // `let Quest.i := Quest.i + 1`, the quest reference 1 and its variable 27.
+    let e = cat(&[&on_ref(1, 1, 27), &on_ref(1, 1, 27), &byte(1), &[0x0E, 0x00]]);
+    let b = body(&gamemode(&stmt(0x1539, &args(&[&e]))));
+    let there = XExpr::Var { var: VarRef { on: Some(RefIndex(1)), var: VarSlot::Local { index: 27, letter: VarLetter::Short } }, form: false };
+    assert_eq!(b, vec![Stmt::Let { expr: assign(XAssign::Set, there.clone(), bin(XOp::Add, there, num(1))) }]);
+    // A float (type 0) of another script, and one of this script.
+    let f = XExpr::Var { var: VarRef { on: Some(RefIndex(1)), var: VarSlot::Local { index: 5, letter: VarLetter::Float } }, form: false };
+    assert_eq!(value_of(&on_ref(0, 1, 5)), f);
+    assert_eq!(value_of(&v(0, 3)), var(3));
+}
+
+#[test]
+fn a_type_past_the_recorded_ones_is_refused() {
+    let (_, r) = run(&gamemode(&stmt(0x1539, &args(&[&cat(&[&v(5, 1), &byte(1), &[0x00]])]))));
+    assert_eq!(r.raw_statements, 1);
+}
+
+#[test]
+fn number_and_global_tokens() {
+    let n = |value: f64, text: &str| XExpr::Num { value, text: text.into() };
+    assert_eq!(value_of(&[b'I', 0x2C, 0x01]), n(300.0, "300"));
+    assert_eq!(value_of(&[b'L', 0x70, 0x11, 0x01, 0x00]), n(70000.0, "70000"));
+    assert_eq!(value_of(&cat(&[b"Z", &0.5f64.to_le_bytes()])), n(0.5, "0.5"));
+    let global = XExpr::Var { var: VarRef { on: None, var: VarSlot::Global { global: RefIndex(1) } }, form: false };
+    assert_eq!(value_of(&[b'G', 1, 0]), global);
+}
+
+#[test]
+fn the_operators_of_released_plugins() {
+    let two = [
+        (0x04, XOp::Eq),
+        (0x05, XOp::Ne),
+        (0x08, XOp::Ge),
+        (0x09, XOp::Le),
+        (0x0B, XOp::BitAnd),
+        (0x0C, XOp::Shl),
+        (0x0D, XOp::Shr),
+        (0x0F, XOp::Sub),
+        (0x10, XOp::Mul),
+        (0x11, XOp::Div),
+        (0x12, XOp::Mod),
+        (0x13, XOp::Pow),
+        (0x24, XOp::Pair),
+    ];
+    for (code, op) in two {
+        assert_eq!(value_of(&cat(&[&v(1, 2), &byte(3), &[code]])), bin(op, var(2), num(3)), "0x{code:02X}");
+    }
+    for (code, op) in [(0x14, XUnary::Neg), (0x21, XUnary::Numericize), (0x22, XUnary::Unbox)] {
+        assert_eq!(value_of(&cat(&[&v(1, 2), &[code]])), XExpr::Unary { op, e: Box::new(var(2)) }, "0x{code:02X}");
+    }
+    // `iA[1:4]`: the range is the subscript's right side.
+    let range = cat(&[&v(1, 2), &byte(1), &byte(4), &[0x03, 0x18]]);
+    assert_eq!(value_of(&range), bin(XOp::Subscript, var(2), bin(XOp::Slice, num(1), num(4))));
+    // `rRef->key`: the key is a string token, and nothing else.
+    let member = cat(&[&v(4, 4), &s("key"), &[0x23]]);
+    assert_eq!(value_of(&member), XExpr::Member { l: Box::new(refvar(4)), key: "key".into() });
+    let bad = cat(&[&v(1, 1), &v(4, 4), &byte(1), &[0x23, 0x00]]);
+    assert_eq!(run(&gamemode(&stmt(0x1539, &args(&[&bad])))).1.raw_statements, 1);
+    for (code, op) in [(0x29, XAssign::BitOr), (0x2A, XAssign::BitAnd)] {
+        let b = body(&gamemode(&stmt(0x1539, &args(&[&cat(&[&v(1, 1), &byte(10), &[code]])]))));
+        assert_eq!(b, vec![Stmt::Let { expr: assign(op, var(1), num(10)) }], "0x{code:02X}");
+    }
+}
+
+#[test]
+fn a_call_on_a_value_takes_the_value_as_its_reference() {
+    // `(*rRef).GetActorValue Health`: V 22, then the lower case call token and its `.`.
+    let getav = |on: Option<Box<XExpr>>| XExpr::Call { call: XCall { on, func: FuncId::Opcode(0x100E), args: vec![XExpr::Enum { code: 0x10 }] } };
+    let mut call = x(0, 0x100E, &cat(&[&u16le(1), &u16le(0x10)]));
+    call[0] = b'x';
+    let holder = XExpr::Unary { op: XUnary::Unbox, e: Box::new(refvar(4)) };
+    assert_eq!(value_of(&cat(&[&v(4, 4), &[0x22], &call, &[0x28]])), getav(Some(Box::new(holder))));
+    // Without its `.` the statement is refused, not run on nothing.
+    let e = cat(&[&v(1, 1), &call, &[0x00]]);
+    assert_eq!(run(&gamemode(&stmt(0x1539, &args(&[&e])))).1.raw_statements, 1);
+}
+
+#[test]
+fn call_has_a_block_for_the_callee_and_one_for_its_arguments() {
+    let t = table();
+    let func = match t.get(0x1545) {
+        Some(_) => FuncId::Opcode(0x1545),
+        None => FuncId::Name(t.ext_name(0x1545).expect("Call is catalogued").to_string()),
+    };
+    let udf = XExpr::Ref { r: RefIndex(1) };
+    let call = |args: Vec<XExpr>| XExpr::Call { call: XCall { on: None, func: func.clone(), args } };
+    let callee = args(&[&[b'R', 1, 0]]);
+    let none = cat(&[&callee, &[0]]);
+    assert_eq!(body(&gamemode(&stmt(0x1545, &none))), vec![Stmt::Eval { expr: call(vec![udf.clone()]) }]);
+    let two = cat(&[&callee, &args(&[&v(1, 1), &byte(2)])]);
+    assert_eq!(body(&gamemode(&stmt(0x1545, &two))), vec![Stmt::Eval { expr: call(vec![udf.clone(), var(1), num(2)]) }]);
+    assert_eq!(value_of(&x(0, 0x1545, &two)), call(vec![udf, var(1), num(2)]));
+}
+
+#[test]
+fn a_base_game_call_can_have_a_block_in_place_of_its_parameters() {
+    // `GetActorValue <expression>`: FF FF where the parameter count would be.
+    let p = cat(&[&[0xFF, 0xFF], &args(&[&v(1, 2)])]);
+    let want = XExpr::Call { call: XCall { on: None, func: FuncId::Opcode(0x100E), args: vec![var(2)] } };
+    assert_eq!(value_of(&x(0, 0x100E, &p)), want);
 }
 
 // ------------------------------------------------------------------ round trip

@@ -177,11 +177,8 @@ or full-mod execution result.
 
 ## 8. Open
 
-Float literals (`B` only covers small integers here); the meaning of the `01` prefix and
-of `while`'s jump; other operators (`-`, `*`, `/`, `%`, `^`, `==`, `!=`, `<=`, `>=`, bit
-operators, `::`, `->`, `#`, unary `-`, box/unbox); more user-function parameter lists.
-The expression probes' compiled scripts in the same plugin cover most of these and can be
-read the same way.
+The meaning of `while`'s jump; the operators no plugin of §10 uses (`|`, `^=`, `%=`, box,
+`~`), whose bytes stay unread.
 
 ## Classic extender calls in compiled fallback units
 
@@ -222,16 +219,16 @@ policy. An unresolved remote assignment in the source remains a compile error.
 [design] The decoder turns the forms above into NVForever's own extended statements
 (`Let`, `Eval`, `While`, `ForEach`, `Break`, `Continue`, a Function block) and
 `XExpr` trees, the same trees NVForever's compiler makes of the same source. It reads
-only what §1-§5 record:
+only what §1-§5 and §10 record:
 
 - the statements of §1 (0x154D/0x154E as statements that do nothing);
 - an argument block as a count byte, then per argument a u16 length counting itself and
-  a postfix expression [hypothesis: `01` is that count, §1];
-- the tokens `V` `B` `R` `S` `X` `F` and the operator bytes of §3; a `V` token's second
-  field is read only as 0 [observed]; its type byte 4 marks a `ref`;
+  a postfix expression [observed: §10]; `Call` as two such blocks (§10);
+- the tokens and operator bytes of §3 and §10; a `V` token's second field is the
+  reference whose script holds the variable; its type byte 4 marks a `ref`;
 - a call token's parameters as an argument block, a classic block, or a classic block
-  whose parameters can be `FF FF` + u16 length (counting itself [hypothesis]) + an
-  expression (§5); each reading must use the bytes exactly, and functions of the
+  whose parameters can be `FF FF` + u16 length (counting itself [observed: §10]) + an
+  expression (§5), or `FF FF` + an argument block (§10); each reading must use the bytes exactly, and functions of the
   base game's table try the classic forms first;
 - `Begin Function` (event 0x000D) parameters as `01`, count, per parameter u16 index and
   type byte, `00` [hypothesis: the reading of §4's two observed shapes], made a
@@ -267,3 +264,51 @@ When a shipped `Begin Function` unit fails source compilation (for example on a
 two-line `SetUIString` literal rejected under `script-compiler.md` §1, #8236), its
 retained `SCDA` bytecode decodes and executes its `SetUIFloat`/`SetUIString` calls
 with the compiled string bytes (including embedded line breaks) intact.
+
+## 10. The forms of released plugins
+
+[observed: Python TES4 `GRUP`/`SCPT` scanner over the 11,894 `SCPT` records of one
+Nuclear Sunset profile's active mods, 2026-12-24: the records' own `SCDA`, `SLSD`, `SCRO`
+and `SCTX` subrecords only; no third-party DLL, PDB or source consulted] The layouts below
+read every one of the 26,348 `let`, `while`, `foreach`, `Print`, `Call` and
+`SetFunctionValue` statements there and all 3,873 `eval` conditions to their last byte.
+
+More tokens (§3's other tokens as they stand there):
+
+| Byte | Token | Layout |
+|---|---|---|
+| 0x56 `V` | variable | type byte, u16 reference index (0: this script's own), u16 variable index |
+| 0x49 `I` | integer literal | u16 |
+| 0x4C `L` | integer literal | u32 |
+| 0x5A `Z` | number literal | f64 |
+| 0x47 `G` | global | u16 reference index |
+| 0x58 `X` | call | as §3, its last u16 counting itself: a call without parameters has 2 |
+| 0x78 `x` | call on a value | as `X` with reference 0, always followed by the `.` operator |
+
+- `Quest.iVar + 1` is `V 01 0003 001B  B 01  0E`: reference 3 is the quest and 27 its
+  variable's index. A variable token's type **0 is a float**.
+- Literals are never negative: `-1` is `B 01 14`. All three integer forms hold values
+  that read as unsigned (`I` up to 65,535; no `L` there has its top bit set).
+
+Operators, each matched to its symbol by the source lines of the scripts that use it:
+
+| Byte | Operator | Byte | Operator | Byte | Operator |
+|---|---|---|---|---|---|
+| 03 | `:` in `s[a:b]` | 0C | `<<` | 14 | unary `-` |
+| 04 | `==` | 0D | `>>` | 21 | `#` |
+| 05 | `!=` | 0F | `-` | 22 | unary `*` |
+| 08 | `>=` | 10 | `*` | 23 | `->` (the key an `S` token) |
+| 09 | `<=` | 11 | `/` | 24 | `::` |
+| 0B | `&` | 12 | `%` | 28 | `.` |
+|  |  | 13 | `^` | 29, 2A | `\|=`, `&=` |
+
+`%`, `^`, `&=` and `->` rest on one to three scripts each; the others on five or more,
+`|=` on three.
+
+Call layouts:
+
+- **`Call` (0x1545) has two blocks**: `01`, the callee; then a count and its arguments, the
+  count written even when it is 0 (`01 05 00 52 09 00 00`). No other call there does.
+- §5's inline expression counts its own length field: `FF FF 08 00` and six bytes.
+- A call of any kind whose parameters are all expressions can hold `FF FF` in place of the
+  parameter count, then an argument block (30 calls: `FF FF 01 08 00 56 …`).
