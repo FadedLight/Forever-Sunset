@@ -70,7 +70,8 @@ impl Plugin for MotionCheckPlugin {
                     .after(crate::ssao::ao_before_fsr)
                     .before(crate::dlss::dlss_pass)
                     .before(crate::fsr::fsr_pass)
-                    .before(crate::upscaler::sgsr2::sgsr2_pass),
+                    .before(crate::upscaler::sgsr2::sgsr2_pass)
+                    .before(crate::upscaler::scale::scale_pass),
             )
             .add_systems(
                 Core3d,
