@@ -1238,6 +1238,139 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// A release with its game in `Game` ([`GAME_DIR`]), as package.ps1 lays it out.
+    fn fixture_apart(dir: &Path, version: &str) {
+        put(&dir.join(app_exe()), &format!("app {version}"));
+        for h in helpers() {
+            put(&dir.join(&h), &format!("helper {h} {version}"));
+        }
+        for p in programs() {
+            put(&dir.join(GAME_DIR).join(&p), &format!("{p} {version}"));
+        }
+        put(&dir.join(GAME_DIR).join("schemas").join("a.toml"), &format!("a {version}"));
+        put(&dir.join("Docs").join("LICENSE"), "licence");
+        put(&dir.join("Read me first.txt"), &format!("read {version}"));
+    }
+
+    /// 2026.12.13 as a player unpacked it and used it: everything beside the launcher.
+    fn fixture_flat(dir: &Path) {
+        fixture_install(dir, "2026.12.13");
+        put(&dir.join(&programs()[2]), "fnvtool 2026.12.13");
+        for f in ["lang/en.toml", "docs/nuclear-sunset/notes.md", "nvforever.cmd", "START-HERE.txt", "README.md"] {
+            put(&dir.join(f), "old");
+        }
+        put(&dir.join(PLAY_FILE), "the player's own profile");
+        put(&dir.join("dlss").join("a.dll"), "downloaded");
+    }
+
+    fn ready_from(payload: &Path, version: &str) -> Ready {
+        Ready { version: version.into(), payload: payload.to_path_buf(), files: list_files(payload).unwrap(), staging: payload.with_file_name("staging") }
+    }
+
+    fn top(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    /// What the launcher of 2026.12.13 does with a release that has `Game`: it knows nothing of
+    /// the helpers and copies every file, so [`wanted`] is left out.
+    fn update_as_the_old_launcher(install: &Path, payload: &Path, version: &str) {
+        let p = plan(install, &list_files(payload).unwrap(), |p| p.exists(), read_manifest(install).as_ref(), "2026.12.13", version).unwrap();
+        apply(install, payload, &p, None).unwrap();
+    }
+
+    /// Everything in `dir` but the updater's own folder, with its text.
+    fn contents(dir: &Path) -> Vec<(String, String)> {
+        list_files(dir).unwrap().iter().filter(|f| !f.starts_with(UPDATE_DIR)).map(|f| (slash(f), read(&dir.join(f)))).collect()
+    }
+
+    #[test]
+    fn an_old_install_updates_to_the_game_folder_and_back() {
+        // With and without a manifest: installed by an earlier update, or unpacked by hand.
+        for manifest in [false, true] {
+            let d = tmp(if manifest { "apart-manifest" } else { "apart-hand" });
+            let (install, payload) = (d.join("NVForever"), d.join("payload"));
+            fixture_flat(&install);
+            if manifest {
+                let theirs = ["dlss", "my notes.txt"];
+                let files = list_files(&install).unwrap().iter().filter(|f| !theirs.iter().any(|t| f.starts_with(t))).map(|f| slash(f)).collect();
+                write_json(&manifest_path(&install), &Manifest { version: "2026.12.13".into(), files }).unwrap();
+            }
+            let before = contents(&install);
+            fixture_apart(&payload, "2027.1.2");
+
+            update_as_the_old_launcher(&install, &payload, "2027.1.2");
+            // It starts the old launcher name: the helper, which starts the new launcher.
+            assert!(read(&install.join(launcher_exe())).starts_with("helper"));
+            assert_eq!(launcher_program(&install), install.join(app_exe()));
+            settle_layout(&install, None);
+
+            let mut want = vec!["Docs".to_string(), app_exe(), GAME_DIR.into(), PLAY_FILE.into(), "Read me first.txt".into(), "my notes.txt".into(), launcher_exe(), programs()[0].clone(), UPDATE_DIR.into()];
+            want.sort();
+            // NTFS keeps the old folder's spelling: `docs` may stand for `Docs`.
+            let mut have: Vec<String> = top(&install).into_iter().map(|n| if n == "docs" { "Docs".into() } else { n }).collect();
+            have.sort();
+            assert_eq!(have, want, "manifest: {manifest}");
+            assert_eq!(read(&install.join(PLAY_FILE)), "the player's own profile");
+            assert_eq!(read(&install.join(GAME_DIR).join("dlss").join("a.dll")), "downloaded");
+            assert_eq!(game_program(&install), Some(install.join(GAME_DIR).join(&programs()[0])));
+            assert_eq!(check_install(&install, None), Ok(()));
+            // A second start changes nothing.
+            let settled = contents(&install);
+            settle_layout(&install, None);
+            assert_eq!(contents(&install), settled);
+
+            // Back to the old release: every file of it, where it was.
+            assert_eq!(roll_back(&install, "2027.1.2", None), Ok("2026.12.13".into()));
+            assert_eq!(contents(&install), before, "manifest: {manifest}");
+            assert!(!install.join(GAME_DIR).exists());
+            assert_eq!(launcher_program(&install), install.join(launcher_exe()));
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn a_new_install_shows_one_program_and_stays_so() {
+        let d = tmp("apart-new");
+        let (install, payload) = (d.join("Forever Sunset"), d.join("payload"));
+        fixture_apart(&install, "2027.1.2");
+        settle_layout(&install, None);
+        let mut want = vec!["Docs".to_string(), app_exe(), GAME_DIR.into(), "Read me first.txt".into()];
+        want.sort();
+        assert_eq!(top(&install), want);
+
+        // The next update does not bring the helpers, and a roll back has the whole release.
+        let before = contents(&install);
+        fixture_apart(&payload, "2027.1.9");
+        assert_eq!(super::install(&install, &ready_from(&payload, "2027.1.9"), "2027.1.2", None), Ok("2027.1.9".into()));
+        settle_layout(&install, None);
+        want.push(UPDATE_DIR.into());
+        want.sort();
+        assert_eq!(top(&install), want);
+        assert_eq!(read(&install.join(app_exe())), "app 2027.1.9");
+        assert_eq!(previous_version(&install).unwrap().0, "2027.1.2");
+        assert_eq!(roll_back(&install, "2027.1.9", None), Ok("2027.1.2".into()));
+        assert_eq!(contents(&install), before);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_without_a_release_is_left_alone() {
+        let d = tmp("apart-none");
+        fixture_flat(&d.join("flat"));
+        let before = contents(&d.join("flat"));
+        settle_layout(&d.join("flat"), None);
+        assert_eq!(contents(&d.join("flat")), before, "a release without Game is as it was");
+        // A big program under a helper's name is not a helper.
+        let odd = d.join("odd");
+        fixture_apart(&odd, "2027.1.2");
+        fs::File::create(odd.join(&programs()[0])).unwrap().set_len(HELPER_MAX).unwrap();
+        settle_layout(&odd, None);
+        assert!(odd.join(&programs()[0]).is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn update_and_roll_back_a_fixture_install() {
         let d = tmp("swap");

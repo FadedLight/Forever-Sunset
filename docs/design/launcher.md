@@ -342,6 +342,9 @@ Balanced, Quality, Cinematic** (`src/presets.rs`, `TABLE` and `rows`) [design: L
   (`--explore`) and "Close the launcher when the game starts" (`[Launcher] CloseOnPlay`).
   No `--data` is passed: the game reads its folder from the INI, so a launcher start is a
   player's start in every way (reports included, by the player's own choice).
+- Nuclear Sunset fork: on a first setup the Game folder page looks for modlists by itself, fills
+  in a Nuclear Sunset install, and names the folder it plays from: `[NoDelete] Stock New Vegas`,
+  not the shop's folder (`launch::modlist_folder_words`, `picked_folder_words`).
 - With no usable game folder every start goes to the Game folder page and says the folder
   must be set first, instead of starting a game that would only ask for it (Windows) or
   quit (elsewhere) (#2938).
@@ -485,7 +488,7 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
 - **Where it installs.** The folder the launcher runs from, wherever the player unpacked the
   archive. Refused (the dialog says why and offers the release page) when the launcher is a
   build of a source checkout (an ancestor has `engine/Cargo.toml`: update with git), when
-  `nvforever(.exe)` is not beside it, or when the folder is inside the game folder the INI
+  `nvforever(.exe)` is neither beside it nor in its `Game` folder, or when the folder is inside the game folder the INI
   names (`[Game] Path`): `check_install` refuses it, every path the swap writes goes through
   `guard_write` with that folder, and the launcher registers it at start (`remember_game`), so
   no write of the launcher's lands in it.
@@ -526,12 +529,26 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
   `update/previous/`: older ones are removed, and one that cannot be removed (a file in use)
   stays, with a `warning:` line on stderr naming it, and is tried again at the next update
   (#4593). The staging folder is deleted.
+- **The `Game` folder** (Nuclear Sunset fork; Windows releases after 2026.12.13). The launcher is
+  `Forever Sunset.exe`, and the game, the viewer, fnvtool, `schemas` and `lang` are in `Game/`,
+  so the folder shows one program. `update.rs` takes both shapes (`apart`, `programs_dir`,
+  `game_program`, `launcher_program`); Linux keeps everything in one folder. An older launcher
+  refuses an archive without `nvforever.exe` at its top and starts `nvforever-launcher.exe`
+  after the swap, so the archive has both names as a small helper
+  (`src/bin/forever-sunset-helper.rs`) that starts the real program: `nvforever-launcher.exe`
+  does not wait, `nvforever.exe` waits and gives the game's exit code, as Mod Organizer needs.
+  At its start, with no swap pending, the launcher puts the folder in order (`settle_layout`):
+  after an update from the old shape the old release's files left at the top move into the kept
+  previous version (with none kept, `update/leftovers`), `dlss`, `ffx` and the shader compiler
+  DLLs move beside the game, and the player's `Play Nuclear Sunset.cmd` stays; a new install
+  (no `update/` folder) drops the two helpers. An update brings a helper only where that name is
+  in use. A roll back to the old shape moves the downloads back. Only named files are moved.
 - **Not while it runs.** The game, the viewer and fnvtool of the install must not be running:
   the launcher waits while the game it started runs ("installs as soon as the game is
   closed"), and before the swap opens each program for writing, which Windows (sharing
   violation) and Linux (ETXTBSY) refuse while it runs; one that is running stops the install
   with its name.
-- **Restart.** After the swap the launcher starts the new `nvforever-launcher` in the install
+- **Restart.** After the swap the launcher starts the new launcher in the install
   with `--updated` and closes; the new one says "Updated to vX". A click on the window's X is
   refused only during the swap itself, so the launcher's own close afterwards goes through
   (#3117).

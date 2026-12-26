@@ -32,20 +32,30 @@ as a Mod Organizer 2 list.
 NVForever only reads it; it never changes your game or MO2 folders.
 
 1. **Unzip** the newest `NVForever-ns-*.zip` from this fork's [releases](https://github.com/FadedLight/Forever-Sunset/releases) to a folder of its own,
-   **not** inside the game or the MO2 folder. Example: `C:\Games\NVForever-NS`.
-2. **Start `nvforever-launcher.exe`** from that folder and open the **GAME FOLDER** page.
-3. In the **Modded (Mod Organizer 2)** card, click **Find my modlists** and pick yours. If it is not listed, click
+   **not** inside the game or the MO2 folder. Example: `C:\Games\Forever Sunset`.
+2. **Start `Forever Sunset.exe`** (on Linux `nvforever-launcher`) and open the **GAME FOLDER** page; the first start
+   opens there.
+3. In step 1 of the first card, a Nuclear Sunset install it finds is filled in for you, or click **Find my modlists**.
+   If it is not listed, click
    **Browse…** and pick your Nuclear Sunset folder: the one that holds `ModOrganizer.exe`
    (the folder you installed Nuclear Sunset to with Wabbajack, for example
    `D:\Modlists\NuclearSunset`).
+   Which game folder? The one named `[NoDelete] Stock New Vegas` inside your Nuclear Sunset
+   folder, **not your Steam folder**. You made that copy while installing Nuclear Sunset. The page
+   shows its full path and says so when a Steam, GOG or Epic folder is picked instead.
 4. Pick your **profile** from the list. These are Nuclear Sunset's own profile names, the
    ones MO2 shows top left, for example `D - Hikikomori NVR High`.
 5. On the same page, set **New game start** to **TTW on**. This makes a new game start
    with Tale of Two Wastelands' opening instead of Doc Mitchell's. (This replaces the old
    step of editing `NVForever.ini` by hand.)
 6. Click **Use this modlist**, then **Play**. MO2 does not need to be open.
+7. Want shortcuts? **Add to Start menu and desktop** is in the same page's **Version** card (Windows).
 
-**Without the launcher**: open `Play Nuclear Sunset.cmd` in Notepad and change the two
+The folder holds `Forever Sunset.exe`, `Read me first.txt`, `Game` (the game itself) and `Docs`.
+
+**Without the launcher**: copy [`Play Nuclear Sunset.cmd`](tools/nuclear-sunset/Play%20Nuclear%20Sunset.cmd)
+into the `Game` folder (a download of 2026.12.13 or older has it already, and it stays when you
+update). Open it in Notepad and change the two
 `set` lines at the top to your own folder and profile, for example:
 
 ```
@@ -107,7 +117,7 @@ Add the launcher to Steam and Steam Input lets a PlayStation, Switch or other pa
 Xbox pad, for the launcher and for the game it starts.
 
 1. In Steam: **Games** > **Add a Non-Steam Game to My Library** > **Browse**, pick
-   `nvforever-launcher.exe`, then **Add Selected Programs**.
+   `Forever Sunset.exe`, then **Add Selected Programs**.
 2. In your **Library**, right-click it > **Properties** > **Controller**, and set the
    override to **Enable Steam Input**.
 3. For a PlayStation pad, also turn on PlayStation support under **Steam** > **Settings** >

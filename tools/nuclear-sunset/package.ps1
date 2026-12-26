@@ -5,8 +5,17 @@
 #   tools\nuclear-sunset\package.ps1 -Tag ns-2026.11.27 -EngineTarget <dir> -RootTarget <dir> -Out <dir>
 #
 # The tag's date must equal fork::BUILD (the launcher compares the two). Builds nothing:
-# build nvforever + nvf-viewer (engine) and fnvtool + nvforever-launcher (root) in release first.
+# build nvforever + nvf-viewer (engine), fnvtool, nvforever-launcher and forever-sunset-helper
+# (root) in release first.
 # Packs no game data: our programs, the schemas, lang, the licences and the docs.
+#
+#   Forever Sunset.exe       the launcher, the one program a player starts
+#   Read me first.txt
+#   Game\                    the game, its viewer and tool, schemas, lang
+#   Docs\                    guides and licences
+#   nvforever-launcher.exe   both only start the real ones: launchers up to 2026.12.13 update only
+#   nvforever.exe            to an archive with these names. A new install drops them at its first
+#                            start (crates/nvf-launcher/src/update.rs, helpers and settle_layout)
 param(
     [Parameter(Mandatory)][string]$Tag,
     [Parameter(Mandatory)][string]$EngineTarget,
@@ -21,21 +30,28 @@ if ($Tag -ne "ns-$build") { throw "tag $Tag does not match fork::BUILD $build (r
 $name = "NVForever-$Tag-x86_64-pc-windows-msvc"
 $dist = Join-Path $Out $name
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
-New-Item -ItemType Directory -Force $dist | Out-Null
-foreach ($f in @("$RootTarget\release\fnvtool.exe", "$RootTarget\release\nvforever-launcher.exe",
-                 "$EngineTarget\release\nvforever.exe", "$EngineTarget\release\nvf-viewer.exe")) {
-    if (-not (Test-Path $f)) { throw "missing $f" }
-    Copy-Item $f $dist
+New-Item -ItemType Directory -Force "$dist\Game", "$dist\Docs" | Out-Null
+$programs = [ordered]@{
+    "$RootTarget\release\nvforever-launcher.exe"    = @('Forever Sunset.exe')
+    "$RootTarget\release\forever-sunset-helper.exe" = @('nvforever-launcher.exe', 'nvforever.exe')
+    "$EngineTarget\release\nvforever.exe"           = @('Game\nvforever.exe')
+    "$EngineTarget\release\nvf-viewer.exe"          = @('Game\nvf-viewer.exe')
+    "$RootTarget\release\fnvtool.exe"               = @('Game\fnvtool.exe')
 }
-Copy-Item -Recurse "$Src\schemas" "$dist\schemas"
-Copy-Item -Recurse "$Src\lang" "$dist\lang"
-foreach ($f in 'README.md', 'LICENSE', 'LEGAL.md', 'NUCLEAR-SUNSET.md', 'tools\release\README-release.md',
-               'tools\release\nvforever.cmd', 'tools\release\nvf-viewer.cmd', 'tools\nuclear-sunset\Play Nuclear Sunset.cmd',
-               'tools\nuclear-sunset\START-HERE.txt') {
-    Copy-Item "$Src\$f" $dist
+foreach ($from in $programs.Keys) {
+    if (-not (Test-Path -LiteralPath $from)) { throw "missing $from" }
+    foreach ($to in $programs[$from]) { Copy-Item -LiteralPath $from "$dist\$to" }
 }
-New-Item -ItemType Directory -Force "$dist\docs\nuclear-sunset" | Out-Null
-Copy-Item "$Src\docs\nuclear-sunset\*.md" "$dist\docs\nuclear-sunset"
+# The launcher takes a file of this size or more for a real program, not a helper (HELPER_MAX).
+if ((Get-Item "$dist\nvforever.exe").Length -ge 4MB) { throw 'forever-sunset-helper.exe is 4 MB or more' }
+Copy-Item -Recurse "$Src\schemas" "$dist\Game\schemas"
+Copy-Item -Recurse "$Src\lang" "$dist\Game\lang"
+Copy-Item "$Src\tools\nuclear-sunset\Read me first.txt" $dist
+foreach ($f in 'README.md', 'LICENSE', 'LEGAL.md', 'NUCLEAR-SUNSET.md', 'tools\release\README-release.md') {
+    Copy-Item "$Src\$f" "$dist\Docs"
+}
+New-Item -ItemType Directory -Force "$dist\Docs\nuclear-sunset" | Out-Null
+Copy-Item "$Src\docs\nuclear-sunset\*.md" "$dist\Docs\nuclear-sunset"
 # The licence list asks cargo; the owner's PC keeps a portable toolchain off PATH.
 $tools = 'D:\ai stuff\tools'
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$tools\rust\cargo\bin\cargo.exe")) {
@@ -43,7 +59,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$too
 }
 $py = if (Test-Path "$tools\python\python.exe") { "$tools\python\python.exe" } else { 'python' }
 $ErrorActionPreference = 'Continue'
-& $py "$Src\tools\release\third_party_licenses.py" --target x86_64-pc-windows-msvc --out "$dist\THIRD-PARTY-LICENSES.txt" 2>&1 | Out-Host
+& $py "$Src\tools\release\third_party_licenses.py" --target x86_64-pc-windows-msvc --out "$dist\Docs\THIRD-PARTY-LICENSES.txt" 2>&1 | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'third_party_licenses.py failed' }
 $ErrorActionPreference = 'Stop'
 

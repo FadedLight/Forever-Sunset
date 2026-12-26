@@ -60,9 +60,12 @@ Follow the [Nuclear Sunset setup instructions](https://nuclearsunset.com/docs/ma
 1. Download the newest `NVForever-ns-*.zip` from the [releases page](https://github.com/FadedLight/Forever-Sunset/releases).
 2. Unzip it to a folder of its own, for example `C:\Games\ForeverSunset`. **Not** inside the game
    or the Nuclear Sunset folder.
-3. Run `nvforever-launcher.exe` and open the **Game folder** page.
-4. Click **Find my modlists** and pick yours. Not listed? Click **Browse…** and pick the folder that
-   holds `ModOrganizer.exe`.
+3. Run `Forever Sunset.exe` and open the **Game folder** page (the first start opens there).
+4. Your Nuclear Sunset folder is usually filled in. If not, click **Find my modlists**, or **Browse…**
+   and pick the folder that holds `ModOrganizer.exe`.
+   Which game folder? The one named `[NoDelete] Stock New Vegas` inside your Nuclear Sunset
+   folder, **not your Steam folder**. You made that copy while installing Nuclear Sunset. The page
+   shows its full path and says so when a Steam, GOG or Epic folder is picked instead.
 5. Pick your **profile** (the same names Mod Organizer 2 shows top left).
 6. Set **New game start** to **TTW on**.
 7. Click **Use this modlist**, then **Play**. Mod Organizer 2 does not need to be open.

@@ -505,6 +505,45 @@ mod tests {
     /// A saved modlist that is gone is told apart from none saved, so the Mods page can say why
     /// it shows no mods (Light, 2026-12-26: "mods tab isnt working").
     #[test]
+    fn the_setup_page_tells_the_right_game_folder() {
+        let d = std::env::temp_dir().join(format!("nvf-launcher-stock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (ns, steam) = (d.join("Nuclear Sunset"), d.join("steamapps").join("common").join("Fallout New Vegas"));
+        std::fs::create_dir_all(ns.join(STOCK_FOLDER).join("Data")).unwrap();
+        let check = |instance: &Path, game: &Path| Mo2Check { instance: instance.into(), game: game.into(), profiles: vec!["A".into()], profile: "A".into(), plugins: 1 };
+
+        let good = check(&ns, &ns.join(STOCK_FOLDER));
+        let words = modlist_folder_words(&good).unwrap();
+        assert!(words.contains(STOCK_FOLDER) && words.contains("NOT your Steam"), "{words}");
+        let words = modlist_folder_words(&check(&ns, &steam)).unwrap_err();
+        assert!(words.contains("your Steam folder") && words.contains(STOCK_FOLDER), "{words}");
+        // A modlist that keeps its game elsewhere: the folder it names, without a warning.
+        assert!(!modlist_folder_words(&check(&d.join("Other"), &d.join("Game"))).unwrap().contains(STOCK_FOLDER));
+
+        assert!(picked_folder_words(&steam, &good).unwrap().contains(&ns.join(STOCK_FOLDER).display().to_string()));
+        assert!(picked_folder_words(&ns.join(STOCK_FOLDER), &good).unwrap().contains("without Nuclear Sunset's mods"));
+        assert_eq!(picked_folder_words(&d.join("My copy"), &good), None);
+        assert_eq!(picked_folder_words(&steam, &check(&d.join("Other"), &steam)), None, "no Nuclear Sunset, nothing to say");
+        // Steam's folder picked as the modlist.
+        assert!(check_mo2_in(&steam, "", None).unwrap_err().contains("your Steam folder, NOT Nuclear Sunset's"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn shops_are_told_by_their_folders() {
+        for (p, shop) in [
+            (r"C:\Program Files\Steam\steamapps\common\Fallout New Vegas", Some("Steam")),
+            (r"D:\SteamLibrary\SteamApps\common\Fallout New Vegas enplczru", Some("Steam")),
+            (r"C:\GOG Games\Fallout New Vegas", Some("GOG")),
+            (r"C:\Program Files\Epic Games\FalloutNewVegas", Some("Epic")),
+            (r"C:\Modding\Nuclear Sunset\[NoDelete] Stock New Vegas", None),
+            ("", None),
+        ] {
+            assert_eq!(store_of(Path::new(p)), shop, "{p}");
+        }
+    }
+
+    #[test]
     fn a_saved_modlist_that_is_gone_says_why() {
         assert!(mo2_saved("").is_none());
         assert!(mo2_saved("[Launcher]\nMo2Instance=\n").is_none());

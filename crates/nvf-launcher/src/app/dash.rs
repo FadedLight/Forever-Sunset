@@ -356,11 +356,7 @@ impl App {
             Act::Setting(key) => self.dash_change(&key, 1, running),
             Act::FindModlists => {
                 if self.mo2_scan.is_none() {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let _ = tx.send(launch::find_modlists());
-                    });
-                    self.mo2_scan = Some(rx);
+                    self.find_modlists();
                 }
             }
             Act::UseModlist(dir, profile) => {
@@ -440,7 +436,7 @@ impl App {
         if let Some(found) = self.mo2_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.mo2_scan = None;
             self.message = found.is_empty().then(|| ("No modlist found: pick the folder on the Game folder page.".to_string(), true));
-            self.mo2_found = Some(found);
+            self.modlists_found(found);
         }
         if self.mo2_scan.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
