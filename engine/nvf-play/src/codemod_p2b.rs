@@ -108,6 +108,8 @@ pub struct ActionRegistration {
     pub used_user_override: bool,
     /// Vanilla control that currently shares the active bind (reported, NEVER stolen).
     pub conflicts_with_vanilla: Option<Control>,
+    /// The control the default key belongs to, when the action was given another key for it.
+    pub moved_from: Option<Control>,
 }
 
 /// One queued dynamic action edge event.
@@ -254,7 +256,44 @@ pub fn vanilla_conflict(bindings: &Bindings, bind: DynamicBind) -> Option<Contro
     None
 }
 
+/// The controls a mod's own default key never shares: pressed along with the mod's action they
+/// throw away play, or stop it.
+const NEVER_SHARED: [Control; 4] = [Control::QuickSave, Control::QuickLoad, Control::ExitToMainMenu, Control::ExitGame];
+
+/// The number pad's keys, by digit.
+const NUMPAD: [KeyCode; 10] = [
+    KeyCode::Numpad0,
+    KeyCode::Numpad1,
+    KeyCode::Numpad2,
+    KeyCode::Numpad3,
+    KeyCode::Numpad4,
+    KeyCode::Numpad5,
+    KeyCode::Numpad6,
+    KeyCode::Numpad7,
+    KeyCode::Numpad8,
+    KeyCode::Numpad9,
+];
+
+/// The number pad's digit nearest to a function key: F5 is 5, F10 is 0.
+fn digit_of(key: KeyCode) -> usize {
+    const F: [KeyCode; 12] =
+        [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::F8, KeyCode::F9, KeyCode::F10, KeyCode::F11, KeyCode::F12];
+    F.iter().position(|k| *k == key).map_or(1, |i| (i + 1) % 10)
+}
+
 impl DynamicInputRegistry {
+    /// `bind`, or a free key of the number pad where its key is one of [`NEVER_SHARED`]'s, with
+    /// that control. With no free key the mod's action has none.
+    fn beside(&self, action: &str, bind: DynamicBind, vanilla: &Bindings) -> (DynamicBind, Option<Control>) {
+        let Some(key) = bind.key else { return (bind, None) };
+        let Some(control) = NEVER_SHARED.into_iter().find(|c| vanilla.get(*c).key == Some(key)) else { return (bind, None) };
+        let first = digit_of(key);
+        let free = (0..10).map(|i| NUMPAD[(first + i) % 10]).find(|k| {
+            vanilla_conflict(vanilla, DynamicBind::key(*k)).is_none() && !self.actions.iter().any(|(id, a)| id != action && a.active_bind.key == Some(*k))
+        });
+        (DynamicBind { key: free, ..bind }, Some(control))
+    }
+
     pub fn new() -> Self {
         Self {
             window_focused: true,
@@ -290,9 +329,12 @@ impl DynamicInputRegistry {
             return Err(ActionRegError::EmptyBind);
         }
         let key = namespaced_action_key(owner, name);
-        let (active_bind, used_user_override) = match self.user_overrides.get(&key).copied() {
-            Some(ov) if !ov.is_empty() => (ov, true),
-            _ => (default_bind, false),
+        let (active_bind, used_user_override, moved_from) = match self.user_overrides.get(&key).copied() {
+            Some(ov) if !ov.is_empty() => (ov, true, None),
+            _ => {
+                let (bind, from) = self.beside(&key, default_bind, vanilla_bindings);
+                (bind, false, from)
+            }
         };
         let conflict = vanilla_conflict(vanilla_bindings, active_bind);
         let entry = self.actions.entry(key.clone()).or_insert_with(|| RegisteredAction {
@@ -314,6 +356,7 @@ impl DynamicInputRegistry {
             active_bind,
             used_user_override,
             conflicts_with_vanilla: conflict,
+            moved_from,
         })
     }
 
@@ -341,8 +384,9 @@ impl DynamicInputRegistry {
     pub fn clear_user_override(&mut self, owner: &str, name: &str, vanilla_bindings: &Bindings) -> bool {
         let key = namespaced_action_key(owner, name);
         let removed = self.user_overrides.remove(&key).is_some();
-        if let Some(action) = self.actions.get_mut(&key) {
-            action.active_bind = action.default_bind;
+        let own = self.actions.get(&key).map(|a| self.beside(&key, a.default_bind, vanilla_bindings).0);
+        if let (Some(action), Some(own)) = (self.actions.get_mut(&key), own) {
+            action.active_bind = own;
             action.conflicts_with_vanilla = vanilla_conflict(vanilla_bindings, action.active_bind);
         }
         removed
@@ -3322,7 +3366,7 @@ fn drive_phase2b_play(
     mut phys: Option<ResMut<PhysState>>,
     sim: Option<Res<SimState>>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
-    bindings: Option<Res<Bindings>>,
+    (bindings, mut corner): (Option<Res<Bindings>>, Option<ResMut<crate::corner_messages::CornerMessages>>),
     mut facing: Option<ResMut<HeldFacing>>,
     mut control: Option<ResMut<crate::control::PlayerControl>>,
 ) {
@@ -3631,14 +3675,18 @@ fn drive_phase2b_play(
                     name,
                     default_bind,
                 } => {
-                    let registered = matches!(
-                        (parse_dynamic_bind(&default_bind), bindings.as_deref()),
-                        (Some(bind), Some(vanilla))
-                            if input
-                                .register_action(&owner.mod_id, &name, bind, vanilla)
-                                .is_ok()
-                    );
-                    if registered {
+                    let registered = parse_dynamic_bind(&default_bind)
+                        .zip(bindings.as_deref())
+                        .and_then(|(bind, vanilla)| input.register_action(&owner.mod_id, &name, bind, vanilla).ok());
+                    if let Some(at) = registered {
+                        if let Some(from) = at.moved_from {
+                            let key = at.active_bind.key.and_then(crate::bindings::key_name).unwrap_or("no key");
+                            let text = format!("{}: {} is {}, so \"{name}\" is on {key}.", owner.mod_id, default_bind, crate::bindings::label(from));
+                            info!("codemods: {text}");
+                            if let Some(corner) = corner.as_deref_mut() {
+                                corner.push(crate::script_events::Note { text, ..default() });
+                            }
+                        }
                         runtime.actions.insert((owner, token), name);
                     } else {
                         bridge.report_finished_handle(owner, token);
@@ -3857,6 +3905,27 @@ mod tests {
             .unwrap();
         assert!(reloaded.used_user_override);
         assert_eq!(reloaded.active_bind, DynamicBind::key(KeyCode::KeyG));
+    }
+
+    /// A mod's air strike on F9 never loads the last quicksave too: the number pad's 9, or the
+    /// next free one. Any other shared key stays shared, and the player's own choice wins.
+    #[test]
+    fn a_mod_never_shares_the_quick_load_key() {
+        let vanilla = Bindings::game_defaults();
+        let mut reg = DynamicInputRegistry::new();
+        let quick_load = DynamicBind::key(vanilla.get(Control::QuickLoad).key.unwrap());
+        assert_eq!(quick_load, DynamicBind::key(KeyCode::F9));
+        for _ in 0..2 {
+            let r = reg.register_action("war", "strike", quick_load, &vanilla).unwrap();
+            assert_eq!((r.active_bind, r.moved_from, r.conflicts_with_vanilla), (DynamicBind::key(KeyCode::Numpad9), Some(Control::QuickLoad), None));
+        }
+        let other = reg.register_action("other", "strike", quick_load, &vanilla).unwrap();
+        assert_eq!(other.active_bind, DynamicBind::key(KeyCode::Numpad0));
+        let jump = DynamicBind::key(vanilla.get(Control::Jump).key.unwrap());
+        let r = reg.register_action("war", "jet", jump, &vanilla).unwrap();
+        assert_eq!((r.active_bind, r.moved_from), (jump, None));
+        assert!(reg.set_user_override("war", "strike", quick_load, &vanilla));
+        assert_eq!(reg.register_action("war", "strike", quick_load, &vanilla).unwrap().active_bind, quick_load);
     }
 
     #[test]
