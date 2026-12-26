@@ -2430,14 +2430,19 @@ impl<'a> World<'a> {
         if !fits {
             return Err(SimError::SettingKind(edid.into()));
         }
+        // A mod's per-frame script sets the value a setting already has (the shoulder camera's):
+        // nothing changed, so no reader is sent back to its settings.
+        let same = self.setting_changes.get(&k).unwrap_or(old) == &value;
         self.setting_changes.insert(k, value);
-        self.settings_generation = next_settings_generation();
+        if !same {
+            self.settings_generation = next_settings_generation();
+        }
         Ok(())
     }
 
     /// A number that changes whenever a game setting does at run time
-    /// ([`World::change_setting`], [`World::put_session`]): a cache of values read from
-    /// the settings stays good while it reads the same. 0 while no setting was changed
+    /// ([`World::change_setting`] to another value, [`World::put_session`]): a cache of values
+    /// read from the settings stays good while it reads the same. 0 while no setting was changed
     /// (the load order's values); any other value is never handed out twice in the run,
     /// so a cache kept across a load does not mistake one world's changes for another's
     /// [design, #7365].

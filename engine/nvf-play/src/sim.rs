@@ -328,6 +328,7 @@ mod tests {
             app.world().resource::<Runs>().0
         };
         assert_eq!([runs(None), runs(None), runs(Some(3.0)), runs(None), runs(Some(4.0))], [0, 0, 1, 1, 2]);
+        assert_eq!([runs(Some(4.0)), runs(Some(5.0))], [2, 3], "the value it has already is no change");
     }
 
     /// #3124: a created creature (PlaceAtMe of a CREA, PlaceLeveledActorAtMe of an LVLC) is a

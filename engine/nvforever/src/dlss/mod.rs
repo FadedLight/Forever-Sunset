@@ -511,9 +511,13 @@ static DROPPED: Mutex<usize> = Mutex::new(0);
 /// once, and counted at the shutdown (`report_sl`).
 #[cfg_attr(not(windows), allow(dead_code))] // read and written by `note_sl`/`report_sl` only
 static SL_SAID: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
-/// The most distinct Streamline log lines folded at once (#8610 follow-up). Past this, lines
-/// are pushed unfolded as before, so a line carrying a pointer or handle (`0x7ff6…`, whose hex
-/// letters `sl_key` keeps) cannot keep adding keys and slow every callback over a long session.
+/// The most distinct Streamline log lines folded at once (#8610 follow-up), so a line carrying
+/// a pointer or handle (`0x7ff6…`, whose hex letters `sl_key` keeps) cannot keep adding keys
+/// and slow every callback over a long session. Past this, a new line takes the place of the
+/// oldest one that never repeated: Streamline's start alone says about 260 different lines, and
+/// with the list closed after them `Exceeded VRAM budget` was written 30,403 times in one
+/// session [observed: a log of 2026-12-26]. With only repeated lines left, a new one is pushed
+/// unfolded.
 #[cfg(windows)]
 const SL_SAID_CAP: usize = 256;
 
@@ -549,9 +553,12 @@ fn note_sl(level: Level, text: &str) {
         return;
     }
     if said.len() >= SL_SAID_CAP {
-        drop(said);
-        push(level, format!("DLSS: sl: {text}"));
-        return;
+        let Some(once) = said.iter().position(|(_, count)| *count == 1) else {
+            drop(said);
+            push(level, format!("DLSS: sl: {text}"));
+            return;
+        };
+        said.remove(once);
     }
     said.push((key, 1));
     drop(said);

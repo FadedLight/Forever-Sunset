@@ -63,7 +63,11 @@ fn each_kept_set_of_settings_reads_a_change_on_its_next_read() {
     // A change to any setting reads them all again, the values unchanged.
     let before = g.world.settings_generation();
     set(&mut g, "fSneakSeenMin", 1.0);
-    assert_ne!(g.world.settings_generation(), before);
+    let after = g.world.settings_generation();
+    assert_ne!(after, before);
+    // The same value set again, as a mod's script does every frame: no new read.
+    set(&mut g, "fSneakSeenMin", 1.0);
+    assert_eq!(g.world.settings_generation(), after);
     assert_eq!(g.awareness_timers().lost, 12.0);
     assert_eq!(g.group_settings().flee_normal, 700.0);
     assert_eq!(g.provocation_settings().friend_hit_timer, 4.0);

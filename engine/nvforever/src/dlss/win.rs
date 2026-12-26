@@ -1438,10 +1438,11 @@ mod tests {
         unsafe { sl_log(LOG_TYPE_WARN, line.as_ptr()) };
     }
 
-    /// #8610 follow-up: past `SL_SAID_CAP` distinct keys, lines are pushed unfolded instead of
-    /// adding more keys, so a line carrying a pointer or handle cannot slow every callback.
+    /// #8610 follow-up: past `SL_SAID_CAP` distinct keys the list does not grow, so a line
+    /// carrying a pointer or handle cannot slow every callback; a new line takes the place of
+    /// one said once, so a warning of every frame that starts late is still said once.
     #[test]
-    fn the_fold_stops_adding_keys_past_the_cap() {
+    fn the_fold_keeps_its_cap_and_still_folds_a_late_line() {
         let _alone = sl_log_alone();
         super::super::SL_SAID.lock().unwrap().clear();
         let pending_before = super::super::PENDING.lock().unwrap().len();
@@ -1454,17 +1455,20 @@ mod tests {
         let said = super::super::SL_SAID.lock().unwrap();
         assert_eq!(said.len(), super::super::SL_SAID_CAP, "filled to the cap: {}", said.len());
         drop(said);
-        // One more distinct line: past the cap, it is pushed unfolded, not added.
+        // One more distinct line, on every frame: pushed once, the rest counted.
         let over = "[16-36-19][sl][warn][tid:1][0s:4ms:12us]test.cpp:1[test] line over";
-        say_sl(over);
+        for _ in 0..3 {
+            say_sl(over);
+        }
         let said = super::super::SL_SAID.lock().unwrap();
         assert_eq!(said.len(), super::super::SL_SAID_CAP, "the cap holds: {}", said.len());
-        assert!(!said.iter().any(|(k, _)| k.contains("line over")), "the over-cap line is not keyed");
+        assert!(said.iter().any(|(k, count)| k.contains("line over") && *count == 3), "the late line is folded");
+        assert!(!said.iter().any(|(k, _)| k.ends_with("line aaa")), "in the place of the oldest");
         drop(said);
         let pending = super::super::PENDING.lock().unwrap();
         let sl: Vec<&String> = pending.iter().skip(pending_before).map(|(_, t)| t).filter(|t| t.starts_with("DLSS: sl: ")).collect();
         assert_eq!(sl.len(), super::super::SL_SAID_CAP + 1, "all lines pushed: {}", sl.len());
-        assert!(sl.last().unwrap().contains("line over"), "the over-cap line is pushed: {:?}", sl.last());
+        assert!(sl.last().unwrap().contains("line over"), "the late line is pushed: {:?}", sl.last());
         drop(pending);
         super::super::report_sl();
         super::super::SL_SAID.lock().unwrap().clear();

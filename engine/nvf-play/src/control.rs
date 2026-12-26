@@ -969,9 +969,20 @@ pub fn ease_spot(now: [f32; 3], want: [f32; 3], dt: f32) -> [f32; 3] {
     }
 }
 
-pub fn init_settings(mut commands: Commands, sim: Res<SimState>) {
+pub fn init_settings(mut commands: Commands, sim: Res<SimState>, now: Option<Res<ControlSettings>>) {
     let f = |n: &str| sim.world.setting_f32(n);
     let s = ControlSettings::from_settings(f("fMoveSneakMult"), f("fOverShoulderPosX"), f("fOverShoulderPosZ"));
+    // Another setting changed, or a camera mod moves the shoulder a little every frame: said
+    // at the start and for another sneak speed only.
+    if now.as_deref() == Some(&s) {
+        return;
+    }
+    let told = now.is_some_and(|n| n.sneak_mult == s.sneak_mult);
+    if told {
+        debug!("player controls: third-person shoulder offset {:?}", s.shoulder);
+        commands.insert_resource(s);
+        return;
+    }
     info!("player controls: the game's bindings; sneak speed × {:.2}, third-person shoulder offset {:?}", s.sneak_mult, s.shoulder);
     commands.insert_resource(s);
 }
