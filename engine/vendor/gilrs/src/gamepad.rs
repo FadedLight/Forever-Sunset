@@ -1393,7 +1393,7 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
-    use super::{axis_value, btn_value, Axis, AxisInfo};
+    use super::{axis_value, btn_value, outside_range, Axis, AxisInfo};
 
     #[test]
     fn axis_value_documented_case() {
