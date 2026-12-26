@@ -888,7 +888,7 @@ fn package(id: &str, present: Result<Present, String>, origin: Origin) -> Packag
     if !valid_id(&present.id) || present.id != id {
         return broken("The manifest's ID does not match its folder.".into());
     }
-    if !APIS.contains(&present.api.as_str()) {
+    if !knows_api(APIS, &present.api) {
         return broken(format!("Needs code-mod API {}, which this build lacks.", present.api));
     }
     if version::Version::parse(&present.version).is_none() {

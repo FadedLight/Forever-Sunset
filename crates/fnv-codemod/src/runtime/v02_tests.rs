@@ -109,6 +109,12 @@ function-prefix = "LuaTwo_"
         let parsed = Manifest::parse(&script.replace("api = \"0.2\"", &format!("api = {spelling:?}")));
         assert_eq!(parsed.unwrap().api_version().unwrap().as_str(), *spelling);
     }
+    for (alias, version) in crate::manifest::API_ALIASES {
+        let parsed = Manifest::parse(&script.replace("api = \"0.2\"", &format!("api = {alias:?}")));
+        assert_eq!(parsed.unwrap().api_version().unwrap().as_str(), *version, "{alias}");
+        assert!(!crate::API_VERSIONS.contains(alias));
+    }
+    assert!(Manifest::parse(&script.replace("api = \"0.2\"", "api = \"0.4.2\"")).is_err());
     let motion_in_luau = script
         .replace("api = \"0.2\"", "api = \"0.4\"")
         .replace("permissions = [\"save\"]", "permissions = [\"anim.pose\"]");
