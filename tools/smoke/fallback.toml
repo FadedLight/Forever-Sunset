@@ -47,6 +47,41 @@ why = "#1232: ResetQuest in functions/quest.rs broke the MCM pages for three wee
 paths = ["crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/quest.rs"]
 scenarios = ["pause-mods-page", "pause-mods-page-jam", "pause-mods-json-menu"]
 
+# Nuclear Sunset fork: its own files, which no scenario tests by name yet (their unit tests do).
+# A change to one still has to start the game, load, draw and run the scripts.
+[[rule]]
+name = "nuclear-sunset-scripts"
+always = true
+why = "the fork's script timing, trait limit question, MAPMO settings and the xNVSE byte reader run in every load order: the scripts must still compile and a new game start."
+paths = [
+  "crates/fnv-game/src/mapmo_ini.rs", "crates/fnv-game/src/script_times.rs", "crates/fnv-game/src/trait_limit.rs",
+  "crates/fnv-script/src/decode/xnvse.rs", "crates/fnv-script/src/lineup.rs",
+]
+scenarios = ["script-sweep", "new-game-pipeline-gate"]
+
+[[rule]]
+name = "nuclear-sunset-game"
+always = true
+why = "the fork's looks, renderer row, controller reader, ray tracing clusters and test tools are registered at every start: the game must still start, load and draw."
+paths = [
+  "engine/nvf-clusters/src/", "engine/nvf-play/src/bug_hunt.rs", "engine/nvf-play/src/bug_log.rs",
+  "engine/nvf-play/src/mod_list.rs", "engine/nvf-play/src/sweep.rs", "engine/nvf-play/src/test_room.rs",
+  "engine/nvf-play/src/test_room/", "engine/nvforever/src/cinema.rs", "engine/nvforever/src/height_fog.rs",
+  "engine/nvforever/src/hot_shaders.rs", "engine/nvforever/src/hot_tune.rs", "engine/nvforever/src/nvr_look.rs",
+  "engine/nvforever/src/renderer_choice.rs", "engine/nvforever/src/sony_pad.rs", "engine/nvforever/src/sony_pad/",
+]
+scenarios = ["load-phases-goodsprings"]
+
+[[rule]]
+name = "nuclear-sunset-launcher"
+always = true
+why = "the fork's launcher pages read the settings menu the game writes; nothing starts the launcher's window in a smoke run."
+paths = [
+  "crates/nvf-launcher/src/app/dash.rs", "crates/nvf-launcher/src/fork.rs", "crates/nvf-launcher/src/pad.rs",
+  "crates/nvf-launcher/src/pad/", "crates/nvf-launcher/src/presets.rs",
+]
+scenarios = ["settings-launcher-menu"]
+
 [[rule]]
 name = "dependencies"
 always = true
