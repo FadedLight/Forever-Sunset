@@ -54,6 +54,8 @@ mod readable;
 mod picture_loader;
 #[cfg(feature = "desktop")]
 mod reports;
+#[cfg(all(windows, feature = "desktop"))]
+mod shortcuts;
 pub mod start;
 #[cfg(feature = "desktop")]
 mod system_dialog;

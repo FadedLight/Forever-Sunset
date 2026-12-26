@@ -76,24 +76,100 @@ impl Start {
 }
 
 /// The game program: `[Launcher] Exe` of the INI when it is a file outside the game folder
-/// (`game`), else the one beside the launcher (a release archive has both), else a build of
+/// (`game`), else the one of the launcher's own release (a release archive has both), else a build of
 /// this checkout (developers). A program inside the game folder is the original game's
 /// (`FalloutNV.exe`, `FalloutNVLauncher.exe`), never NVForever's: NVForever is unpacked outside
 /// it (README-release.md), and the Steam copy's `FalloutNV.exe` started this way stops with
 /// Steam's "Application load error 5:0000065434" [observed 2026-12-04: v0.9.0, `Exe=` set to
 /// the Steam copy's `FalloutNV.exe`, Play pressed].
 pub fn find_game(configured: Option<&Path>, game: Option<&fnv_install::GameInstall>) -> Option<PathBuf> {
+    let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let own = here.as_deref().and_then(own_game);
     if let Some(p) = configured.filter(|p| p.is_file() && !in_game_folder(p, game)) {
-        return Some(p.to_path_buf());
+        // Named before an update moved the game into `Game`: a helper has that name now.
+        let moved = own.as_ref().filter(|_| here.as_ref().is_some_and(|h| *p == h.join(GAME_EXE)));
+        return Some(moved.cloned().unwrap_or_else(|| p.to_path_buf()));
     }
-    let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let beside = here.join(GAME_EXE);
-    if beside.is_file() {
-        return Some(beside);
+    if own.is_some() {
+        return own;
     }
+    let here = here?;
     // target/release/nvforever-launcher.exe beside engine/target/release/nvforever.exe.
     let root = here.ancestors().find(|a| a.join("engine").join("Cargo.toml").is_file())?;
     ["release", "release-quick"].iter().map(|p| root.join("engine").join("target").join(p).join(GAME_EXE)).find(|p| p.is_file())
+}
+
+/// The game program of the release in `here`, the launcher's folder: in its `Game` folder, else
+/// beside the launcher (releases up to 2026.12.13, and Linux).
+#[cfg(feature = "desktop")]
+fn own_game(here: &Path) -> Option<PathBuf> {
+    crate::update::game_program(here)
+}
+
+/// The mobile launcher has no updater and no release folder.
+#[cfg(not(feature = "desktop"))]
+fn own_game(here: &Path) -> Option<PathBuf> {
+    Some(here.join(GAME_EXE)).filter(|p| p.is_file())
+}
+
+/// The game folder inside a Nuclear Sunset install: its own copy of Fallout: New Vegas, which
+/// its setup guide has the player make and name so [documented: nuclearsunset.com, docs/main/setup].
+pub const STOCK_FOLDER: &str = "[NoDelete] Stock New Vegas";
+
+/// Nuclear Sunset's own game folder in the modlist folder `instance`, when it is there.
+pub fn stock_folder(instance: &Path) -> Option<PathBuf> {
+    Some(instance.join(STOCK_FOLDER)).filter(|p| p.join("Data").is_dir())
+}
+
+/// The shop whose install folder `dir` is in, by the folder names the shops use: never the one a
+/// modlist plays from.
+pub fn store_of(dir: &Path) -> Option<&'static str> {
+    let names: Vec<String> = dir.to_string_lossy().split(['/', '\\']).map(str::to_ascii_lowercase).collect();
+    let has = |n: &str| names.iter().any(|x| x == n);
+    if has("steamapps") {
+        Some("Steam")
+    } else if has("gog games") || (has("gog galaxy") && has("games")) {
+        Some("GOG")
+    } else if has("epic games") {
+        Some("Epic")
+    } else {
+        None
+    }
+}
+
+/// What the setup page says about the game folder of a checked modlist: the folder's full path
+/// belongs under the text. `Err` is a warning.
+pub fn modlist_folder_words(c: &Mo2Check) -> Result<String, String> {
+    let Some(stock) = stock_folder(&c.instance) else {
+        // A modlist that keeps its game elsewhere: the folder Mod Organizer names is the right one.
+        return Ok("The game folder this modlist uses. Mod Organizer names it, so you have nothing to choose:".into());
+    };
+    if same_text(&stock, &c.game) {
+        return Ok(format!("Use this one, {STOCK_FOLDER}, NOT your {} folder. It is Nuclear Sunset's own copy of the game:", store_of_any()));
+    }
+    let named = store_of(&c.game).map_or("another folder".to_string(), |s| format!("your {s} folder"));
+    Err(format!("Mod Organizer is set to {named}, NOT to Nuclear Sunset's own copy, {STOCK_FOLDER}. Set that folder in Mod Organizer, as Nuclear Sunset's setup guide shows. It names now:"))
+}
+
+fn store_of_any() -> &'static str {
+    "Steam, GOG or Epic"
+}
+
+/// What to say when `dir`, picked as the game folder, is not the one the Nuclear Sunset install
+/// `modlist` plays from: a shop's folder, or that install's own copy picked without its mods.
+pub fn picked_folder_words(dir: &Path, modlist: &Mo2Check) -> Option<String> {
+    let stock = stock_folder(&modlist.instance)?;
+    if same_text(dir, &stock) {
+        return Some("This is Nuclear Sunset's game folder. Set here, the game starts without Nuclear Sunset's mods. To play Nuclear Sunset, use its three steps above.".into());
+    }
+    let shop = store_of(dir)?;
+    Some(format!("This is your {shop} folder, NOT the one Nuclear Sunset uses. Nuclear Sunset plays from its own copy: {}", stock.display()))
+}
+
+/// Whether two paths are written alike, as Windows compares them: `/` or `\`, any case.
+fn same_text(a: &Path, b: &Path) -> bool {
+    let plain = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    plain(a) == plain(b)
 }
 
 /// A Mod Organizer 2 instance and profile to play through, as the Game folder page checks
@@ -122,6 +198,9 @@ pub fn check_mo2(picked: &Path, profile: &str) -> Result<Mo2Check, String> {
 /// [`check_mo2`] with the folder of global instances given (tests).
 fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<Mo2Check, String> {
     let instance = &fnv_install::mo2::resolve_instance(picked, global).ok_or_else(|| {
+        if let Some(shop) = store_of(picked) {
+            return format!("{} is your {shop} folder, NOT Nuclear Sunset's. Pick the folder Nuclear Sunset is installed in: the one that holds ModOrganizer.exe and {STOCK_FOLDER}.", picked.display());
+        }
         format!(
             "No Mod Organizer 2 instance found for {}: pick the folder that holds ModOrganizer.exe (a portable instance), or press Find it while MO2 is set to this instance (a global instance keeps its ModOrganizer.ini in %LOCALAPPDATA%\\ModOrganizer).",
             picked.display()

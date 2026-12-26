@@ -182,7 +182,7 @@ pub fn hand_over_to_wanted_channel() -> bool {
     let text = std::fs::read_to_string(home.config_file()).unwrap_or_default();
     let Some(here) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else { return false };
     let Some(dir) = chan::handoff(Channel::this(), chan::wanted(&text), &here, chan::installed) else { return false };
-    std::process::Command::new(dir.join(update::launcher_exe()))
+    std::process::Command::new(update::launcher_program(&dir))
         .args(crate::protocol::channel_args(std::env::args_os().skip(1)))
         .current_dir(dir)
         .spawn()
@@ -211,8 +211,8 @@ fn new_folders_listed_message(count: usize) -> Option<String> {
 }
 
 /// On a start with no game folder set (#2938): at the launcher's start, and on Play.
-const NEEDS_FOLDER: &str = "Set your Fallout: New Vegas folder here, then Save: the game needs it to start.";
-const NEEDS_FOLDER_FIRST: &str = "Set your Fallout: New Vegas folder first (here, then Save): the game cannot start without it.";
+const NEEDS_FOLDER: &str = "First setup: choose your game here. Playing Nuclear Sunset? Do its three steps. Without a modlist, set the game folder below and press Save.";
+const NEEDS_FOLDER_FIRST: &str = "Choose your game first: Nuclear Sunset's three steps, or the game folder below, then Save. The game cannot start without it.";
 
 #[derive(Clone)]
 struct NewestSave {
@@ -302,6 +302,8 @@ pub struct App {
     /// "Find my modlists": the search running, and what the last one found.
     mo2_scan: Option<std::sync::mpsc::Receiver<Vec<launch::Mo2Check>>>,
     mo2_found: Option<Vec<launch::Mo2Check>>,
+    /// The Game folder page has looked for modlists by itself (a first setup only).
+    first_look: bool,
     /// The controller (src/pad.rs): whether one is connected, and when to look again.
     pad: crate::pad::Pad,
     pad_on: bool,
@@ -1113,6 +1115,7 @@ impl App {
             boxes_read: Default::default(),
             mo2_scan: None,
             mo2_found: None,
+            first_look: false,
             pad: Default::default(),
             pad_on: false,
             pad_look: 0.0,
@@ -1251,7 +1254,7 @@ impl App {
             gpus: crate::gpu::adapters(),
             under_wine: crate::wine::under_wine(),
             languages: crate::display::language_choices(&fnv_util::words::dirs(
-                std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).as_deref(),
+                std::env::current_exe().ok().and_then(|e| e.parent().map(update::programs_dir)).as_deref(),
                 EngineHome::user().map(|h| h.root).as_deref(),
             )),
             reports_confirm: false,
@@ -1401,6 +1404,8 @@ impl App {
                 Some(Err(e)) => app.message = Some((format!("An interrupted update could not be finished: {e}. Download the release from its page."), true)),
                 None => {}
             }
+            // The first start after an update that moved the game into its own folder.
+            update::settle_layout(&dir, app.game().as_ref());
         }
         // Started by the updater (update::restart): say what changed.
         for a in std::env::args_os().skip(1) {
@@ -1566,26 +1571,23 @@ impl App {
     fn mo2_card(&mut self, ui: &mut egui::Ui) {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Playing a modlist (Nuclear Sunset, Tale of Two Wastelands, …)? Do these three steps; you do not need to start MO2, and NVForever only reads it.").small().color(theme::p().weak));
+            ui.label(format!("Nuclear Sunset plays from its own copy of the game: the folder named {} inside your Nuclear Sunset folder. NOT your Steam folder.", launch::STOCK_FOLDER));
+            ui.label(RichText::new("Install Nuclear Sunset with its own guide first and see that it starts. Then do these three steps. Mod Organizer does not need to run, and nothing in these folders is changed. Other modlists work the same way.").small().color(theme::p().weak));
             ui.add_space(4.0);
             if let Some(found) = self.mo2_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 self.mo2_scan = None;
-                self.mo2_found = Some(found);
+                self.modlists_found(found);
             }
-            ui.label(RichText::new("1. Pick your modlist").strong());
+            ui.label(RichText::new("1. Pick your Nuclear Sunset folder").strong());
             ui.horizontal(|ui| {
                 if self.mo2_scan.is_some() {
                     ui.add(egui::Spinner::new());
                     ui.label("Looking on your drives…");
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
                 } else if ui.add(gold_button("Find my modlists", self.mo2_edit.trim().is_empty())).clicked() {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let _ = tx.send(launch::find_modlists());
-                    });
-                    self.mo2_scan = Some(rx);
+                    self.find_modlists();
                 }
-                ui.label(RichText::new("or pick the folder yourself (the one with ModOrganizer.exe):").small().color(theme::p().weak));
+                ui.label(RichText::new("or pick the folder yourself, the one with ModOrganizer.exe in it:").small().color(theme::p().weak));
             });
             if let Some(found) = self.mo2_found.clone() {
                 if found.is_empty() {
@@ -1601,7 +1603,7 @@ impl App {
                 }
             }
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("Mod Organizer 2 folder").desired_width(ui.available_width() - 260.0));
+                ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("For example C:\\Modding\\Nuclear Sunset").desired_width(ui.available_width() - 260.0));
                 if cfg!(windows) && ui.add(theme::button(theme::Kind::Regular, "Browse…")).clicked() {
                     if let Some(d) = pick_folder("Your Mod Organizer 2 folder (the one holding ModOrganizer.exe)") {
                         self.mo2_edit = d.display().to_string();
@@ -1625,7 +1627,13 @@ impl App {
                             }
                         });
                     });
-                    ui.label(RichText::new(format!("{} plugins enabled; the game itself from {}.", c.plugins, c.game.display())).color(theme::p().good));
+                    let (words, color) = match launch::modlist_folder_words(&c) {
+                        Ok(w) => (w, theme::p().good),
+                        Err(w) => (w, theme::p().bad),
+                    };
+                    ui.label(RichText::new(words).color(color));
+                    ui.label(RichText::new(c.game.display().to_string()).monospace().strong());
+                    ui.label(RichText::new(format!("{} plugins are on in this profile.", c.plugins)).small().color(theme::p().weak));
                     ui.horizontal(|ui| {
                         let saved = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").is_some_and(|s| s == dir) && ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").is_some_and(|s| s == c.profile);
                         ui.label(RichText::new("3.").strong());
@@ -1644,9 +1652,51 @@ impl App {
                 }
                 Err(e) => {
                     ui.label(RichText::new(e).color(theme::p().bad));
+                    self.offer_modlist(ui);
                 }
             }
         });
+    }
+
+    /// Look for modlists on this PC, off the window's thread ([`launch::find_modlists`]).
+    fn find_modlists(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(launch::find_modlists());
+        });
+        self.mo2_scan = Some(rx);
+    }
+
+    /// The modlists found. On a first setup a Nuclear Sunset install among them is filled in as
+    /// step 1, and a game folder nobody saved (Steam's, filled in by [`Self::reload_ini`]) leaves its box.
+    fn modlists_found(&mut self, found: Vec<launch::Mo2Check>) {
+        if self.mo2_edit.trim().is_empty() && !self.folder_known() {
+            if let Some(ns) = found.iter().find(|c| launch::stock_folder(&c.instance).is_some()) {
+                self.mo2_edit = ns.instance.display().to_string();
+                self.mo2_profile = ns.profile.clone();
+                self.game_edit.clear();
+                self.boxes_read = self.folder_boxes();
+            }
+        }
+        self.mo2_found = Some(found);
+    }
+
+    /// The Nuclear Sunset install this PC has, as far as the page knows: the saved modlist, else
+    /// one found.
+    fn known_modlist(&self) -> Option<launch::Mo2Check> {
+        let saved = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").is_some_and(|s| !s.trim().is_empty());
+        let saved = saved.then(|| self.saved_mo2()).flatten().map(|(_, c)| c);
+        saved.into_iter().chain(self.mo2_found.iter().flatten().cloned()).find(|c| launch::stock_folder(&c.instance).is_some())
+    }
+
+    /// Under a wrong folder: a button that puts the right one into step 1.
+    fn offer_modlist(&mut self, ui: &mut egui::Ui) {
+        let Some(c) = self.known_modlist() else { return };
+        if self.mo2_edit.trim() != c.instance.display().to_string() && ui.add(gold_button("Use my Nuclear Sunset folder", true)).clicked() {
+            self.mo2_edit = c.instance.display().to_string();
+            self.mo2_profile = c.profile.clone();
+            self.message = Some(("Your Nuclear Sunset folder is filled in. Choose your profile, then press Use this modlist.".into(), false));
+        }
     }
 
     fn write_ini(&self, edit: impl FnOnce(String) -> String) -> Result<(), String> {
@@ -10193,12 +10243,17 @@ impl App {
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
+        // A first setup looks for the modlist by itself, once.
+        if !self.first_look && !self.folder_known() && self.mo2_scan.is_none() && self.mo2_found.is_none() && self.shot.is_none() {
+            self.first_look = true;
+            self.find_modlists();
+        }
         ui.heading(theme::heading_text("Game folder"));
-        ui.label(RichText::new("MODDED (MOD ORGANIZER 2)").small().strong().color(theme::p().gold_text));
+        ui.label(RichText::new("NUCLEAR SUNSET AND OTHER MODLISTS").small().strong().color(theme::p().gold_text));
         self.mo2_card(ui);
         ui.add_space(12.0);
         ui.label(RichText::new("WITHOUT A MODLIST").small().strong().color(theme::p().gold_text));
-        ui.label(RichText::new("Your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(theme::p().weak));
+        ui.label(RichText::new("Only for the game without Nuclear Sunset: your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(theme::p().weak));
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -10254,14 +10309,20 @@ impl App {
                 }
                 Err(_) => {}
             }
+            let picked = PathBuf::from(self.game_edit.trim());
+            if let Some(words) = self.known_modlist().and_then(|c| launch::picked_folder_words(&picked, &c)) {
+                ui.label(RichText::new(words).color(theme::p().bad));
+                self.offer_modlist(ui);
+            }
         });
+        ui.label(RichText::new("Forever Sunset is not made by the Nuclear Sunset team. Please ask us for help with it, not them.").small().color(theme::p().weak));
         ui.add_space(12.0);
         ui.label(RichText::new("PROGRAM").small().strong().color(theme::p().gold_text));
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             match &self.exe {
                 Some(p) => ui.label(format!("Starts {}", p.display())),
-                None => ui.label(RichText::new(format!("{} was not found beside the launcher.", launch::GAME_EXE)).color(theme::p().bad)),
+                None => ui.label(RichText::new(format!("{} was not found with the launcher.", launch::GAME_EXE)).color(theme::p().bad)),
             };
             if ui.add(theme::button(theme::Kind::Regular, "Choose the game program…")).clicked() {
                 if cfg!(windows) {
@@ -10293,6 +10354,16 @@ impl App {
                 self.channel_row(ui);
             }
             let install = install_dir(self.game().as_ref());
+            #[cfg(windows)]
+            if let Ok(dir) = &install {
+                let b = ui.add(theme::button(theme::Kind::Regular, "Add to Start menu and desktop"));
+                if b.on_hover_text("Puts a Forever Sunset shortcut on your desktop and one in your Start menu. Delete them like any other shortcut.").clicked() {
+                    self.message = Some(match crate::shortcuts::add(&update::launcher_program(dir)) {
+                        Ok(()) => (format!("{} is on your desktop and in your Start menu.", crate::fork::NAME), false),
+                        Err(e) => (format!("The shortcuts could not be made: {e}"), true),
+                    });
+                }
+            }
             let kept = install.as_ref().ok().and_then(|d| update::previous_version(d));
             match (&install, kept) {
                 (Ok(dir), Some((v, _))) => {

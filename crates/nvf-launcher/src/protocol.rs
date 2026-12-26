@@ -35,7 +35,7 @@ pub fn start() -> Startup {
             if let Ok(exe) = std::env::current_exe() {
                 if !exe.starts_with(std::env::temp_dir())
                     && !exe.components().any(|c| c.as_os_str() == "deps")
-                    && exe.file_name() == Some(crate::update::launcher_exe().as_ref())
+                    && [crate::update::launcher_exe(), crate::update::app_exe()].iter().any(|n| exe.file_name() == Some(n.as_ref()))
                 {
                     if let Some(path) = exe.to_str() {
                         register(path);
