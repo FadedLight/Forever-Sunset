@@ -3092,7 +3092,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         PostUpdate,
         (
             codemod_vfx::update_ropes_post_propagate,
-            codemod_hud::publish_camera_projection,
+            // Of this frame, with the frame warp's margin known.
+            codemod_hud::publish_camera_projection.after(bevy::camera::CameraUpdateSystems),
         )
             .after(bevy::transform::TransformSystems::Propagate)
             // Its new particles get their place's layer in the same frame.

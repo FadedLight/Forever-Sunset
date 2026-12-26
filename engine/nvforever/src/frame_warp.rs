@@ -42,6 +42,8 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, R
 use bevy::ui_render::ui_pass;
 use nvf_play::control::{ControlLocks, PlayerControl};
 use nvf_play::player::LookTurn;
+#[cfg(doc)]
+use nvf_play::player::look_turn_to_scripts;
 use nvf_play::PlayState;
 
 pub const KEY: &str = "frame-warp";
@@ -169,7 +171,7 @@ impl Plugin for FrameWarpPlugin {
         app.init_resource::<FrameWarp>()
             .init_resource::<Now>()
             .add_systems(First, give_back)
-            .add_systems(Update, publish.after(nvf_play::PlaySet::Input).before(nvf_play::PlaySet::Scripts))
+            .add_plugins(publish_in_time)
             .add_systems(PostUpdate, put_on.after(nvf_play::kill_cam::KillCamPlace).before(CameraUpdateSystems));
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
         render
@@ -192,6 +194,11 @@ impl Plugin for FrameWarpPlugin {
 }
 
 /// Tell the render thread this frame's look turn, as soon as the input is read.
+/// After the look input and before the scripts take the turn away ([`look_turn_to_scripts`]).
+fn publish_in_time(app: &mut App) {
+    app.add_systems(Update, publish.after(nvf_play::PlaySet::Input).before(nvf_play::player::MoveStep::Scripts));
+}
+
 fn publish(
     row: Res<FrameWarp>,
     mut now: ResMut<Now>,
@@ -213,7 +220,7 @@ fn publish(
 /// On the player's camera while the wider view is on it: the game's own field of view and the
 /// one drawn.
 #[derive(Component, Clone, Copy, Debug)]
-struct Wider {
+pub struct Wider {
     base: f32,
     drawn: f32,
 }
@@ -221,6 +228,17 @@ struct Wider {
 /// `fov` with the margin round it.
 fn wider(fov: f32) -> f32 {
     2.0 * ((fov * 0.5).tan() * MARGIN).atan()
+}
+
+/// The matrix of what the screen shows, for whatever puts something on the HUD after
+/// [`CameraUpdateSystems`]: the camera's own, or without the margin while it draws wider.
+pub fn shown(camera: &Camera, wide: Option<&Wider>) -> Mat4 {
+    let mut clip = camera.clip_from_view();
+    if wide.is_some() {
+        clip.x_axis.x *= MARGIN;
+        clip.y_axis.y *= MARGIN;
+    }
+    clip
 }
 
 /// The frame's start: the game's own field of view back, in the camera's matrix too, which the
@@ -525,6 +543,48 @@ mod tests {
         assert!(!app.world().resource::<Now>().on && app.world().get::<Wider>(cam).is_none());
         let Some(Projection::Perspective(p)) = app.world().get::<Projection>(cam) else { panic!("a perspective") };
         assert_eq!(p.fov, 1.0);
+    }
+
+    /// Something put on the HUD by the camera's matrix stands where the screen shows the thing,
+    /// not where the wider picture has it.
+    #[test]
+    fn the_hud_uses_what_the_screen_shows() {
+        let own = PerspectiveProjection { fov: 1.0, ..default() };
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = PerspectiveProjection { fov: wider(1.0), ..own.clone() }.get_clip_from_view();
+        let wide = Wider { base: 1.0, drawn: wider(1.0) };
+        assert!(shown(&camera, Some(&wide)).abs_diff_eq(own.get_clip_from_view(), 1e-5));
+        assert_eq!(shown(&camera, None), camera.computed.clip_from_view);
+    }
+
+    /// The turn is told before the scripts' hand-over empties it, whatever order the two were
+    /// added in.
+    #[test]
+    fn the_turn_is_read_before_the_scripts_take_it() {
+        #[derive(Resource, Default)]
+        struct Told(Option<[f32; 2]>);
+        for scripts_first in [true, false] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+                .insert_state(PlayState::Playing)
+                .init_resource::<PlayerControl>()
+                .init_resource::<Now>()
+                .init_resource::<Told>()
+                .insert_resource(FrameWarp { on: true })
+                .configure_sets(Update, nvf_play::player::MoveStep::Scripts.after(nvf_play::PlaySet::Input).before(nvf_play::PlaySet::Scripts))
+                .add_systems(Update, (|mut t: ResMut<LookTurn>| t.0 = [0.25, -0.5]).in_set(nvf_play::PlaySet::Input));
+            if scripts_first {
+                app.add_plugins((nvf_play::player::look_turn_to_scripts, publish_in_time));
+            } else {
+                app.add_plugins((publish_in_time, nvf_play::player::look_turn_to_scripts));
+            }
+            // A frame no other test tells, as they share the one turn.
+            app.world_mut().resource_mut::<Now>().frame = 1 << 40;
+            app.add_systems(Last, |now: Res<Now>, mut told: ResMut<Told>| told.0 = NEWEST.of(now.frame, Duration::ZERO).map(|t| t.by));
+            app.update();
+            assert_eq!(app.world().resource::<Told>().0, Some([0.25, -0.5]), "scripts first: {scripts_first}");
+            assert_eq!(app.world().resource::<LookTurn>().0, [0.0; 2]);
+        }
     }
 
     /// The shader is valid for both kinds of depth, and its copies of the engine's figures hold.

@@ -215,13 +215,13 @@ impl Nodes<'_, '_> {
 }
 
 /// Places every attached rect (nothing to do, and nothing read, without one).
-fn place(script: Option<ResMut<ScriptState>>, cameras: Query<(&Camera, &Projection, &GlobalTransform), MainCamera>, windows: Query<&Window, With<PrimaryWindow>>, nodes: Nodes) {
+fn place(script: Option<ResMut<ScriptState>>, cameras: Query<(&Camera, &Projection, &GlobalTransform, Option<&crate::frame_warp::Wider>), MainCamera>, windows: Query<&Window, With<PrimaryWindow>>, nodes: Nodes) {
     let Some(mut script) = script else { return };
     let Some(rt) = script.rt.as_mut() else { return };
     if rt.game.ui_extra.attached.is_empty() {
         return;
     }
-    let view = cameras.iter().find(|(c, ..)| c.is_active).map(|(c, p, t)| View { clip_from_view: c.clip_from_view(), view_from_world: t.to_matrix().inverse(), far: p.far() });
+    let view = cameras.iter().find(|(c, ..)| c.is_active).map(|(c, p, t, wide)| View { clip_from_view: crate::frame_warp::shown(c, wide), view_from_world: t.to_matrix().inverse(), far: p.far() });
     let screen = windows.single().ok().map(|w| nvf_play::tiles::screen_size(w.width(), w.height()));
     let ui_scale = f64::from(nvf_play::interface::ui_scale());
     let mut why: Vec<(FormId, String, Hidden)> = Vec::new();

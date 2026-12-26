@@ -487,12 +487,12 @@ fn spawn_radial_menu(
 /// `hud-overlay.world-to-screen` always sees an accurate, non-stale snapshot.
 pub fn publish_camera_projection(
     bridge: Option<Res<Phase2b1Bridge>>,
-    cam_q: Query<(&Camera, &GlobalTransform), crate::fly::WorldCamera>,
+    cam_q: Query<(&Camera, &GlobalTransform, Option<&crate::frame_warp::Wider>), crate::fly::WorldCamera>,
 ) {
     let Some(bridge) = bridge else {
         return;
     };
-    let Ok((cam, gt)) = cam_q.single() else {
+    let Ok((cam, gt, wide)) = cam_q.single() else {
         bridge.publish_camera(CameraProjectionSnapshot::default());
         return;
     };
@@ -503,7 +503,7 @@ pub fn publish_camera_projection(
         return;
     }
     let view_from_world = m.inverse();
-    let view_proj = cam.clip_from_view() * view_from_world;
+    let view_proj = crate::frame_warp::shown(cam, wide) * view_from_world;
     let cam_pos = gt.translation();
     let cam_forward = gt.forward().as_vec3();
     let valid = view_proj.is_finite() && cam_pos.is_finite() && cam_forward.is_finite();

@@ -381,6 +381,12 @@ pub fn asked_turn(delta: Vec2, sensitivity: f32, invert_y: bool) -> [f32; 2] {
     [delta.x * sensitivity, dy * sensitivity]
 }
 
+/// The look turn's hand-over to the scripts: after the scripts' moves, before they run (#7899).
+/// It empties [`LookTurn`], so whoever else reads the turn does it before [`MoveStep::Scripts`].
+pub fn look_turn_to_scripts(app: &mut App) {
+    app.init_resource::<LookTurn>().add_systems(Update, tell_look_turn.after(mouse_look).after(MoveStep::Scripts).before(PlaySet::Scripts));
+}
+
 /// Tell the scripts the frame's look turn ([`LookTurn`]), after [`mouse_look`] set it.
 /// It is taken, so a frame the look does not run on (a menu) tells no turn.
 fn tell_look_turn(mut turned: ResMut<LookTurn>, mut script: Option<ResMut<crate::script::ScriptState>>, mut told: Local<u32>) {
@@ -585,10 +591,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(Startup, (init_player, crate::control::init_settings))
             .add_systems(PreUpdate, crate::control::init_settings.run_if(crate::sim::settings_changed))
             .add_systems(Update, (grab_cursor, read_input, crate::control::read_controls, mouse_look).chain().in_set(PlaySet::Input))
-            .init_resource::<LookTurn>()
-            // A hand-over to the scripts: after the scripts' moves, before they run (#7899).
-            .add_systems(Update, tell_look_turn.after(mouse_look).after(MoveStep::Scripts).before(PlaySet::Scripts))
-            .add_plugins(crate::vanity::VanityPlugin)
+            .add_plugins((look_turn_to_scripts, crate::vanity::VanityPlugin))
             .init_resource::<RunPace>()
             .init_resource::<PerkSpeed>()
             .init_resource::<StatSpeed>()
