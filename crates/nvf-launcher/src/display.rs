@@ -24,6 +24,8 @@ pub struct Monitor {
     pub position: (i32, i32),
     pub modes: Vec<(u32, u32)>,
     pub primary: bool,
+    /// The refresh rate now, in Hz; 0: not known.
+    pub hz: u32,
 }
 
 /// Display sync, as `DisplaySync::name` / `stored` have it (frame_pace.rs).
@@ -359,7 +361,7 @@ pub fn monitors() -> Vec<Monitor> {
             }
             modes.push((mode.dmPelsWidth, mode.dmPelsHeight));
         }
-        out.push(Monitor { name: wide(&dd.DeviceName), size: (dm.dmPelsWidth, dm.dmPelsHeight), position: (p.x, p.y), modes, primary: dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 });
+        out.push(Monitor { name: wide(&dd.DeviceName), size: (dm.dmPelsWidth, dm.dmPelsHeight), position: (p.x, p.y), modes, primary: dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0, hz: if dm.dmDisplayFrequency > 1 { dm.dmDisplayFrequency } else { 0 } });
     }
     out.sort_by_key(|m| m.position);
     out
@@ -560,7 +562,7 @@ mod tests {
     }
 
     fn monitor(name: &str, size: (u32, u32), modes: &[(u32, u32)]) -> Monitor {
-        Monitor { name: name.into(), size, position: (0, 0), modes: modes.to_vec(), primary: false }
+        Monitor { name: name.into(), size, position: (0, 0), modes: modes.to_vec(), primary: false, hz: 60 }
     }
 
     #[test]

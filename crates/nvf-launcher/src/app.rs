@@ -3868,6 +3868,7 @@ impl App {
                 .small()
                 .color(theme::p().weak),
         );
+        self.looks_card(ui);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a setting, on any tab").desired_width(320.0));
             if !self.find.is_empty() && ui.add(theme::button(theme::Kind::Regular, "Clear")).clicked() {
@@ -4086,6 +4087,70 @@ impl App {
             return false;
         }
         self.mods.as_ref().is_some_and(|list| list.entries.iter().any(|e| e.active && e.name.eq_ignore_ascii_case(crate::bench::FO3_MASTER)))
+    }
+
+    /// What the looks go by (`presets`): the chosen card, or the strongest here on Auto, and the
+    /// display the game starts on.
+    fn looks_pc(&self) -> crate::presets::Pc {
+        use crate::presets::{power, Pc, Power};
+        let names: Vec<String> = match self.stored.get(nvf_settings_layout::gpu::KEY).and_then(|v| crate::gpu::chosen(&self.gpus, v)) {
+            Some(i) if i > 0 => nvf_settings_layout::gpu::choices(&self.gpus).get(i - 1).map(|g| vec![g.name.clone()]).unwrap_or_default(),
+            _ => self.gpus.iter().map(|g| g.name.clone()).collect(),
+        };
+        let card = names.into_iter().max_by_key(|n| (power(n), crate::dlss::is_rtx(n))).unwrap_or_default();
+        let screen = crate::display::chosen_monitor(&self.monitors, self.stored.get("monitor").map(String::as_str));
+        let rtx = crate::dlss::is_rtx(&card);
+        Pc {
+            power: if card.is_empty() { Power::Slow } else { power(&card) },
+            rtx,
+            dlss: rtx && self.dlss.windows && self.dlss.complete(),
+            size: screen.map_or((1920, 1080), |m| m.size),
+            hz: screen.map_or(0, |m| m.hz),
+        }
+    }
+
+    /// The four looks and the way back (`presets`), over the settings' tabs. Each writes the INI
+    /// at once; none while the game runs or while the page has changes not saved yet.
+    fn looks_card(&mut self, ui: &mut egui::Ui) {
+        use crate::presets::{self, Look};
+        let pc = self.looks_pc();
+        let (now, own) = (presets::current(&self.ini_text, &pc), presets::has_own(&self.ini_text));
+        let (game_on, dirty) = (self.running(), !self.edits.is_empty());
+        let free = !game_on && !dirty && self.home.is_some();
+        type Edit = Box<dyn FnOnce(String) -> String>;
+        let mut act: Option<(Edit, String)> = None;
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Graphics for this PC").strong());
+                for look in Look::ALL {
+                    let r = ui.add_enabled(free, gold_button(look.name(), now == Some(look))).on_hover_text(look.note());
+                    if r.clicked() {
+                        act = Some((Box::new(move |t| presets::take(&t, look, &pc)), format!("{}: the game uses it at its next start.", look.name())));
+                    }
+                }
+                if own {
+                    if ui.add_enabled(free, theme::button(theme::Kind::Regular, "My own settings")).on_hover_text("Puts your graphics settings back as they were before the first of these.").clicked() {
+                        act = Some((Box::new(|t| presets::give_back(&t)), "Your own graphics settings are back.".to_string()));
+                    }
+                    if now.is_none() && ui.add_enabled(free, theme::button(theme::Kind::Regular, "Keep these as mine")).on_hover_text("My own settings brings back what is set now, in place of the older ones.").clicked() {
+                        act = Some((Box::new(|t| presets::keep_own(&t)), "Kept as your own settings.".to_string()));
+                    }
+                }
+            });
+            let words = match (game_on, dirty, now) {
+                (true, ..) => "Close the game first: it writes its own settings when it closes.".to_string(),
+                (_, true, _) => "Save or undo the changes on this page first.".to_string(),
+                (.., Some(look)) => format!("{}: {}", look.name(), look.note()),
+                (.., None) => "Custom: your own mix. These set only graphics rows, and yours are kept to go back to.".to_string(),
+            };
+            ui.label(RichText::new(words).small().color(theme::p().weak));
+        });
+        ui.add_space(6.0);
+        if let Some((edit, done)) = act {
+            let r = self.write_ini(edit);
+            self.after_write(r, Some(&done));
+        }
     }
 
     fn ini_form_dirty(&self) -> bool {

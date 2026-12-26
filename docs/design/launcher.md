@@ -313,6 +313,21 @@ Graphics, the launcher on High performance [design].
   or a screenshot (`NVF_LAUNCHER_SHOT`) does not get it unless the page is `intro`. The
   words are NVForever's own; a test holds the Settings page's tab names to `LAUNCHER_TABS`.
 
+### Graphics for this PC (Nuclear Sunset fork)
+
+Over the Settings page's tabs, four buttons set the graphics rows at once: **Performance,
+Balanced, Quality, Cinematic** (`src/presets.rs`, `TABLE` and `rows`) [design: Light 2026-12-25].
+
+- They set graphics rows only: never the mod list, keys, controller, HUD, sound or gameplay, nor
+  colours, HDR, texture size or the memory limit. No experimental row is turned on.
+- The values follow the card's class, read from its name (`power`), and the display's size and
+  refresh rate. The card's memory is not read.
+- The first one taken keeps the rows as they were (`[Launcher] own-graphics`); **My own
+  settings** puts them back. After a change by hand the card reads Custom, and **Keep these as
+  mine** makes that mix the one to go back to.
+- They wait while the game runs or the page has unsaved changes, and count from the next start.
+- The frame rate each look reaches is not measured yet.
+
 ## Top and bottom bars
 
 - The site's next-release countdown (the `nextRelease` block of the site's

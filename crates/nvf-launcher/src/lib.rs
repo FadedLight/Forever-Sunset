@@ -45,6 +45,8 @@ mod mods_bench;
 pub mod mobile;
 pub mod news;
 #[cfg(feature = "desktop")]
+mod presets;
+#[cfg(feature = "desktop")]
 mod path_box;
 #[cfg(feature = "desktop")]
 mod readable;
