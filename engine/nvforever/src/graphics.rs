@@ -315,6 +315,8 @@ pub struct Graphics {
     pub rt_lamp_shadows: bool,
     /// Characters cast them too (off in every preset) [design].
     pub rt_character_shadows: bool,
+    /// Those characters built as clusters where the GPU can (off in every preset) [design].
+    pub rt_clusters: bool,
     /// Depth-tested replacements for interior window cards [design, #4698].
     pub interior_beams: bool,
 }
@@ -364,7 +366,7 @@ impl Reflections {
 /// The keys of `--graphics-only`: the settings page's switches and the anti-aliasing,
 /// shadow-filter, full-detail, distant-object, cloud-level, reflection and bounce-look choices
 /// that are not vanilla's, in the order of [`Graphics::describe`].
-pub const KEYS: [&str; 44] = [
+pub const KEYS: [&str; 45] = [
     "ambient-occlusion",
     "fine-shadows",
     "bloom",
@@ -409,6 +411,7 @@ pub const KEYS: [&str; 44] = [
     "rt-bounce-look-pronounced",
     "rt-lamp-shadows",
     "rt-character-shadows",
+    "rt-clusters",
 ];
 
 impl Graphics {
@@ -517,6 +520,7 @@ impl Graphics {
             rt_bounce_look: crate::rt_settings::Look::Faithful,
             rt_lamp_shadows: false,
             rt_character_shadows: false,
+            rt_clusters: false,
             // Off in every preset: an addition of our own [design, #4698].
             interior_beams: false,
         }
@@ -583,6 +587,7 @@ impl Graphics {
             crate::rt_settings::OUTDOORS_KEY => &mut self.rt_bounce_outdoors,
             crate::rt_settings::LAMP_SHADOWS_KEY => &mut self.rt_lamp_shadows,
             crate::rt_settings::CHARACTERS_KEY => &mut self.rt_character_shadows,
+            crate::rt_settings::CLUSTERS_KEY => &mut self.rt_clusters,
             "interior-beams" => &mut self.interior_beams,
             _ => return None,
         })
@@ -689,6 +694,7 @@ impl Graphics {
             (self.rt_bounce_light && self.rt_bounce_look != crate::rt_settings::Look::Faithful, self.rt_bounce_look.describe()),
             (self.rt_bounce_light && self.rt_lamp_shadows, "ray-traced lamp shadows"),
             (self.rt_bounce_light && self.rt_lamp_shadows && self.rt_character_shadows, "ray-traced character shadows"),
+            (self.rt_bounce_light && self.rt_lamp_shadows && self.rt_character_shadows && self.rt_clusters, "ray tracing clusters"),
         ];
         let mut on: Vec<&str> = names.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if self.fsr().is_some() {

@@ -815,7 +815,7 @@ struct Args {
     /// Instead of --graphics: exactly these improvements on, by the settings page's keys
     /// (ambient-occlusion, fine-shadows, bloom, sharpen, anisotropic, light-shafts,
     /// water-reflections, water-effects, terrain-height-blend, terrain-anti-tiling, terrain-parallax, cloud-shadows, terrain-shadows, heat-haze, desert-haze, volumetric-clouds, volumetric-light, interior-beams, aerial-perspective, night-sky-detail, distant-lights, physical-pbr,
-    /// subsurface-scattering, ssgi, screen-space-reflections, rt-bounce-light, rt-bounce-light-outdoors, rt-lamp-shadows, rt-character-shadows, and mesh-terrain-blend, which no look turns on) and choices (fxaa, smaa or taa instead of --msaa;
+    /// subsurface-scattering, ssgi, screen-space-reflections, rt-bounce-light, rt-bounce-light-outdoors, rt-lamp-shadows, rt-character-shadows, rt-clusters, and mesh-terrain-blend, which no look turns on) and choices (fxaa, smaa or taa instead of --msaa;
     /// shadow-filter-hardware or shadow-filter-temporal; full-detail-7x7 or full-detail-9x9;
     /// distant-objects-8 or distant-objects-12; volumetric-clouds-performance or
     /// volumetric-clouds-high instead of volumetric-clouds, which is Normal; authored-reflections-scene,
@@ -2713,6 +2713,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // before the lighting hooks are installed; the page's rows change the next start's.
     let rt = rt_settings::decide(&graphics, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
     rt_settings::set(rt);
+    rt_shadows::clusters::ask_at_start(&mut app);
     app.add_systems(Startup, move || info!("ray-traced lighting: {}", rt.words()));
     app.add_systems(Startup, move || info!("authored materials: {}", if authored { "on (sets under textures\\pbr\\ are used where a pack has them)" } else { "off (setting)" }));
     // Reflections on authored materials (#2981): the run's state by the same rule, fixed

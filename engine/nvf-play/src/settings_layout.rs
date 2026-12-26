@@ -615,6 +615,7 @@ mod shared_table_tests {
         ("rt-bounce-look", "Graphics"),
         ("rt-lamp-shadows", "Graphics"),
         ("rt-character-shadows", "Graphics"),
+        ("rt-clusters", "Graphics"),
         ("tonemap-preset", "Graphics"),
         ("distant-lights", "Graphics"),
         ("volumetric-light", "Graphics"),
@@ -1100,6 +1101,8 @@ mod shared_table_tests {
         assert_eq!(needs("rt-lamp-shadows"), vec![bounce, not_physical]);
         let lamps = Rule { parent: "rt-lamp-shadows", choices: &[], why: "Needs Ray-traced lamp shadows." };
         assert_eq!(needs("rt-character-shadows"), vec![bounce, lamps, not_physical]);
+        let characters = Rule { parent: "rt-character-shadows", choices: &[], why: "Needs Ray-traced character shadows." };
+        assert_eq!(needs("rt-clusters"), vec![bounce, lamps, characters, not_physical]);
         assert_eq!(l.control_placement("bind:Jump").unwrap().path(), "Controls > Movement");
         assert_eq!(l.control_placement("bind:Sprint").unwrap().path(), "Controls > Movement", "beside the movement controls (#3000)");
         // Sprint is not greyed under the Global Toggle, as its Advanced Movement neighbours

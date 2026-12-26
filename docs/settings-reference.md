@@ -2382,6 +2382,20 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - More: docs/design/rt-shadows.md
 - Registered in `engine/nvforever/src/rt_settings.rs`
 
+### `rt-clusters`: Ray tracing clusters, NVIDIA (experimental)
+
+- On the page: On: NVIDIA's newer way of ray tracing moving things, for the shadows of the row above. Same picture, less graphics time. Takes effect at the next start. Not in the original.
+- In full: The people and creatures of Ray-traced character shadows are cut into clusters of 64
+  triangles and built through the Vulkan extension `VK_NV_cluster_acceleration_structure`, the
+  released form of what Microsoft previews for DirectX 12. Measured alone on an RTX 4060 Ti:
+  200,000 moving triangles in 0.25 ms instead of 0.60 ms, 8,000 in 0.10 ms instead of 0.22 ms.
+  Needs Ray-traced character shadows and what that row needs, and an NVIDIA GPU whose driver
+  has the extension; greyed otherwise. Whatever cannot be built this way is built the usual
+  way. Read at the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-clusters`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
 ### `tonemap-preset`: Tonemapping preset
 
 - On the page: Visual look preset: tonemapping, grading, bloom, post, lighting and

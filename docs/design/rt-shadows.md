@@ -520,7 +520,7 @@ the effects is built for them.
 ## S3: characters
 
 Behind a row of its own, **Ray-traced character shadows (experimental)** (`rt-character-shadows`,
-off in every preset, read at the start, needs the lamp shadows). Not measured yet. Code:
+off in every preset, read at the start, needs the lamp shadows). Not measured in the game yet. Code:
 `rt_shadows/characters.rs`, `characters.wgsl`.
 
 - **Which shapes**: each frame, after the lamp slots, every shown shape of an actor or the player
@@ -537,6 +537,36 @@ off in every preset, read at the start, needs the lamp shadows). Not measured ye
 - **The look's contact rays** pass characters by (an instance mask of their own), so the look is what it was.
 - The log says once a visit how often it was built, the most shapes and triangles, and the GPU's
   time for posing and both builds.
+
+### S3, clusters
+
+Behind a row of its own again, **Ray tracing clusters, NVIDIA (experimental)** (`rt-clusters`, off in
+every preset, read at the start, needs the characters' row). The same structure built through
+`VK_NV_cluster_acceleration_structure`, the released Vulkan form of the clustered geometry Microsoft
+previews for DirectX 12 [documented: devblogs.microsoft.com/directx/clas-ptlas-preview; the extension's
+reference pages at docs.vulkan.org]. Code: `engine/nvf-clusters`, `rt_shadows/clusters.rs`, and
+`vulkan/nvf_own_blas.rs` in the vendored wgpu-hal.
+
+- **What**: the posed triangles in the order they lie in, 64 to a cluster, sharing one list of
+  indices; each cluster built, then one bottom level structure over them. No shader changes: the ray
+  queries met the same triangles at the same distances without any opt-in [observed: `clusters-check`,
+  RTX 4060 Ti, driver 621.47, 262,144 rays at each of four sizes, none different].
+- **How it gets past wgpu**: wgpu makes, tracks and frees the structure; for a structure asked for
+  with one pair of flags the vendored wgpu-hal asks the builder for its size and lets it record the
+  build. Anything it declines is built the usual way in the same memory.
+- **Measured alone** (`cargo run --release -p nvf-clusters --example clusters-check`, build of the
+  bottom and top level structures, middle of 112; ordinary, then clusters):
+
+  | Triangles moving | RTX 4060 Ti | RTX 2080 Super |
+  |---|---|---|
+  | 8,000 | 0.217 → 0.097 ms | 0.332 → 0.154 ms |
+  | 30,000 | 0.292 → 0.134 ms | 0.424 → 0.229 ms |
+  | 100,000 | 0.379 → 0.199 ms | 0.547 → 0.272 ms |
+  | 200,000 | 0.601 → 0.249 ms | 0.883 → 0.344 ms |
+
+  Tracing took about the same time up to 30,000 and up to 8 % longer at 200,000 (0.183 and 0.198 ms
+  for 2.1 million rays on the first, 0.395 and 0.418 ms on the second); memory is the same within
+  2 %. In a frame that is a tenth to half of a millisecond saved. Not measured in the game yet.
 
 ## Not yet
 

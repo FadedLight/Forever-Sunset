@@ -1,6 +1,6 @@
 //! The ray-traced lighting rows (#3009) [design]: the player's switches for what was, until now,
 //! behind developer aids alone, an engineering choice of NVForever's, not the original game's.
-//! Five rows under Graphics > Lighting and Effects, **off in every preset** (the maintainer's
+//! Six rows under Graphics > Lighting and Effects, **off in every preset** (the maintainer's
 //! defaults do not change), each read once at the start like Physical lighting
 //! (`settings::physical_pbr_asked`): the command line's (`--graphics-only`), then the INI's
 //! stored row ([`decide`]).
@@ -23,6 +23,8 @@
 //! - **Ray-traced lamp shadows** (`rt-lamp-shadows`): the RT effects' hard arm.
 //! - **Ray-traced character shadows** (`rt-character-shadows`): people and creatures cast those
 //!   shadows too (rt_shadows/characters.rs).
+//! - **Ray tracing clusters** (`rt-clusters`): those people and creatures built NVIDIA's newer way
+//!   (rt_shadows/clusters.rs); the picture is the same.
 //!
 //! **The developer aids still win** in a build with them (dev_aids.rs): an aid that is set
 //! decides its own value whatever the row says, as before; one that is not set leaves it to the
@@ -45,13 +47,14 @@ use nvf_play::settings::{add_choice_list, add_setting, set_disabled_status, set_
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-/// The rows' keys: the five the known-crash rule refuses, from the list the launcher reads
+/// The rows' keys: the six the known-crash rule refuses, from the list the launcher reads
 /// too (nvf_settings_layout `known_crash::ROWS`, #8367).
 pub(crate) const BOUNCE_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[0];
 pub(crate) const OUTDOORS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[1];
 pub(crate) const LOOK_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[2];
 pub(crate) const LAMP_SHADOWS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[3];
 pub(crate) const CHARACTERS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[4];
+pub(crate) const CLUSTERS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[5];
 /// The command-line switch every row weighs against the INI at the start.
 pub(crate) const SWITCHES: &str = "--graphics-only";
 
@@ -63,6 +66,7 @@ pub(crate) const OUTDOORS_NOTE: &str = "On: alleys, porches and spots under roof
 pub(crate) const LOOK_NOTE: &str = "Softer and Pronounced deepen the shade under ledges; with Physical lighting they make the bounce stronger instead. Takes effect at the next start.";
 pub(crate) const LAMP_SHADOWS_NOTE: &str = "On: up to four lamps in view cast sharp shadows indoors, traced on the GPU. Actors cast them only with the row below. Takes effect at the next start. Not in the original.";
 pub(crate) const CHARACTERS_NOTE: &str = "On: people and creatures cast the ray-traced lamp shadows too. Costs graphics time with many of them near a lamp. Takes effect at the next start. Not in the original.";
+pub(crate) const CLUSTERS_NOTE: &str = "On: NVIDIA's newer way of ray tracing moving things, for the shadows of the row above. Same picture, less graphics time. Takes effect at the next start. Not in the original.";
 
 /// The bounce light's look (the Bounce light look row).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -284,7 +288,7 @@ fn room_scales_words((bounce, kept): (f32, f32), var: impl Fn(&str) -> Option<St
     })
 }
 
-/// The run's choice of the five rows, fixed at the start.
+/// The run's choice of the six rows, fixed at the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Choice {
     pub(crate) bounce: bool,
@@ -292,19 +296,20 @@ pub(crate) struct Choice {
     pub(crate) look: Look,
     pub(crate) lamp_shadows: bool,
     pub(crate) characters: bool,
+    pub(crate) clusters: bool,
 }
 
 impl Default for Choice {
     /// Every preset's: nothing ray-traced, the outdoors row off too (opt-in).
     fn default() -> Self {
-        Choice { bounce: false, outdoors: false, look: Look::Faithful, lamp_shadows: false, characters: false }
+        Choice { bounce: false, outdoors: false, look: Look::Faithful, lamp_shadows: false, characters: false, clusters: false }
     }
 }
 
 impl Choice {
     /// The choice the rows' values stand for.
     pub(crate) fn of(g: &Graphics) -> Choice {
-        Choice { bounce: g.rt_bounce_light, outdoors: g.rt_bounce_outdoors, look: g.rt_bounce_look, lamp_shadows: g.rt_lamp_shadows, characters: g.rt_character_shadows }
+        Choice { bounce: g.rt_bounce_light, outdoors: g.rt_bounce_outdoors, look: g.rt_bounce_look, lamp_shadows: g.rt_lamp_shadows, characters: g.rt_character_shadows, clusters: g.rt_clusters }
     }
 
     /// Whether anything ray-traced runs for it: the bounce light. The other rows need it
@@ -320,11 +325,12 @@ impl Choice {
             return "off".into();
         }
         format!(
-            "bounce light on{}, look {}, lamp shadows {}{}",
+            "bounce light on{}, look {}, lamp shadows {}{}{}",
             if self.outdoors { "" } else { " (indoors only)" },
             self.look.name(),
             if self.lamp_shadows { "on" } else { "off" },
-            if self.lamp_shadows && self.characters { ", characters cast them" } else { "" }
+            if self.lamp_shadows && self.characters { ", characters cast them" } else { "" },
+            if self.lamp_shadows && self.characters && self.clusters { " (as clusters where the GPU can)" } else { "" }
         )
     }
 }
@@ -364,6 +370,7 @@ pub(crate) fn decide(g: &Graphics, given: Option<&GivenSwitches>) -> Choice {
         look: nvf_play::settings::after_ini(line.look, stored_look, given, SWITCHES),
         lamp_shadows: switch(LAMP_SHADOWS_KEY, line.lamp_shadows),
         characters: switch(CHARACTERS_KEY, line.characters),
+        clusters: switch(CLUSTERS_KEY, line.clusters),
     }
 }
 
@@ -659,7 +666,7 @@ pub(crate) fn refused_note(answer: Answer, on: bool) -> Option<String> {
     Some(fnv_util::words::trf(REFUSED_NOTE, &[("why", &fnv_util::words::tr(why))]))
 }
 
-/// Whether the five rows are on in `w` (a look past Faithful counts as on); off where the
+/// Whether the six rows are on in `w` (a look past Faithful counts as on); off where the
 /// graphics state is not there.
 fn bounce_on(w: &World) -> bool {
     w.get_resource::<Graphics>().is_some_and(|g| g.rt_bounce_light)
@@ -676,9 +683,12 @@ fn lamp_shadows_on(w: &World) -> bool {
 fn characters_on(w: &World) -> bool {
     w.get_resource::<Graphics>().is_some_and(|g| g.rt_character_shadows)
 }
+fn clusters_on(w: &World) -> bool {
+    w.get_resource::<Graphics>().is_some_and(|g| g.rt_clusters)
+}
 
 /// The bounce light row set to `on`. Turned off while the device refused the bounce light, the rows
-/// that need it are settled with it (the outdoors row and both shadow rows off, the look Faithful):
+/// that need it are settled with it (the outdoors row and both shadow rows and the clusters off, the look Faithful):
 /// the shared rule then greys them (nvf_settings_layout `NEEDS`), a greyed row takes no edit, and
 /// a refused bounce light cannot be turned on again, so a child left on would stay on, greyed by
 /// that rule, with no way to turn it off, against its note ([`REFUSED_NOTE`]). None of them runs
@@ -694,6 +704,7 @@ fn set_bounce(w: &mut World, on: bool) {
         g.rt_bounce_look = Look::Faithful;
         g.rt_lamp_shadows = false;
         g.rt_character_shadows = false;
+        g.rt_clusters = false;
     }
 }
 
@@ -702,7 +713,7 @@ pub(crate) fn has_ray_queries(device: &wgpu::Device) -> bool {
     device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
 }
 
-/// The five rows, in the Graphics group (settings.rs), each greyed while it is off and the device
+/// The six rows, in the Graphics group (settings.rs), each greyed while it is off and the device
 /// refused its feature in this run ([`refused_status`], the reason in its note while on,
 /// [`refused_note`]); the shared rules (nvf_settings_layout `NEEDS`, `NEEDS_CHOICE`) grey the
 /// last three while the bounce light is off, and the outdoors row and the lamp shadows while
@@ -722,9 +733,9 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
         },
     );
     app.add_systems(Update, hear_known_crash);
-    // All five are read once at the start ([`set`], the run's [`choice`]): a change takes effect
+    // All six are read once at the start ([`set`], the run's [`choice`]): a change takes effect
     // at the next start, as their notes say.
-    for key in [BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY] {
+    for key in [BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY, CLUSTERS_KEY] {
         nvf_play::settings::set_applies_at_start(app, key);
     }
     set_disabled_status(app, BOUNCE_KEY, |w| refused_status(answer(Feature::Bounce), bounce_on(w)));
@@ -781,6 +792,21 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
     );
     set_disabled_status(app, CHARACTERS_KEY, |w| refused_status(child_heard(Feature::Effects), characters_on(w)));
     set_note_now(app, CHARACTERS_KEY, |w| refused_note(child_heard(Feature::Effects), characters_on(w)));
+    add_setting(
+        app,
+        Setting {
+            key: CLUSTERS_KEY,
+            group,
+            label: "Ray tracing clusters, NVIDIA (experimental)",
+            note: CLUSTERS_NOTE,
+            switches: SWITCHES,
+            get: |w| w.resource::<Graphics>().rt_clusters,
+            set: |w, on| w.resource_mut::<Graphics>().rt_clusters = on,
+            slider: None,
+        },
+    );
+    set_disabled_status(app, CLUSTERS_KEY, |w| refused_status(child_heard(Feature::Effects), clusters_on(w)).or_else(|| (!clusters_on(w) && !crate::rt_shadows::clusters::offered(w)).then_some("Needs a newer NVIDIA GPU or driver.")));
+    set_note_now(app, CLUSTERS_KEY, |w| refused_note(child_heard(Feature::Effects), clusters_on(w)));
 }
 
 fn look_names() -> Vec<String> {
@@ -840,7 +866,7 @@ mod tests {
     #[test]
     fn the_known_crash_rows_are_the_launchers() {
         use nvf_play::settings_layout::known_crash;
-        assert_eq!([BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY], known_crash::ROWS);
+        assert_eq!([BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY, CLUSTERS_KEY], known_crash::ROWS);
         assert_eq!(crate::rtgi_volume::KNOWN_CRASH_KEY, known_crash::KEY);
         // The rule's answer greys a row while it is off.
         assert!(refused_status(Answer::KnownCrash, false).is_some());
@@ -954,16 +980,16 @@ mod tests {
             assert!(!c.outdoors, "{p:?}: the outdoors row off, opt-in");
             assert!(!c.any(), "{p:?}");
             assert_eq!(c, Choice::default(), "{p:?}");
-            for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY] {
+            for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY, CLUSTERS_KEY] {
                 assert_eq!(Graphics::preset(p).switch(key).map(|b| *b), Some(false), "{p:?} {key}");
             }
         }
         // The quality presets set none of them.
         for (_, row, _) in crate::quality::OWN {
-            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY].contains(&row));
+            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY, CLUSTERS_KEY].contains(&row));
         }
         for m in crate::quality::MAPPED {
-            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY].contains(&m.row));
+            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY, CLUSTERS_KEY].contains(&m.row));
         }
         // And the effects' arm follows the rows alone where no aid is set.
         assert!(!Choice::default().lamp_shadows && Look::Faithful.preset().is_none());
@@ -974,14 +1000,14 @@ mod tests {
         // The bounce light named alone leaves the outdoors row off (opt-in: owner decision
         // 2026-12-11 on #4992).
         let g = Graphics::only(&["rt-bounce-light".into(), "rt-bounce-look-pronounced".into(), "rt-lamp-shadows".into()]).expect("keys");
-        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Pronounced, lamp_shadows: true, characters: false });
+        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Pronounced, lamp_shadows: true, characters: false, clusters: false });
         assert!(!g.describe().contains("bounce light outdoors"), "{}", g.describe());
         let g = Graphics::only(&["rt-bounce-light".into(), "rt-bounce-light-outdoors".into()]).expect("keys");
-        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: true, look: Look::Faithful, lamp_shadows: false, characters: false }, "named, the outdoors row on");
+        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: true, look: Look::Faithful, lamp_shadows: false, characters: false, clusters: false }, "named, the outdoors row on");
         assert!(g.describe().contains("ray-traced bounce light outdoors"), "{}", g.describe());
         // The older word for off is still taken, and changes nothing.
         let g = Graphics::only(&["rt-bounce-light".into(), "no-rt-bounce-light-outdoors".into(), "rt-bounce-look-pronounced".into(), "rt-bounce-look-softer".into()]).expect("keys");
-        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Softer, lamp_shadows: false, characters: false }, "the last look named wins");
+        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Softer, lamp_shadows: false, characters: false, clusters: false }, "the last look named wins");
         assert!(g.describe().contains("ray-traced bounce light") && g.describe().contains("softer bounce light look"));
         // No play: the command line's alone.
         assert_eq!(decide(&g, None), Choice::of(&g));
@@ -991,7 +1017,7 @@ mod tests {
     /// the look in use.
     #[test]
     fn the_lines_name_the_look_in_use() {
-        let c = |bounce, outdoors, look, lamp_shadows| Choice { bounce, outdoors, look, lamp_shadows, characters: false };
+        let c = |bounce, outdoors, look, lamp_shadows| Choice { bounce, outdoors, look, lamp_shadows, characters: false, clusters: false };
         assert_eq!(c(false, true, Look::Softer, false).words(), "off", "a look left on without the bounce light runs nothing");
         assert_eq!(c(false, true, Look::Pronounced, true).words(), "off", "nor the lamp shadows");
         assert_eq!(c(true, true, Look::Faithful, false).words(), "bounce light on, look Faithful, lamp shadows off");
@@ -1209,7 +1235,7 @@ mod tests {
             assert_eq!(status(world, key), Some(why), "{key}: off, greyed with the reason");
             assert!(note(world, key).is_some_and(|n| n.contains(crate::rtgi_volume::KNOWN_CRASH_KEY)), "{key}: the note names the player's key");
         }
-        for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY] {
+        for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY, CLUSTERS_KEY] {
             let i = row(world, key);
             assert_eq!(nvf_play::settings::flip(world, i), None, "{key}: not on again");
         }
@@ -1365,6 +1391,7 @@ mod tests {
             (LOOK_KEY, "Bounce light look", LOOK_NOTE),
             (LAMP_SHADOWS_KEY, "Ray-traced lamp shadows (experimental)", LAMP_SHADOWS_NOTE),
             (CHARACTERS_KEY, "Ray-traced character shadows (experimental)", CHARACTERS_NOTE),
+            (CLUSTERS_KEY, "Ray tracing clusters, NVIDIA (experimental)", CLUSTERS_NOTE),
         ] {
             let i = s.index(key).expect(key);
             let row = s.list()[i];
@@ -1411,6 +1438,7 @@ mod tests {
         assert_eq!(status(&app, CHARACTERS_KEY), Some("Needs Ray-traced lamp shadows."));
         app.world_mut().resource_mut::<Graphics>().rt_lamp_shadows = true;
         assert_eq!(status(&app, CHARACTERS_KEY), None);
+        assert_eq!(status(&app, CLUSTERS_KEY), Some("Needs Ray-traced character shadows."));
         app.world_mut().resource_mut::<Graphics>().rt_lamp_shadows = false;
         // Physical lighting on as well: the outdoors part and the lamp shadows greyed, the look
         // live (it sets the bounce's gain there).

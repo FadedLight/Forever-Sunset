@@ -174,6 +174,14 @@ cached host RAM, then device-local host-visible fallback) and try candidates in
 order so staging uploads avoid draining device-local BAR VRAM while preserving
 fallback across eligible memory types.
 
+`src/vulkan/nvf_own_blas.rs` (2026-12-25), three calls to it in `src/vulkan/device.rs`
+`get_acceleration_structure_build_sizes` and `src/vulkan/command.rs` `build_acceleration_structures`,
+marked `NVForever (2026-12-25)`: the application may size and record the build of a bottom level
+structure itself (`OwnBottomLevel`), for `VK_NV_cluster_acceleration_structure`, which wgpu does not
+know (`engine/nvf-clusters`, docs/design/rt-shadows.md "S3, clusters"). Only for a structure of one
+plain triangle list asked for with `PREFER_FAST_BUILD | LOW_MEMORY`, and only once a builder is set;
+otherwise nothing changes. A build call left with nothing to build is not sent to the driver.
+
 ## bevy_core_pipeline 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
 HDR output (docs/design/hdr-output.md). Changes, marked `NVForever HDR output`:

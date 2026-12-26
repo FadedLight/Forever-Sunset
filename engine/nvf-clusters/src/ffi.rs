@@ -141,6 +141,7 @@ mod tests {
     use super::*;
     use std::mem::{offset_of, size_of};
 
+    #[cfg(target_pointer_width = "64")]
     /// The sizes and places C gives them on a 64-bit machine.
     #[test]
     fn the_structures_are_laid_out_as_the_header_has_them() {

@@ -59,6 +59,7 @@ use std::sync::OnceLock;
 
 pub(crate) mod admit;
 mod characters;
+pub(crate) mod clusters;
 pub(crate) mod choose;
 mod effects;
 mod pass;

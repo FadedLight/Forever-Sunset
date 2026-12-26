@@ -252,7 +252,7 @@ const fn effect(enhanced: [Cap; 5]) -> Entry {
 ///
 /// A row whose cost was measured cites it beside its line; the others say "unmeasured". The
 /// costs are each row against a fresh install's value, the rest of the picture unchanged.
-pub const TABLE: [(&str, Entry); 57] = [
+pub const TABLE: [(&str, Entry); 58] = [
     // Shadows.
     ("sun-shadows", Entry::Files),
     ("shadow-filter", Entry::Files),
@@ -317,6 +317,7 @@ pub const TABLE: [(&str, Entry); 57] = [
     ("rt-bounce-light-outdoors", effect(FREE)),
     ("rt-lamp-shadows", effect(FREE)),
     ("rt-character-shadows", effect(FREE)),
+    ("rt-clusters", effect(FREE)),
     // On in Enhanced, unmeasured: kept.
     ("bloom", effect(FREE)),
     ("glow", Entry::Files),

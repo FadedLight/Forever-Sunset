@@ -269,6 +269,10 @@ dir = "engine/nvf-rtgi-live"
 baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
 
 [[crate]]
+dir = "engine/nvf-clusters"
+none = "Off unless its row is on; its own check (cargo run -p nvf-clusters --example clusters-check) builds and traces on the GPU."
+
+[[crate]]
 dir = "engine/nvf-shader-tests"
 none = "Shader unit tests only (its tests/ folder); cargo test runs them."
 

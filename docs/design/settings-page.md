@@ -249,23 +249,23 @@ default since #8266; not a benchmark's), #3843's
 `localized-dt-dr` (Gameplay › Rules since #9746), `physical-pbr` (Lighting and Effects, after
 `night-sky-detail`; read at the next start), `subsurface-scattering` (after
 `physical-pbr`; read at the next start), `ssgi` (after `subsurface-scattering`), #3009's ray-traced rows
-`rt-bounce-light`, `rt-bounce-light-outdoors`, `rt-bounce-look`, `rt-lamp-shadows` and `rt-character-shadows`
+`rt-bounce-light`, `rt-bounce-light-outdoors`, `rt-bounce-look`, `rt-lamp-shadows`, `rt-character-shadows` and `rt-clusters`
 (after `ssgi`, before `tonemap-preset`, read at the next start).
-Every preset starts with bounce light, outdoors, lamp shadows and character shadows off and the look set to Faithful.
+Every preset starts with bounce light, outdoors, lamp shadows, character shadows and clusters off and the look set to Faithful.
 Outdoors is opt-in: turning the bounce light on leaves it off until the player turns it on (owner
 decision 2026-12-11 on #4992).
-The last four rows are greyed while the bounce light is off, and character shadows while the lamp
-shadows are off. The outdoors row and both shadow rows
+The last five rows are greyed while the bounce light is off, character shadows while the lamp
+shadows are off, and clusters while the character shadows are, or on a GPU without them. The outdoors row and both shadow rows
 also require Physical lighting to be `Off`. Under Physical lighting the look sets the bounce gain.
 If the device refuses a feature, its row explains why for the rest of the run. A switch that is on
-can still be turned off. Once off, it is greyed. On AMD integrated graphics under Windows all five
+can still be turned off. Once off, it is greyed. On AMD integrated graphics under Windows all six
 ray-traced rows say `Off on this graphics driver (known crash)` from the first start, on or off
 (#8069, docs/design/rtgi-entry.md "The device"), and their note names the file key
 `rt-ignore-known-crash` (`[Settings]`, no row of the page) that admits the adapter anyway at the
 player's own risk. Under this refusal that note replaces the row's own description, on or off.
 Turning the bounce light off while it is refused also turns off the rows that need it, so none is
 left on behind its greying. See `engine/nvforever/src/rt_settings.rs`.
-Other additions include #4690's `tonemap-preset` (after `rt-character-shadows`, a list of the presets found at the start), split screen's `split-layout`
+Other additions include #4690's `tonemap-preset` (after `rt-clusters`, a list of the presets found at the start), split screen's `split-layout`
 (Display › Screen, after `borderless`; greyed while Co-op is off), and the Pip-Boy glance's
 `PipBoyGlance` (NVF Features › Gameplay, after `sprint`: the owner's word, 2026-11-27). The
 original puts the HUD and Pip-Boy colours and the crosshair in its Display category

@@ -6118,6 +6118,7 @@ dependencies = [
  "mimalloc",
  "nvf-assets",
  "nvf-build",
+ "nvf-clusters",
  "nvf-coop",
  "nvf-dlss-files",
  "nvf-play",

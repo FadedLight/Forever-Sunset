@@ -13,7 +13,7 @@
 //! - **Posed** (characters.wgsl, in the frame's encoder before the visibility pass): the vertices the
 //!   main pass draws read from Bevy's mesh buffers and written as world positions, so what casts is
 //!   where what is drawn is.
-//! - **Built**: one bottom level structure of all of them, room for [`MOST_TRIANGLES`], built again when
+//! - **Built** (the ordinary way, or as clusters where their row and the GPU have it, clusters.rs): one bottom level structure of all of them, room for [`MOST_TRIANGLES`], built again when
 //!   a character moved, placed by one instance of the effects' top level structure under
 //!   [`MASK`]. Its triangles are opaque, so the lamp block of pass.wgsl never sees them as
 //!   candidates and stays as it is. The bounce light look's contact rays do not meet them (the
@@ -50,7 +50,10 @@ const MARGIN: f32 = 32.0;
 const SHAPE_WORDS: usize = 12;
 const SHAPE_STEP: u64 = 256;
 const TRIANGLE_BYTES: u64 = 36;
+/// What lies behind the corners where they are built as clusters.
+const CLUSTERS: nvf_clusters::Layout = nvf_clusters::Layout::new(MOST_TRIANGLES);
 const JOINT_BYTES: u64 = 48;
+/// The ordinary structure's; as clusters `nvf_clusters::FLAGS`.
 const FLAGS: wgpu::AccelerationStructureFlags = wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD;
 /// Builds with characters after which the visit's line is said.
 const SAID_AFTER: u32 = 300;
@@ -265,6 +268,9 @@ pub(crate) enum Change {
 /// The characters' structure of a visit and its buffers.
 pub(crate) struct Characters {
     pub(crate) blas: wgpu::Blas,
+    /// Built as clusters (clusters.rs): the corner buffer's address, and whether what stays the same
+    /// behind the corners is written.
+    clusters: Option<(u64, bool)>,
     corners: wgpu::Buffer,
     joints: wgpu::Buffer,
     shapes: wgpu::Buffer,
@@ -298,19 +304,23 @@ impl Characters {
             return Err("a limit of the device is short of them".into());
         }
         let whole = geometry(MOST_TRIANGLES);
-        let (size, measure) = nvf_rtgi_live::sizes(device, FLAGS, Asked::Bottom(std::slice::from_ref(&whole)));
+        let clusters = super::clusters::ready(device, MOST_TRIANGLES);
+        let (flags, corners_whole, indirect) = if clusters { (nvf_clusters::FLAGS, CLUSTERS.bytes(), wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST) } else { (FLAGS, corners_bytes, wgpu::BufferUsages::empty()) };
+        let (size, measure) = nvf_rtgi_live::sizes(device, flags, Asked::Bottom(std::slice::from_ref(&whole)));
         let slack = if measure == nvf_rtgi_live::Measure::Driver { super::effects::DRIVER_SLACK_BYTES } else { super::effects::ALLOWANCE_BLAS_BYTES };
-        let bytes = size.structure + size.scratch + slack + corners_bytes + MOST_JOINTS as u64 * JOINT_BYTES + MOST_SHAPES as u64 * SHAPE_STEP;
+        let bytes = size.structure + size.scratch + slack + corners_whole + MOST_JOINTS as u64 * JOINT_BYTES + MOST_SHAPES as u64 * SHAPE_STEP;
         let held = budget.reserve_leaving(&[("RT effects characters", bytes)], super::effects::HEADROOM).map_err(|e| e.to_string())?;
         let made = scoped(device, "the characters' structure", || {
             let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
             let blas = device.create_blas(
-                &wgpu::CreateBlasDescriptor { label: Some("rt_characters"), flags: FLAGS, update_mode: wgpu::AccelerationStructureUpdateMode::Build },
+                &wgpu::CreateBlasDescriptor { label: Some("rt_characters"), flags, update_mode: wgpu::AccelerationStructureUpdateMode::Build },
                 wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![whole.clone()] },
             );
+            let corners = buffer("rt_characters_corners", corners_whole, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::BLAS_INPUT | indirect);
             Characters {
                 blas,
-                corners: buffer("rt_characters_corners", corners_bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::BLAS_INPUT),
+                clusters: clusters.then(|| nvf_clusters::address(device, &corners)).flatten().map(|at| (at, false)),
+                corners,
                 joints: buffer("rt_characters_joints", MOST_JOINTS as u64 * JOINT_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST),
                 shapes: buffer("rt_characters_shapes", MOST_SHAPES as u64 * SHAPE_STEP, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST),
                 last: Casters::default(),
@@ -327,6 +337,10 @@ impl Characters {
                 said: false,
             }
         })?;
+        // The builder reads what is written behind the corners: without their address nothing would be.
+        if clusters && (made.clusters.is_none() || made.blas.handle().is_none()) {
+            return Err("the driver gives their buffer no address".into());
+        }
         Ok((made, held))
     }
 
@@ -385,6 +399,12 @@ impl Characters {
             }
         }
         f.queue.write_buffer(&self.shapes, 0, &uniforms);
+        if let Some((base, written)) = &mut self.clusters {
+            let fixed = if std::mem::replace(written, true) { Vec::new() } else { CLUSTERS.fixed(*base, self.blas.handle().unwrap_or_default()) };
+            for (at, bytes) in fixed.into_iter().chain(CLUSTERS.frame(*base, self.triangles)) {
+                f.queue.write_buffer(&self.corners, at, &bytes);
+            }
+        }
         // Most shapes share the allocator's few buffers: one bind group for each pair of them.
         let mut groups: Vec<(&wgpu::Buffer, Option<&wgpu::Buffer>, wgpu::BindGroup)> = Vec::new();
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("rt_characters_pose"), timestamp_writes: None });
@@ -399,7 +419,7 @@ impl Characters {
                     // Without indices none is read: any buffer the shader may read stands in.
                     wgpu::BindGroupEntry { binding: 2, resource: bound(d.indices.as_ref().unwrap_or(&d.vertices)) },
                     wgpu::BindGroupEntry { binding: 3, resource: self.joints.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: self.corners.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.corners, offset: 0, size: wgpu::BufferSize::new(u64::from(MOST_TRIANGLES) * TRIANGLE_BYTES) }) },
                 ];
                 groups.push((&d.vertices, d.indices.as_ref(), f.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rt_characters"), layout: &f.pipeline.layout, entries: &entries })));
                 groups.len() - 1
@@ -428,7 +448,11 @@ impl Characters {
         }
         self.said = true;
         let gpu = if self.gpu.0 == 0 { "not timed on the GPU".into() } else { format!("{:.4} ms mean on the GPU over {} timed (posing, their structure and the top level)", self.gpu.1 / f64::from(self.gpu.0), self.gpu.0) };
-        Some(format!("characters: built {} times, at most {} shapes and {} triangles at once, at most {} shapes left out of a frame; {gpu}", self.builds, self.most[0], self.most[1], self.left))
+        let how = match nvf_clusters::counts() {
+            (0, 0) => String::new(),
+            (built, left) => format!(" ({built} as clusters this run, {left} the usual way though asked)"),
+        };
+        Some(format!("characters: built {} times{how}, at most {} shapes and {} triangles at once, at most {} shapes left out of a frame; {gpu}", self.builds, self.most[0], self.most[1], self.left))
     }
 }
 
