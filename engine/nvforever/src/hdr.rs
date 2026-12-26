@@ -31,6 +31,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// The row's choice (the INI keeps it; it takes effect at once, and at the start).
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// The row's HDR10 choice: the HDR window is HDR10 without DLSS Frame Generation too
+/// (Nuclear Sunset fork; for a TV that takes HDR10).
+static WANT_HDR10: AtomicBool = AtomicBool::new(false);
 /// The first frame has run: the window's surface is made, so a choice now is a live switch.
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// Peak brightness in nits (the row's slider); 0 takes the screen's own (`AUTO_PEAK`).
@@ -41,6 +44,8 @@ static PAPER_NITS: AtomicU32 = AtomicU32::new(200);
 static AUTO_PEAK: AtomicU32 = AtomicU32::new(0);
 /// The HDR row's choice that opens the calibration.
 const CALIBRATE: &str = "Calibrate...";
+/// The HDR row's choice of an HDR10 window. A name, so the languages keep it as it is.
+const HDR10: &str = "HDR10";
 /// The peak used when neither the calibration nor Windows gives one.
 const FALLBACK_PEAK: u32 = 600;
 /// How far bright light keeps the SDR picture's hue, x1000 (the row's slider).
@@ -131,9 +136,29 @@ fn kind() -> &'static str {
 }
 
 /// While DLSS Frame Generation is loaded the HDR window is HDR10, which it takes, in place of
-/// scRGB, which it does not (`frame_gen.rs` `dlss_unavailable_reason`).
+/// scRGB, which it does not (`frame_gen.rs` `dlss_unavailable_reason`). The row's HDR10 choice
+/// asks for it by itself. A screen that offers no HDR10 keeps scRGB.
 fn ask_hdr10() {
-    bevy::render::view::window::NVF_HDR10_ASKED.store(crate::dlss::frame_generation_loaded(), Relaxed);
+    bevy::render::view::window::NVF_HDR10_ASKED.store(WANT_HDR10.load(Relaxed) || crate::dlss::frame_generation_loaded(), Relaxed);
+}
+
+/// The row's choice shown.
+fn chosen_name() -> &'static str {
+    match (WANTED.load(Relaxed), WANT_HDR10.load(Relaxed)) {
+        (false, _) => "Off",
+        (true, false) => "On",
+        (true, true) => HDR10,
+    }
+}
+
+/// Off, On (scRGB) or HDR10 picked in the row; false for another name.
+fn pick_output(name: &str) -> bool {
+    if !["Off", "On", HDR10].contains(&name) {
+        return false;
+    }
+    WANT_HDR10.store(name == HDR10, Relaxed);
+    set_wanted(name != "Off");
+    true
 }
 
 /// The corner message that says what the screen shows, each time it changes after the start:
@@ -218,7 +243,9 @@ pub(crate) fn set_peak_nits(nits: u32) {
 /// The HDR row as the INI keeps it: `On` or `Off`, then the calibration (`peak=` 0 for the
 /// screen's own, `paper=`), as `On;peak=1000;paper=200`.
 fn hdr_saved() -> String {
-    format!("{};peak={};paper={}", if WANTED.load(Relaxed) { "On" } else { "Off" }, PEAK_NITS.load(Relaxed), paper_nits())
+    // `hdr10` is a part of its own, which an older build passes over.
+    let kind = if chosen_name() == HDR10 { ";hdr10" } else { "" };
+    format!("{};peak={};paper={}{kind}", if WANTED.load(Relaxed) { "On" } else { "Off" }, PEAK_NITS.load(Relaxed), paper_nits())
 }
 /// The HDR row from its INI text ([`hdr_saved`]; a bare `1`, `true` or `on` as the old switch
 /// kept it); false when the first part is no on or off.
@@ -229,6 +256,7 @@ fn hdr_load(text: &str) -> bool {
         Some("off" | "0" | "false") => false,
         _ => return false,
     };
+    WANT_HDR10.store(on && text.split(';').any(|p| p.trim().eq_ignore_ascii_case("hdr10")), Relaxed);
     set_wanted(on);
     for part in parts {
         match part.split_once('=').map(|(k, v)| (k.trim(), v.trim().parse::<u32>())) {
@@ -409,18 +437,14 @@ impl Plugin for HdrPlugin {
                 slider: None,
             },
             ChoiceList {
-                names: |_| ["Off", "On", CALIBRATE].map(String::from).to_vec(),
-                chosen: |_| if WANTED.load(Relaxed) { "On" } else { "Off" }.to_string(),
+                names: |_| ["Off", "On", HDR10, CALIBRATE].map(String::from).to_vec(),
+                chosen: |_| chosen_name().to_string(),
                 pick: |w, name| match name {
-                    "On" | "Off" => {
-                        set_wanted(name == "On");
-                        true
-                    }
                     CALIBRATE => {
                         w.insert_resource(crate::hdr_calibrate::Asked);
                         true
                     }
-                    _ => false,
+                    name => pick_output(name),
                 },
                 save: |_| hdr_saved(),
                 load: |_, text| hdr_load(text),
@@ -681,6 +705,29 @@ mod tests {
         let no_scrgb = formats(NvfHdrAsked::ScRgb, &hdr_screen().0, Set::SRGB, false, None).unwrap();
         assert_eq!((no_scrgb.format, no_scrgb.fp16), (Bgra8UnormSrgb, false));
         assert_ne!(no_scrgb.format, Rgba16Float);
+    }
+
+    /// The HDR10 choice comes back from the INI, is told apart from On, and goes with Off; text
+    /// kept by an earlier build reads as before.
+    #[test]
+    fn the_hdr10_choice_is_kept_and_leaves_with_off() {
+        let _one = test_lock();
+        let before = hdr_saved();
+        assert!(pick_output(HDR10));
+        let kept = hdr_saved();
+        assert!(kept.starts_with("On;") && kept.ends_with(";hdr10"), "{kept}");
+        assert!(pick_output("On"));
+        assert_eq!(chosen_name(), "On");
+        assert!(!hdr_saved().contains("hdr10"));
+        assert!(hdr_load(&kept));
+        assert_eq!(chosen_name(), HDR10);
+        assert!(pick_output("Off"));
+        assert_eq!(chosen_name(), "Off");
+        assert!(!hdr_saved().contains("hdr10"));
+        assert!(hdr_load("On;peak=400;paper=220"));
+        assert_eq!(chosen_name(), "On");
+        assert!(!pick_output(CALIBRATE) && !pick_output("Maybe"));
+        assert!(hdr_load(&before));
     }
 
     /// HDR10 (DLSS Frame Generation loaded) is taken where the surface offers it, else scRGB; an

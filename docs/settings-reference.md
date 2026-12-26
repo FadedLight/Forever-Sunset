@@ -1789,8 +1789,10 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 
 - On the page: On: the game is drawn for an HDR screen (Windows HDR on). Takes effect at once.
   Calibrate... sets the screen's peak and the brightness.
-- In full: A choice list: Off, On, Calibrate.... On draws the game in HDR on a screen with Windows
-  HDR on; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
+- In full: A choice list: Off, On, HDR10, Calibrate.... On draws the game in HDR on a screen with Windows
+  HDR on, handed over as scRGB, which Windows turns into what the screen takes. HDR10 hands it over
+  as HDR10 itself, as NVIDIA frame generation always gets it; it may look the same, and a screen
+  that offers no HDR10 gets the other; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
   Calibrate... opens the calibration pictures for the screen's peak and the brightness.
 - More: docs/design/hdr-output.md
 - Registered in `engine/nvforever/src/hdr.rs`
