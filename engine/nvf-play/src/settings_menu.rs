@@ -180,7 +180,7 @@ mod tests {
         let list = ChoiceList { names: |_| vec!["Classic".into(), "Mark and Fire".into()], chosen: |_| "Classic".into(), pick: |_, _| true, save: |_| "Classic".into(), load: |_, _| true, ask_keep: false };
         add_choice_list(&mut app, setting("vats-style", "Gameplay", "V.A.T.S. style"), list);
         let upscaler = ChoiceList { names: |_| vec!["Off".into(), "DLSS".into(), "Download DLSS...".into()], chosen: |_| "Off".into(), pick: |_, _| true, save: |_| "Off".into(), load: |_, _| true, ask_keep: false };
-        add_choice_list(&mut app, setting("upscaler", "Display", "Upscaler"), upscaler);
+        add_choice_list(&mut app, setting("upscaler", "Graphics", "Upscaler"), upscaler);
         set_choice_action(&mut app, "upscaler", |name| name.starts_with("Download"));
         add_setting(&mut app, setting("a-later-row", "Gameplay", "A later row"));
         add_setting(&mut app, setting("vats-slowdown", "Gameplay", "Time slowdown"));
@@ -194,7 +194,7 @@ mod tests {
         let m = menu_of(w, w.resource::<Settings>());
         assert_eq!((m.version.as_str(), m.layout.clone()), (nvf_build::describe(), layout_stamp()));
         let tabs: Vec<&str> = m.tabs.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(tabs, ["Gameplay", "Display", "Audio"], "in the table's order, a tab with no rows left out");
+        assert_eq!(tabs, ["Gameplay", "Audio", "Graphics"], "in the table's order, a tab with no rows left out");
         let g = &m.tabs[0];
         let heads: Vec<Option<&str>> = g.categories.iter().map(|c| c.heading.as_deref()).collect();
         assert_eq!(heads, [Some("Game"), Some("V.A.T.S."), None], "the table's categories, then the row it does not place");
@@ -211,12 +211,12 @@ mod tests {
         assert_eq!(slowdown.key, "vats-slowdown");
         assert_eq!(slowdown.needs, vec![menu::Rule { parent: "vats-style".into(), choices: vec!["Classic".into()], why: "Classic V.A.T.S. only.".into() }]);
         assert!(g.categories[1].rows[0].needs.is_empty() && g.categories[1].rows[0].shown_with.is_none());
-        let upscaler = &m.tabs[1].categories[0].rows[0];
+        let upscaler = &m.tabs[2].categories[0].rows[0];
         assert_eq!(upscaler.key, "upscaler");
         assert_eq!(choices.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Classic", "Mark and Fire"]);
-        let menu::Kind::List { choices } = &m.tabs[1].categories[0].rows[0].kind else { panic!() };
+        let menu::Kind::List { choices } = &m.tabs[2].categories[0].rows[0].kind else { panic!() };
         assert_eq!(choices.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Off", "DLSS"], "an action is not a value the INI keeps");
-        let volume = &m.tabs[2].categories[0].rows[0];
+        let volume = &m.tabs[1].categories[0].rows[0];
         assert_eq!(volume.kind, menu::Kind::Slider { min: 0.1, step: 0.05, steps: Vec::new() }, "a percentage: no words");
     }
 
