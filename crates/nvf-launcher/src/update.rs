@@ -962,8 +962,8 @@ fn move_over(from: &Path, to: &Path, game: Option<&GameInstall>) -> bool {
 
 /// What the releases without [`GAME_DIR`] had beside the launcher and one with it keeps
 /// elsewhere. Only these names are ever tidied; anything else in the folder is the player's.
-const OLD_PLACES: [&str; 12] = [
-    "schemas", "lang", "docs/nuclear-sunset", "nvforever.cmd", "nvf-viewer.cmd", "START-HERE.txt", "README.md", "README-release.md", "LICENSE", "LEGAL.md", "NUCLEAR-SUNSET.md",
+const OLD_PLACES: [&str; 11] = [
+    "lang", "docs/nuclear-sunset", "nvforever.cmd", "nvf-viewer.cmd", "START-HERE.txt", "README.md", "README-release.md", "LICENSE", "LEGAL.md", "NUCLEAR-SUNSET.md",
     "THIRD-PARTY-LICENSES.txt",
 ];
 /// The start file players put their own folder and profile in: it stays, and works through the helper.
@@ -980,8 +980,8 @@ pub fn settle_layout(install: &Path, game: Option<&GameInstall>) {
     if !apart(install) || check_install(install, game).is_err() || journal_path(install).exists() {
         return;
     }
-    let old_tools = [&programs()[1], &programs()[2]].map(|p| install.join(p));
-    let left = install.join("schemas").is_dir() && old_tools.iter().any(|p| p.is_file());
+    // Every old release has it, and it is moved last: a start cut short part-way is finished by the next.
+    let left = install.join("schemas").join("fnv").is_dir();
     if !left && !install.join(UPDATE_DIR).exists() {
         for h in helpers().map(|h| install.join(h)) {
             if install.join(app_exe()).is_file() && fs::metadata(&h).is_ok_and(|m| m.is_file() && m.len() < HELPER_MAX) && guard_write(&h, game).is_ok() {
@@ -994,7 +994,7 @@ pub fn settle_layout(install: &Path, game: Option<&GameInstall>) {
     let kept = previous_version(install).map(|(_, dir)| dir).filter(|dir| !apart(dir));
     if left {
         let leftovers = install.join(UPDATE_DIR).join("leftovers");
-        for rel in OLD_PLACES.map(PathBuf::from).into_iter().chain(programs().into_iter().skip(1).map(PathBuf::from)) {
+        for rel in OLD_PLACES.map(PathBuf::from).into_iter().chain(programs().into_iter().skip(1).map(PathBuf::from)).chain([PathBuf::from("schemas")]) {
             let from = install.join(&rel);
             if !kept.as_ref().is_some_and(|k| move_over(&from, &k.join(&rel), game)) {
                 move_over(&from, &leftovers.join(&rel), game);
@@ -1256,7 +1256,7 @@ mod tests {
     fn fixture_flat(dir: &Path) {
         fixture_install(dir, "2026.12.13");
         put(&dir.join(&programs()[2]), "fnvtool 2026.12.13");
-        for f in ["lang/en.toml", "docs/nuclear-sunset/notes.md", "nvforever.cmd", "START-HERE.txt", "README.md"] {
+        for f in ["schemas/fnv/a.toml", "lang/en.toml", "docs/nuclear-sunset/notes.md", "nvforever.cmd", "START-HERE.txt", "README.md"] {
             put(&dir.join(f), "old");
         }
         put(&dir.join(PLAY_FILE), "the player's own profile");
@@ -1278,6 +1278,10 @@ mod tests {
     fn update_as_the_old_launcher(install: &Path, payload: &Path, version: &str) {
         let p = plan(install, &list_files(payload).unwrap(), |p| p.exists(), read_manifest(install).as_ref(), "2026.12.13", version).unwrap();
         apply(install, payload, &p, None).unwrap();
+        // It leaves the folders it emptied.
+        for dir in ["schemas/fnv", "lang", "docs/nuclear-sunset"] {
+            fs::create_dir_all(install.join(dir)).unwrap();
+        }
     }
 
     /// Everything in `dir` but the updater's own folder, with its text.
@@ -1304,6 +1308,11 @@ mod tests {
             // It starts the old launcher name: the helper, which starts the new launcher.
             assert!(read(&install.join(launcher_exe())).starts_with("helper"));
             assert_eq!(launcher_program(&install), install.join(app_exe()));
+            if !manifest {
+                // A start cut short after its first move: the next one does the rest.
+                let kept = previous_version(&install).unwrap().1;
+                fs::rename(install.join("lang"), kept.join("lang")).unwrap();
+            }
             settle_layout(&install, None);
 
             let mut want = vec!["Docs".to_string(), app_exe(), GAME_DIR.into(), PLAY_FILE.into(), "Read me first.txt".into(), "my notes.txt".into(), launcher_exe(), programs()[0].clone(), UPDATE_DIR.into()];

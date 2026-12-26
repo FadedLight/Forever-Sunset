@@ -502,8 +502,6 @@ fn open(target: &str) {
 mod tests {
     use super::*;
 
-    /// A saved modlist that is gone is told apart from none saved, so the Mods page can say why
-    /// it shows no mods (Light, 2026-12-26: "mods tab isnt working").
     #[test]
     fn the_setup_page_tells_the_right_game_folder() {
         let d = std::env::temp_dir().join(format!("nvf-launcher-stock-{}", std::process::id()));
@@ -543,6 +541,8 @@ mod tests {
         }
     }
 
+    /// A saved modlist that is gone is told apart from none saved, so the Mods page can say why
+    /// it shows no mods (Light, 2026-12-26: "mods tab isnt working").
     #[test]
     fn a_saved_modlist_that_is_gone_says_why() {
         assert!(mo2_saved("").is_none());
