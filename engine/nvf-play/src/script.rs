@@ -3884,7 +3884,11 @@ pub(crate) fn run_scripts(
             if let Some(rt) = st.rt.as_mut() {
                 rt.game.loading = true;
                 if prewarm {
-                    with_world(rt, &mut sim, |rt| {
+                    // LoadGame and PostLoadGame handlers reach the world under the cover as
+                    // they do on the uncovered path: a ray or line-of-sight question here
+                    // was answered as if there were no world.
+                    let place = Place { play: play.0, worldspace: location.world };
+                    with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |rt| {
                         // As on the uncovered path, refresh gameplay time before load hooks.
                         if let Some(mods) = rt.codemods.as_deref_mut() {
                             mods.begin_frame(&rt.game, &rt.game.world, frame.as_deref().map(|frame| frame.0));

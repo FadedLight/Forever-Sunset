@@ -825,6 +825,25 @@ fn play_animation_path_stops_at_its_reported_end() {
     assert!(g.anim_paths.sequences.is_empty());
 }
 
+/// Lengths and speeds where `length / speed * speed` rounds to just under the length: the
+/// time held at the clip's end still counts as the end.
+#[test]
+fn play_animation_path_stops_when_its_end_does_not_divide_evenly() {
+    use fnv_extender::nvse_knvse::SequenceInfo;
+    files();
+    let f = fixture();
+    for (end, frequency) in [(0.9, 1.2), (1.8, 1.5), (1.5, 0.7)] {
+        assert!(end / frequency * frequency < end, "a length that rounds short");
+        let mut g = game(&f);
+        g.cfg.frame_seconds = 0.1;
+        g.set_sequence_info("test\\b.kf",SequenceInfo {name:"Uneven".into(),accum_root:String::new(),frequency,begin:0.0,end,cycle:2,text_keys:vec![]});
+        assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.PlayAnimationPath \"test\\b.kf\" 1)"),n(1.0));
+        for _ in 0..40 { g.tick(); }
+        assert_eq!(q(&mut g,"SetFunctionValue (PlayerREF.IsAnimSequencePlaying \"test\\b.kf\")"),n(0.0),"{end} s at {frequency}");
+        assert!(g.anim_paths.sequences.is_empty());
+    }
+}
+
 /// Realtime Pip-Boy Map: an ActivateAnim'd play-once clip holds at its end, and its time
 /// reads the clip's end exactly, so `GetAnimCurrentTime … == 2` lowers the Pip-Boy.
 #[test]
