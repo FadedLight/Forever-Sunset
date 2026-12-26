@@ -78,7 +78,9 @@ always = true
 why = "the fork's launcher pages read the settings menu the game writes; nothing starts the launcher's window in a smoke run."
 paths = [
   "crates/nvf-launcher/src/app/dash.rs", "crates/nvf-launcher/src/fork.rs", "crates/nvf-launcher/src/pad.rs",
-  "crates/nvf-launcher/src/pad/", "crates/nvf-launcher/src/presets.rs",
+  "crates/nvf-launcher/src/pad/", "crates/nvf-launcher/src/presets.rs", "crates/nvf-launcher/src/shortcuts.rs",
+  "crates/nvf-launcher/src/front.rs",
+  "crates/nvf-launcher/src/bin/forever-sunset-helper.rs",
 ]
 scenarios = ["settings-launcher-menu"]
 

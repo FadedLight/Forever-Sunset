@@ -182,7 +182,7 @@ class TildePath(unittest.TestCase):
             path = home / "logs" / "frame-telemetry-1.jsonl"
             path.parent.mkdir(parents=True)
             path.write_text("", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"HOME": td}):
+            with mock.patch.dict(os.environ, {"HOME": td, "USERPROFILE": td}):
                 self.assertTrue(telemetry._same_path("~/run.home/logs/frame-telemetry-1.jsonl", path, home))
                 self.assertTrue(telemetry._same_path("run.home/logs/frame-telemetry-1.jsonl", path, home))
                 self.assertFalse(telemetry._same_path("~/other/logs/frame-telemetry-1.jsonl", path, home))
