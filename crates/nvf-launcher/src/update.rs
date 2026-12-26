@@ -962,8 +962,10 @@ fn move_over(from: &Path, to: &Path, game: Option<&GameInstall>) -> bool {
 
 /// What the releases without [`GAME_DIR`] had beside the launcher and one with it keeps
 /// elsewhere. Only these names are ever tidied; anything else in the folder is the player's.
-const OLD_PLACES: [&str; 11] = [
-    "lang", "docs/nuclear-sunset", "nvforever.cmd", "nvf-viewer.cmd", "START-HERE.txt", "README.md", "README-release.md", "LICENSE", "LEGAL.md", "NUCLEAR-SUNSET.md",
+/// Not `docs/nuclear-sunset`: Windows knows one folder by both spellings, so it is the new
+/// release's `Docs/nuclear-sunset`, and the swap has set the old files of the same names aside.
+const OLD_PLACES: [&str; 10] = [
+    "lang", "nvforever.cmd", "nvf-viewer.cmd", "START-HERE.txt", "README.md", "README-release.md", "LICENSE", "LEGAL.md", "NUCLEAR-SUNSET.md",
     "THIRD-PARTY-LICENSES.txt",
 ];
 /// The start file players put their own folder and profile in: it stays, and works through the helper.
@@ -1000,7 +1002,6 @@ pub fn settle_layout(install: &Path, game: Option<&GameInstall>) {
                 move_over(&from, &leftovers.join(&rel), game);
             }
         }
-        let _ = fs::remove_dir(install.join("docs"));
     }
     // The old updater sets the player's start file aside with the rest of its release: back it goes.
     if let Some(kept) = kept {
@@ -1249,6 +1250,7 @@ mod tests {
         }
         put(&dir.join(GAME_DIR).join("schemas").join("a.toml"), &format!("a {version}"));
         put(&dir.join("Docs").join("LICENSE"), "licence");
+        put(&dir.join("Docs").join("nuclear-sunset").join("notes.md"), &format!("notes {version}"));
         put(&dir.join("Read me first.txt"), &format!("read {version}"));
     }
 
@@ -1320,7 +1322,12 @@ mod tests {
             // NTFS keeps the old folder's spelling: `docs` may stand for `Docs`.
             let mut have: Vec<String> = top(&install).into_iter().map(|n| if n == "docs" { "Docs".into() } else { n }).collect();
             have.sort();
+            have.dedup();
             assert_eq!(have, want, "manifest: {manifest}");
+            // Every file of the new release is there with its own text, its guides too.
+            for f in list_files(&payload).unwrap() {
+                assert_eq!(read(&install.join(&f)), read(&payload.join(&f)), "{}, manifest: {manifest}", f.display());
+            }
             assert_eq!(read(&install.join(PLAY_FILE)), "the player's own profile");
             assert_eq!(read(&install.join(GAME_DIR).join("dlss").join("a.dll")), "downloaded");
             assert_eq!(game_program(&install), Some(install.join(GAME_DIR).join(&programs()[0])));
