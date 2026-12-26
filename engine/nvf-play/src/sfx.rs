@@ -135,11 +135,13 @@ pub struct SfxSettings {
     /// Placed sounds muffled by what stands between them and the listener
     /// ([`crate::occlusion`]); off by default.
     pub occlusion: bool,
+    /// The echo from the walls around the listener ([`crate::room_echo`]); off by default.
+    pub room_echo: bool,
 }
 
 impl Default for SfxSettings {
     fn default() -> Self {
-        SfxSettings { play: true, volume: 1.0, reverb: true, distance: false, occlusion: false }
+        SfxSettings { play: true, volume: 1.0, reverb: true, distance: false, occlusion: false, room_echo: false }
     }
 }
 
@@ -3261,6 +3263,7 @@ impl Plugin for SfxPlugin {
             .add_systems(Last, (release_files, report));
         add_late_start(app);
         crate::reverb::build(app);
+        crate::room_echo::build(app);
         crate::occlusion::build(app);
         crate::audio_decide::build(app);
     }

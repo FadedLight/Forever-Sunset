@@ -1520,6 +1520,16 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - Command-line switches: `--no-reverb`
 - Registered in `engine/nvf-play/src/audio_out.rs`
 
+### `room-echo`: Echo from the room
+
+- On the page: Echoes follow the walls really around you: their distance, what they are made
+  of and how open the place is. Works outside too, in canyons and ruins. Needs Reverb. Off:
+  each place's own fixed echo.
+- Off by default. NVForever's own, not the original's (docs/spec-notes/audio.md §14.9). Heard
+  by sounds that start after a change; a sound already playing keeps the echo it began with.
+- Command-line switches: `--room-echo`
+- Registered in `engine/nvf-play/src/audio_out.rs`
+
 ### `voice-reverb`: Voice reverb
 
 - On the page: What people say around you echoes in the place you are in, as Reverb does for

@@ -208,6 +208,7 @@ pub mod message_menu;
 pub mod moved;
 pub mod music;
 pub mod occlusion;
+pub mod room_echo;
 pub mod os_key_layout;
 pub mod pad;
 pub mod full_screen_key;

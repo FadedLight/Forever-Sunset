@@ -1207,10 +1207,26 @@ As built (`nvf_play::occlusion`, the decoders in `nvf_play::sfx`):
   sound is the low-passed sound 10.5 dB down. At `k` = 0 the sample is untouched, bit for
   bit, so with the switch off nothing changes. The reverb takes the muffled sound.
 - **Not built**: sound around corners through interior portals (`rooms.rs`'s room and
-  portal graph), reverb shaped by the space around the listener, HRTF.
+  portal graph), HRTF.
 - **Check**: the `sound occlusion summary` line at the end of a run with the switch on
   (checks, rays, checks at least half and wholly blocked, frames that cast and their mean
   time); smoke scenario `sound-occlusion-doc-mitchell`.
+
+### 14.9 Echo from the room
+
+[design] NVForever's own feature, off by default; not a claim about the original, whose echo
+is the cell's fixed preset (§14.6). Sound tab switch `room-echo` or `nvforever --room-echo`.
+As built (`nvf_play::room_echo`):
+
+- 24 rays all around the listener's eye, 4 times a second, against what sound occlusion's
+  rays meet (§14.8), up to 60 m; the last few seconds averaged, a jump (a door) starts anew.
+- From the mean distance, the share of open directions and what each Havok material takes of
+  a sound (low and high): the decay by Eyring's formula, the level from the area that takes
+  sound, the first echo from the nearest quarter of the walls. Over 80 % open sky: no echo.
+- It takes the place of the cell's preset in the same reverb, so the sends and switches of
+  §14.6 hold; a Code Mod's reverb zone or listener override wins.
+- Not built: echoes from separate directions, a change under a sound already playing.
+- Check: the `echo summary` line; smoke scenario `room-echo-cave`. Not yet heard by the owner.
 
 ## 15. Sounds the records name that were not played (ESM audit group 5)
 

@@ -621,6 +621,9 @@ pub struct RoomReverb {
     /// taking precedence over spatial zones and vanilla `XCAS`.
     pub listener_override: Option<(Option<Arc<Preset>>, f32)>,
     listener_fade: ListenerOverrideFade,
+    /// The echo worked out from the walls around ([`crate::room_echo`], its switch on): in the
+    /// place of the cell's own, `Some(None)` for none (open sky); a Code Mod's overrides win.
+    pub measured: Option<Option<Arc<Preset>>>,
     outside: bool,
     /// CELL `XCAS` by cell.
     spaces: HashMap<u32, Option<u32>>,
@@ -635,6 +638,8 @@ impl RoomReverb {
             (p.clone(), s)
         } else if let Some((ref p, s)) = self.mod_override {
             (p.clone(), s)
+        } else if let Some(p) = &self.measured {
+            (p.clone(), 1.0)
         } else {
             (self.vanilla_preset.map(static_preset_arc), 1.0)
         };
@@ -644,6 +649,12 @@ impl RoomReverb {
         self.preset = preset.clone();
         sfx.room_reverb = preset;
         sfx.room_reverb_wet_scale = scale;
+    }
+
+    /// The measured echo (`None`: the switch is off, the cell's own again).
+    pub fn set_measured(&mut self, sfx: &mut Sfx, preset: Option<Option<Arc<Preset>>>) {
+        self.measured = preset;
+        self.sync_effective(sfx);
     }
 
     /// Apply a Code Mods 0.3 spatial reverb zone override on top of the vanilla `XCAS` environment.
@@ -793,7 +804,7 @@ enum ListenerOverrideFade {
     },
 }
 
-fn follow(mut room: ResMut<RoomReverb>, d: Res<PlayWorld>, loc: Res<Location>, places: Option<Res<AudioPlaces>>, player: Option<Res<Player>>, sfx: Option<ResMut<Sfx>>) {
+pub(crate) fn follow(mut room: ResMut<RoomReverb>, d: Res<PlayWorld>, loc: Res<Location>, places: Option<Res<AudioPlaces>>, player: Option<Res<Player>>, sfx: Option<ResMut<Sfx>>) {
     let (Some(places), Some(player), Some(mut sfx)) = (places, player, sfx) else { return };
     let cell = cell_at(&d, &loc, player.eye());
     if cell == room.cell {
@@ -811,7 +822,7 @@ fn follow(mut room: ResMut<RoomReverb>, d: Res<PlayWorld>, loc: Res<Location>, p
     room.space = space;
     room.outside = outside;
     room.vanilla_preset = preset;
-    if room.listener_override.is_none() && room.mod_override.is_none() {
+    if room.listener_override.is_none() && room.mod_override.is_none() && room.measured.is_none() {
         let arc = preset.map(static_preset_arc);
         room.preset = arc.clone();
         sfx.room_reverb = arc;

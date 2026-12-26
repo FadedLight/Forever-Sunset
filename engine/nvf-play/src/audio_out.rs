@@ -695,6 +695,19 @@ pub fn register_settings(app: &mut App) {
         add_setting(
             app,
             Setting {
+                key: "room-echo",
+                group: GROUP_SOUND,
+                label: "Echo from the room",
+                note: "Echoes follow the walls really around you: their distance, what they are made of and how open the place is. Works outside too, in canyons and ruins. Needs Reverb. Off: each place's own fixed echo.",
+                switches: "--room-echo",
+                get: |w| w.resource::<crate::sfx::SfxSettings>().room_echo,
+                set: |w, on| w.resource_mut::<crate::sfx::SfxSettings>().room_echo = on,
+                slider: None,
+            },
+        );
+        add_setting(
+            app,
+            Setting {
                 key: "sound-occlusion",
                 group: GROUP_SOUND,
                 label: "Sound occlusion",

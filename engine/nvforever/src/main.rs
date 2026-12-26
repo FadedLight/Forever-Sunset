@@ -1207,6 +1207,10 @@ struct Args {
     /// settings page's Sound tab switch `reverb`, kept in the INI, wins).
     #[arg(long)]
     no_reverb: bool,
+    /// With --play: echoes from the walls around the listener (the settings page's Sound tab
+    /// switch `room-echo`, kept in the INI, wins).
+    #[arg(long)]
+    room_echo: bool,
     /// With --play: muffle placed sounds behind walls, floors and closed doors (the
     /// settings page's Sound tab switch `sound-occlusion`, kept in the INI, wins).
     #[arg(long)]
@@ -3228,7 +3232,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     nvf_play::voice::set_dialogue_subtitles(!args.no_dialogue_subtitles);
     nvf_play::voice::set_general_subtitles(!args.no_general_subtitles);
     app.insert_resource(nvf_play::voice::VoiceSettings { play: !args.no_voice, volume: args.voice_volume, fast_silent: args.pilot_fast_voice, ..Default::default() });
-    app.insert_resource(nvf_play::sfx::SfxSettings { play: !args.no_sound, reverb: !args.no_reverb, occlusion: args.sound_occlusion, ..Default::default() });
+    app.insert_resource(nvf_play::sfx::SfxSettings { play: !args.no_sound, reverb: !args.no_reverb, occlusion: args.sound_occlusion, room_echo: args.room_echo, ..Default::default() });
     app.insert_resource(nvf_play::combat::HitMarks { show: args.hit_markers });
     if args.god {
         nvf_play::combat::set_god_mode(true);
