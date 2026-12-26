@@ -14,6 +14,8 @@
 //!    ordinary window stays where it was, behind the game.
 //! 3. Loading a save starts the game again as a new process, the old one's child
 //!    (engine/nvforever/src/handoff.rs), so the thread follows the children of the same program.
+//!    Every run has another one, its exit helper (`--watch-exit`, exit_watch.rs), which ends just
+//!    after it: only a child that goes on running is the next run.
 //! 4. When the last one has ended (closed, crashed, or never opened a window), a launcher
 //!    minimized here comes back, with the focus if the game had it. Otherwise only its taskbar
 //!    button flashes.
@@ -68,13 +70,26 @@ struct Process {
     program: String,
 }
 
-/// The run that goes on for `old`: its child of the same program.
+/// The children of `old` of the same program: its exit helper, and the run that goes on for it.
 #[cfg(any(windows, test))]
-fn next_run(old: u32, program: &str, processes: &[Process]) -> Option<u32> {
+fn same_program(old: u32, program: &str, processes: &[Process]) -> Vec<u32> {
     if program.is_empty() {
-        return None;
+        return Vec::new();
     }
-    processes.iter().find(|p| p.parent == old && p.id != old && p.program.eq_ignore_ascii_case(program)).map(|p| p.id)
+    processes.iter().filter(|p| p.parent == old && p.id != old && p.program.eq_ignore_ascii_case(program)).map(|p| p.id).collect()
+}
+
+/// The one of `children` that goes on: those `running` says have ended are dropped until `over`
+/// says the wait is over. Of several left the last, which Windows started last [observed: the
+/// list of processes is in the order of their start].
+#[cfg(any(windows, test))]
+fn goes_on<T>(mut children: Vec<T>, running: impl Fn(&T) -> bool, mut over: impl FnMut() -> bool) -> Option<T> {
+    loop {
+        children.retain(&running);
+        if children.is_empty() || over() {
+            return children.pop();
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -87,11 +102,11 @@ pub fn hand_over(_game: u32, _exe: &std::path::Path) {}
 #[cfg(windows)]
 #[allow(unsafe_code)] // Win32 calls; the lint denies it elsewhere (Cargo.toml).
 mod imp {
-    use super::{fills, next_run, Area, InFront, Process, SMALLEST};
+    use super::{fills, goes_on, same_program, Area, InFront, Process, SMALLEST};
     use std::os::windows::process::ExitStatusExt;
     use std::path::Path;
     use std::process::ExitStatus;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -106,6 +121,10 @@ mod imp {
     const LOOK: Duration = Duration::from_millis(100);
     /// Between two looks at who is in front while the game is played [our choice].
     const WATCH: Duration = Duration::from_millis(500);
+    /// How long a run's exit helper may outlive it: it writes at most two lines [our choice].
+    const HELPER: Duration = Duration::from_secs(2);
+    /// Between two looks at whether it has ended [our choice].
+    const HELPER_LOOK: Duration = Duration::from_millis(20);
     /// Looks the game's window gets to come to the front before the launcher steps aside anyway.
     const TRIES: u32 = 10;
 
@@ -142,9 +161,15 @@ mod imp {
             (!handle.is_null()).then_some(Running { id, handle })
         }
 
-        /// The run of `program` that goes on for process `old`, which has ended (module notes, 3).
+        /// The run of `program` that goes on for process `old`, which has ended (module notes, 3);
+        /// `None` once every child of it has ended too. Takes up to [`HELPER`].
         pub fn after(old: u32, program: &str) -> Option<Self> {
-            next_run(old, program, &processes()).and_then(Self::open)
+            let children: Vec<Self> = same_program(old, program, &processes()).into_iter().filter_map(Self::open).collect();
+            let end = Instant::now() + HELPER;
+            goes_on(children, |c| c.runs_after(Duration::ZERO), || {
+                std::thread::sleep(HELPER_LOOK);
+                Instant::now() >= end
+            })
         }
 
         pub fn id(&self) -> u32 {
@@ -379,11 +404,29 @@ mod tests {
     #[test]
     fn a_loaded_save_goes_on_in_the_child_of_the_same_program() {
         let p = |id, parent, program: &str| Process { id, parent, program: program.into() };
-        let all = [p(4, 0, "System"), p(10, 4, "nvforever-launcher.exe"), p(20, 10, "nvforever.exe"), p(21, 20, "conhost.exe"), p(30, 20, "NVForever.exe"), p(40, 99, "nvforever.exe")];
-        assert_eq!(next_run(20, "nvforever.exe", &all), Some(30));
-        assert_eq!(next_run(30, "nvforever.exe", &all), None, "the last run");
-        assert_eq!(next_run(20, "", &all), None, "a program not known is not followed");
-        assert_eq!(next_run(10, "forever-sunset-helper.exe", &all), None);
+        let all = [p(4, 0, "System"), p(10, 4, "nvforever-launcher.exe"), p(20, 10, "nvforever.exe"), p(21, 20, "conhost.exe"), p(25, 20, "nvforever.exe"), p(30, 20, "NVForever.exe"), p(40, 99, "nvforever.exe")];
+        assert_eq!(same_program(20, "nvforever.exe", &all), [25, 30], "the helper stands before the next run");
+        assert!(same_program(30, "nvforever.exe", &all).is_empty(), "the last run");
+        assert!(same_program(20, "", &all).is_empty(), "a program not known is not followed");
+        assert!(same_program(10, "forever-sunset-helper.exe", &all).is_empty());
+    }
+
+    #[test]
+    fn the_exit_helper_is_not_the_next_run() {
+        // Looks go by; each child runs until the look given for it.
+        let after = |children: &[(u32, u32)]| {
+            let look = std::cell::Cell::new(0);
+            goes_on(children.to_vec(), |c| c.1 > look.get(), || {
+                look.set(look.get() + 1);
+                look.get() >= 10
+            })
+            .map(|c| c.0)
+        };
+        assert_eq!(after(&[(25, 3), (30, 99)]), Some(30), "a loaded save, the helper listed first");
+        assert_eq!(after(&[(30, 99), (25, 3)]), Some(30), "and listed last");
+        assert_eq!(after(&[(25, 3)]), None, "the game closed or crashed: only its helper was left");
+        assert_eq!(after(&[]), None);
+        assert_eq!(after(&[(25, 99), (30, 99)]), Some(30), "a helper that hangs: the newest");
     }
 
     #[test]
@@ -421,6 +464,9 @@ mod windows_tests {
     };
 
     const ROLE: &str = "NVF_FRONT_TEST_GAME";
+    /// The run a helper waits for.
+    const RUN: &str = "NVF_FRONT_TEST_RUN";
+    const CODE: i32 = 77;
     const TEST: &str = "front::windows_tests::the_screen_goes_to_the_game_and_back";
 
     fn window(size: Option<(i32, i32)>) -> HWND {
@@ -475,7 +521,17 @@ mod windows_tests {
     #[ignore = "takes the screen for some seconds"]
     fn the_screen_goes_to_the_game_and_back() {
         match std::env::var(ROLE).as_deref() {
+            Ok("helper") => {
+                // The exit helper: ends a moment after the run that started it.
+                let run = std::env::var(RUN).unwrap().parse().unwrap();
+                while !super::program_of(run).is_empty() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                return;
+            }
             Ok(role) => {
+                drop(game("helper").env(RUN, std::process::id().to_string()).spawn().unwrap());
                 // The game: its window comes long after the start. The first run ends as a
                 // loaded save goes on in the second.
                 std::thread::sleep(Duration::from_secs(2));
@@ -483,8 +539,10 @@ mod windows_tests {
                 answer(Duration::from_secs(3), || false);
                 if role == "first" {
                     drop(game("second").spawn().unwrap());
+                    return;
                 }
-                return;
+                // The end of the last run is what the launcher must tell.
+                std::process::exit(CODE);
             }
             Err(_) => println!("this program is the launcher"),
         }
@@ -500,7 +558,16 @@ mod windows_tests {
         let id = first.id();
         super::hand_over(id, &std::env::current_exe().unwrap());
         let watch = Watch::start(first, None, Duration::ZERO, || ()).unwrap();
-        let running = || matches!(watch.poll(), Poll::Running);
+        let ended = std::cell::RefCell::new(None);
+        let running = || {
+            if ended.borrow().is_none() {
+                match watch.poll() {
+                    Poll::Ended(e) => *ended.borrow_mut() = Some(e),
+                    Poll::Running => return true,
+                }
+            }
+            false
+        };
         answer(Duration::from_millis(1500), || false);
         assert!(!aside() && front() == me, "the launcher stays until the game's window is there");
         assert!(answer(Duration::from_secs(4), || front() == id), "the game comes to the front");
@@ -510,6 +577,7 @@ mod windows_tests {
         assert!(running(), "the loaded save is the game still running");
         assert!(answer(Duration::from_secs(12), || !aside()), "it comes back when the game has closed");
         assert!(answer(Duration::from_secs(2), || !running()), "and its end is the game's");
+        assert_eq!(ended.take().unwrap().status.unwrap().code(), Some(CODE), "the last run's own exit code, not its helper's");
         println!("in front at the end: {}", if front() == me { "the launcher" } else { "another program" });
     }
 }
