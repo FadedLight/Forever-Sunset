@@ -1603,7 +1603,7 @@ impl App {
                 }
             }
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("For example C:\\Modding\\Nuclear Sunset").desired_width(ui.available_width() - 260.0));
+                ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("Nothing picked yet").desired_width(ui.available_width() - 260.0));
                 if cfg!(windows) && ui.add(theme::button(theme::Kind::Regular, "Browse…")).clicked() {
                     if let Some(d) = pick_folder("Your Mod Organizer 2 folder (the one holding ModOrganizer.exe)") {
                         self.mo2_edit = d.display().to_string();
@@ -1612,7 +1612,11 @@ impl App {
             });
             let dir = self.mo2_edit.trim().to_string();
             if dir.is_empty() {
-                ui.label(RichText::new("Not set: Play uses the game folder above.").small().color(theme::p().weak));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Example of what it looks like:").small().color(theme::p().weak));
+                    ui.label(RichText::new(launch::EXAMPLE_FOLDER).small().monospace().color(theme::p().weak));
+                });
+                ui.label(RichText::new("Until you pick one, Play uses the game folder below, without a modlist.").small().color(theme::p().weak));
                 return;
             }
             match launch::check_mo2(std::path::Path::new(&dir), &self.mo2_profile) {
@@ -1651,7 +1655,18 @@ impl App {
                     });
                 }
                 Err(e) => {
-                    ui.label(RichText::new(e).color(theme::p().bad));
+                    if let Some((before, after)) = launch::wrong_folder_words(std::path::Path::new(&dir)) {
+                        // The right folder itself when this PC has one, so look for it.
+                        if self.mo2_found.is_none() && self.mo2_scan.is_none() && self.shot.is_none() {
+                            self.find_modlists();
+                        }
+                        let like = self.known_modlist().map_or_else(|| launch::EXAMPLE_FOLDER.to_string(), |c| c.instance.display().to_string());
+                        ui.label(RichText::new(before).color(theme::p().bad));
+                        ui.label(RichText::new(like).monospace().strong());
+                        ui.label(RichText::new(after).color(theme::p().bad));
+                    } else {
+                        ui.label(RichText::new(e).color(theme::p().bad));
+                    }
                     self.offer_modlist(ui);
                 }
             }

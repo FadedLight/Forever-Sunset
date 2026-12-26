@@ -116,6 +116,10 @@ fn own_game(here: &Path) -> Option<PathBuf> {
 /// its setup guide has the player make and name so [documented: nuclearsunset.com, docs/main/setup].
 pub const STOCK_FOLDER: &str = "[NoDelete] Stock New Vegas";
 
+/// What a Nuclear Sunset folder looks like: the install place its setup guide shows
+/// [documented: nuclearsunset.com, docs/main/setup].
+pub const EXAMPLE_FOLDER: &str = r"C:\Modding\Nuclear Sunset";
+
 /// Nuclear Sunset's own game folder in the modlist folder `instance`, when it is there.
 pub fn stock_folder(instance: &Path) -> Option<PathBuf> {
     Some(instance.join(STOCK_FOLDER)).filter(|p| p.join("Data").is_dir())
@@ -145,14 +149,20 @@ pub fn modlist_folder_words(c: &Mo2Check) -> Result<String, String> {
         return Ok("The game folder this modlist uses. Mod Organizer names it, so you have nothing to choose:".into());
     };
     if same_text(&stock, &c.game) {
-        return Ok(format!("Use this one, {STOCK_FOLDER}, NOT your {} folder. It is Nuclear Sunset's own copy of the game:", store_of_any()));
+        return Ok("Found it! The game will use Nuclear Sunset's own copy, not your Steam one:".into());
     }
     let named = store_of(&c.game).map_or("another folder".to_string(), |s| format!("your {s} folder"));
     Err(format!("Mod Organizer is set to {named}, NOT to Nuclear Sunset's own copy, {STOCK_FOLDER}. Set that folder in Mod Organizer, as Nuclear Sunset's setup guide shows. It names now:"))
 }
 
-fn store_of_any() -> &'static str {
-    "Steam, GOG or Epic"
+/// What the setup page says when a shop's folder was picked as the Nuclear Sunset folder: the
+/// words before and after the path it should look like (the page shows that path on its own line).
+pub fn wrong_folder_words(dir: &Path) -> Option<(String, String)> {
+    let shop = store_of(dir)?;
+    Some((
+        format!("Wrong folder: this is your {shop} game. Pick your Nuclear Sunset folder instead. It should look something like this:"),
+        format!("with ModOrganizer.exe and {STOCK_FOLDER} inside."),
+    ))
 }
 
 /// What to say when `dir`, picked as the game folder, is not the one the Nuclear Sunset install
@@ -163,7 +173,7 @@ pub fn picked_folder_words(dir: &Path, modlist: &Mo2Check) -> Option<String> {
         return Some("This is Nuclear Sunset's game folder. Set here, the game starts without Nuclear Sunset's mods. To play Nuclear Sunset, use its three steps above.".into());
     }
     let shop = store_of(dir)?;
-    Some(format!("This is your {shop} folder, NOT the one Nuclear Sunset uses. Nuclear Sunset plays from its own copy: {}", stock.display()))
+    Some(format!("This is your {shop} game. Set here, it starts without Nuclear Sunset. To play Nuclear Sunset, use its three steps above."))
 }
 
 /// Whether two paths are written alike, as Windows compares them: `/` or `\`, any case.
@@ -199,7 +209,7 @@ pub fn check_mo2(picked: &Path, profile: &str) -> Result<Mo2Check, String> {
 fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<Mo2Check, String> {
     let instance = &fnv_install::mo2::resolve_instance(picked, global).ok_or_else(|| {
         if let Some(shop) = store_of(picked) {
-            return format!("{} is your {shop} folder, NOT Nuclear Sunset's. Pick the folder Nuclear Sunset is installed in: the one that holds ModOrganizer.exe and {STOCK_FOLDER}.", picked.display());
+            return format!("The modlist folder is set to your {shop} game. Pick your Nuclear Sunset folder instead, the one with ModOrganizer.exe and {STOCK_FOLDER} inside.");
         }
         format!(
             "No Mod Organizer 2 instance found for {}: pick the folder that holds ModOrganizer.exe (a portable instance), or press Find it while MO2 is set to this instance (a global instance keeps its ModOrganizer.ini in %LOCALAPPDATA%\\ModOrganizer).",
@@ -512,18 +522,22 @@ mod tests {
 
         let good = check(&ns, &ns.join(STOCK_FOLDER));
         let words = modlist_folder_words(&good).unwrap();
-        assert!(words.contains(STOCK_FOLDER) && words.contains("NOT your Steam"), "{words}");
+        assert!(words.starts_with("Found it!"), "{words}");
         let words = modlist_folder_words(&check(&ns, &steam)).unwrap_err();
         assert!(words.contains("your Steam folder") && words.contains(STOCK_FOLDER), "{words}");
         // A modlist that keeps its game elsewhere: the folder it names, without a warning.
         assert!(!modlist_folder_words(&check(&d.join("Other"), &d.join("Game"))).unwrap().contains(STOCK_FOLDER));
 
-        assert!(picked_folder_words(&steam, &good).unwrap().contains(&ns.join(STOCK_FOLDER).display().to_string()));
+        assert!(picked_folder_words(&steam, &good).unwrap().contains("your Steam game"));
         assert!(picked_folder_words(&ns.join(STOCK_FOLDER), &good).unwrap().contains("without Nuclear Sunset's mods"));
         assert_eq!(picked_folder_words(&d.join("My copy"), &good), None);
         assert_eq!(picked_folder_words(&steam, &check(&d.join("Other"), &steam)), None, "no Nuclear Sunset, nothing to say");
         // Steam's folder picked as the modlist.
-        assert!(check_mo2_in(&steam, "", None).unwrap_err().contains("your Steam folder, NOT Nuclear Sunset's"));
+        assert!(check_mo2_in(&steam, "", None).unwrap_err().contains("your Steam game"));
+        let (before, after) = wrong_folder_words(&steam).unwrap();
+        assert!(before.starts_with("Wrong folder: this is your Steam game.") && after.contains(STOCK_FOLDER));
+        assert!(wrong_folder_words(Path::new(r"C:\GOG Games\Fallout New Vegas")).unwrap().0.contains("your GOG game"));
+        assert_eq!(wrong_folder_words(Path::new(EXAMPLE_FOLDER)), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 
