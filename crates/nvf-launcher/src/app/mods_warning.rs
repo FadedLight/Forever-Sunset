@@ -66,6 +66,15 @@ impl Warning {
         }
     }
 
+    /// Nuclear Sunset fork: the page shows a saved Mod Organizer 2 modlist, so the unfinished
+    /// mod manager is not used and its question is not asked. It is asked as usual once no
+    /// modlist is saved.
+    pub(super) fn not_needed(&mut self) {
+        self.step = None;
+        self.waiting.clear();
+        self.error = None;
+    }
+
     fn change(&mut self, step: Step) {
         self.step = Some(step);
         self.focus = true;
@@ -302,6 +311,16 @@ mod tests {
         w.enter(vec![]);
         assert!(w.pending() && w.ready(vec![]));
         assert_eq!(w.step, Some(Step::Main));
+    }
+
+    #[test]
+    fn a_saved_modlist_takes_the_question_away_and_its_removal_brings_it_back() {
+        let mut w = Warning::default();
+        w.enter(vec![Dialog::Intro]);
+        w.not_needed();
+        assert!(!w.pending() && !w.waiting_for(Dialog::Intro));
+        w.enter(vec![]);
+        assert!(w.pending());
     }
 
     #[test]

@@ -1893,7 +1893,16 @@ impl App {
         let Some(exe) = self.ready_to_start(false) else { return };
         // Nuclear Sunset fork: a saved Mod Organizer 2 profile plays through MO2's own mods;
         // the launcher's mods folder is for play without it.
-        let extra = self.saved_mo2().map(|(dir, c)| launch::mo2_args(&dir, &c)).unwrap_or_default();
+        // A saved one that cannot be read stops the start: without it the game would run with
+        // almost no mods and an old save would lose what they hold (Light, 2026-12-26).
+        let extra = match launch::mo2_saved(&self.ini_text) {
+            Some(Ok((dir, c))) => launch::mo2_args(&dir, &c),
+            Some(Err(why)) => {
+                self.message = Some((launch::mo2_missing(&why), true));
+                return;
+            }
+            None => Vec::new(),
+        };
         // Last, once the game folder and program are known and the lists are stored: ask
         // before a start the game would make without some plugins (their masters). MO2's own
         // order is not this launcher's list, so it is not asked about then.
@@ -4802,7 +4811,12 @@ impl App {
     }
 
     fn enter_mods(&mut self) {
-        self.warning.enter(self.open_dialogs());
+        // A saved Mod Organizer 2 modlist does not go through this mod manager (Nuclear Sunset fork).
+        if launch::mo2_saved(&self.ini_text).is_some() {
+            self.warning.not_needed();
+        } else {
+            self.warning.enter(self.open_dialogs());
+        }
         self.load_mods();
         let gone = self.refresh_profile_list();
         self.refresh_owned_profiles();
@@ -4937,6 +4951,22 @@ impl App {
     fn recompute_clashes(&mut self) {
         let rows: Vec<(String, bool)> = self.mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
         self.clashes = clash_notes(&rows, &self.folder_files);
+    }
+
+    /// The Mods page when the saved Mod Organizer 2 modlist cannot be read: why, and the way to
+    /// the page that sets it.
+    fn mo2_unreadable(&mut self, ui: &mut egui::Ui, why: &str) {
+        ui.heading("Mods");
+        ui.add_space(8.0);
+        ui.label(RichText::new("Your Mod Organizer 2 modlist could not be read, so its mods are not used.").strong().color(theme::p().bad));
+        ui.label(why);
+        if let Some(dir) = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance") {
+            ui.label(RichText::new(format!("Saved folder: {dir}")).small().color(theme::p().weak));
+        }
+        ui.add_space(8.0);
+        if ui.add(theme::button(theme::Kind::Regular, "Choose the modlist (Game folder page)")).clicked() {
+            self.page = Page::Game;
+        }
     }
 
     /// The Mods page for a Mod Organizer 2 profile: its mods (modlist.txt, MO2's priority
@@ -5117,9 +5147,17 @@ impl App {
 
     fn mods_page(&mut self, ui: &mut egui::Ui) {
         // Playing through a Mod Organizer 2 profile: its mods and plugins, as MO2 has them.
-        if let Some((dir, check)) = self.saved_mo2() {
-            self.mo2_mods_page(ui, &dir, &check);
-            return;
+        match launch::mo2_saved(&self.ini_text) {
+            Some(Ok((dir, check))) => {
+                self.mo2_mods_page(ui, &dir, &check);
+                return;
+            }
+            // Say why, not an empty list of the launcher's own mods.
+            Some(Err(why)) => {
+                self.mo2_unreadable(ui, &why);
+                return;
+            }
+            None => {}
         }
         // While an install runs, the strip shows it and the rest of the page waits.
         self.install_strip(ui);

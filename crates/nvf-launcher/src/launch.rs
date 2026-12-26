@@ -155,10 +155,21 @@ fn check_mo2_in(picked: &Path, profile: &str, global: Option<&Path>) -> Result<M
 /// The Mod Organizer 2 instance and profile the Game folder page saved in NVForever.ini
 /// (`ini`), when they check out: Play starts the game through them.
 pub(crate) fn mo2_from_ini(ini: &str) -> Option<(PathBuf, Mo2Check)> {
+    mo2_saved(ini)?.ok()
+}
+
+/// What Play says when the saved modlist cannot be read.
+pub(crate) fn mo2_missing(why: &str) -> String {
+    format!("Not started: your Mod Organizer 2 modlist could not be read, and the game would run without its mods. {why} Choose it again on the Game folder page, or press Clear there to play without it.")
+}
+
+/// What the Game folder page saved in NVForever.ini, checked: `None` when no Mod Organizer 2
+/// folder is saved, else the folder with its check, or why it cannot be played now.
+pub(crate) fn mo2_saved(ini: &str) -> Option<Result<(PathBuf, Mo2Check), String>> {
     let saved = |key| fnv_install::ini_get(ini, "Launcher", key);
     let dir = saved("Mo2Instance").filter(|s| !s.trim().is_empty())?;
     let dir = PathBuf::from(dir.trim());
-    check_mo2(&dir, &saved("Mo2Profile").unwrap_or_default()).ok().map(|c| (dir, c))
+    Some(check_mo2(&dir, &saved("Mo2Profile").unwrap_or_default()).map(|c| (dir, c)))
 }
 
 /// Folders under `roots` that look like a Mod Organizer 2 instance (they hold its program or
@@ -411,6 +422,21 @@ fn open(target: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A saved modlist that is gone is told apart from none saved, so the Mods page can say why
+    /// it shows no mods (Light, 2026-12-26: "mods tab isnt working").
+    #[test]
+    fn a_saved_modlist_that_is_gone_says_why() {
+        assert!(mo2_saved("").is_none());
+        assert!(mo2_saved("[Launcher]\nMo2Instance=\n").is_none());
+        let gone = std::env::temp_dir().join("nvf-no-such-modlist");
+        let ini = format!("[Launcher]\nMo2Instance={}\n", gone.display());
+        let why = mo2_saved(&ini).expect("a folder is saved").expect_err("it is not there");
+        assert!(why.contains("nvf-no-such-modlist"), "{why}");
+        assert!(mo2_from_ini(&ini).is_none());
+        let said = mo2_missing(&why);
+        assert!(said.starts_with("Not started") && said.contains("nvf-no-such-modlist"), "{said}");
+    }
 
     #[test]
     fn an_mo2_instance_is_checked_and_gives_the_games_arguments() {

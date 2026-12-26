@@ -19,6 +19,9 @@ even before a game folder is picked. The sidebar, the introduction after it clos
 (`NVF_LAUNCHER_SHOT`) and mobile builds are exempt. An open dialog finishes first.
 The warning then precedes new dialogs and blocks only Mods. The missing-master check
 on Play is unchanged.
+Nuclear Sunset fork: with a Mod Organizer 2 modlist saved on the Game folder page the warning
+is not shown, because the page then lists that modlist and this manager is not used. A saved
+modlist that cannot be read is named with the reason instead of an empty list.
 
 [design] “Continue for now” starts focused and lasts across page and profile changes
 until the process exits. It writes nothing. Escape does nothing here. “Skip…” asks
