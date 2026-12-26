@@ -337,16 +337,18 @@ fn missing_and_wrong_kind_setters_keep_strict_and_default_no_mutation_behavior()
     }
 }
 #[test]
-fn explicit_empty_receiver_stops_without_inheriting_caller_or_mutating_settings() {
+fn explicit_empty_receiver_fails_its_line_without_inheriting_caller_or_mutating_settings() {
     let f = fixture();
     for strict in [true, false] {
         let mut g = game(&f);
         g.cfg.strict = strict;
-        let error=g.run_query("Begin Function {}\nref empty\nempty.SetStringSetting \"sTargetTypeTalk\" \"wrong\"\nSetModLocalData \"strings.after\" 9\nEnd",RunCtx {self_ref:Some(FormId::PLAYER_REF),..Default::default()}).unwrap_err();
-        assert_eq!(error, "setstringsetting called on no reference");
+        let ran=g.run_query("Begin Function {}\nref empty\nempty.SetStringSetting \"sTargetTypeTalk\" \"wrong\"\nSetModLocalData \"strings.after\" 9\nEnd",RunCtx {self_ref:Some(FormId::PLAYER_REF),..Default::default()});
+        // The line is passed over and the script goes on (docs/spec-notes/null-call-context.md);
+        // a strict run stops.
+        assert_eq!(ran.err().as_deref(), strict.then_some("setstringsetting called on no reference"));
         assert_eq!(
             value(&mut g, "GetModLocalData \"strings.after\""),
-            XVal::Num(0.0)
+            XVal::Num(if strict { 0.0 } else { 9.0 })
         );
         assert_eq!(
             g.world.setting_value("sTargetTypeTalk"),

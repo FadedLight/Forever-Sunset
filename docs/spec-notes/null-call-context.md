@@ -3,6 +3,28 @@
 Status: source-only merge with current main; controls and canonical checks for this
 merged head are pending. Earlier hosted results remain historical.
 
+## What a call on nothing does to the script
+
+- A **line** that is a call on an empty reference fails alone: it is reported and the
+  script goes on with the next line [observed: 2026-11-25, `w6d5_21_null_ref_vanilla_commands`
+  (`rNull.GetDisabled`, `disStmt=1`); `w4g_05_isactordetected_and_setclass_invalid`
+  (`rNull.SetClass rArcade`, `scNull=1`)].
+- A **`let`** (and a declaration with a value) is passed over and the variable keeps its old
+  value; a vanilla `set` assigns 0 [observed: the same day, `w6d5_21`, `w6d5_22`, below].
+- An **`if eval`** is false, as for the extender's other run-time errors [hypothesis: from
+  probe loops/03, which failed on a missing array element; the NVSE Error page lists a call
+  on an empty reference among the same errors].
+- Inside **another call's argument** NVForever stops the script. The one observation,
+  `SetFunctionValue (rItem.IsInventoryRef)` ending in "script call failed" (nvse-inv
+  foreach.read.after), only shows that the function returned no value: that the lines after
+  it do not run is a [hypothesis].
+- Until 2026-12-26 every such call stopped the script here. A mod's set-up script that calls
+  on a form its master does not have (Hymn of The New West, `GetFormFromMod
+  "OldWorldBlues.esm" "116A6"`, then `SetBaseForm`) never reached its event handlers, and
+  started again every frame [observed: a log of 2026-12-26].
+
+The sections below were written before this change, for the diagnostic line.
+
 ## Existing behavior and source authority
 
 - [documented] Issue [#2499](https://github.com/LootJunkieAzza/NVForever/issues/2499)

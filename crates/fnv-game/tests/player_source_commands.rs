@@ -189,9 +189,10 @@ fn explicit_null_receiver_continues_and_mutates_player_while_non_player_commands
     );
     assert_eq!(g.player.reputation[&REP], [3.0, 0.0]);
 
-    // Non-player extender commands MUST still reject explicit null receivers before dispatch.
-    runtime_failure(&mut g, "ref rNull\nrNull.ClampToGround\nSetFunctionValue 1", "clamptoground called on no reference");
-    runtime_failure(&mut g, "ref rNull\nrNull.GetDroppedRefs\nSetFunctionValue 1", "getdroppedrefs called on no reference");
+    // Other extender commands refuse an explicit null receiver before dispatch: in an
+    // argument the script stops.
+    runtime_failure(&mut g, "ref rNull\nSetFunctionValue (rNull.ClampToGround)", "clamptoground called on no reference");
+    runtime_failure(&mut g, "ref rNull\nSetFunctionValue (rNull.GetDroppedRefs)", "getdroppedrefs called on no reference");
 }
 
 #[test]
