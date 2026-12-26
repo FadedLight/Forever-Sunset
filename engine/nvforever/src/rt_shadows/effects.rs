@@ -29,6 +29,7 @@
 //! (`accel.rs` `allowance`) with [`ALLOWANCE_BLAS_BYTES`] a structure (#3009 S6); the driver's with
 //! [`DRIVER_SLACK_BYTES`] a structure.
 
+use super::characters::{self, Change, Characters, Feed};
 use super::choose::K;
 use super::split::{Classes, RoomParts, Run, Shape};
 use crate::rtgi_collect::assemble::Moves;
@@ -598,6 +599,10 @@ pub(crate) struct Scene {
     /// CPU milliseconds of instance writes not yet counted with a build.
     pending_ms: f64,
     timer: Option<GpuTimer>,
+    /// The build being timed posed and built the characters too.
+    timed_characters: bool,
+    /// The characters' structure (slice S3), where their row is on: its instance in the slot past `rows`.
+    pub(crate) characters: Option<Characters>,
     /// The first build's CPU time, and what it reserved.
     pub(crate) built_ms: f64,
     pub(crate) bytes: Bytes,
@@ -650,7 +655,7 @@ impl Scene {
     /// refused past the most movables. Its bytes reserved on `budget` under one lock where
     /// [`HEADROOM`] stays free beside them; the bottom level builds' scratch let go once that work is
     /// done. Every movable at its captured place.
-    pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, parts: Arc<RoomParts>, promoted: BTreeSet<u32>, budget: &Budget, count: Option<usize>) -> Result<Scene, String> {
+    pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, parts: Arc<RoomParts>, promoted: BTreeSet<u32>, budget: &Budget, count: Option<usize>, with_characters: bool) -> Result<Scene, String> {
         let start = std::time::Instant::now();
         let classes = parts.classes(&promoted, super::split::MOST_MOVABLES);
         if classes.left > 0 {
@@ -660,7 +665,9 @@ impl Scene {
         let now: Vec<_> = classes.movables.iter().map(|_| Some(SAME)).collect();
         let housed = vec![0; classes.movables.len()];
         let rows = rows(&parts, &classes, &layout, &now, &housed, count);
-        fits(&device.limits(), &parts, &classes, rows.len())?;
+        // A slot more for the characters' instance.
+        let slots = rows.len() + usize::from(with_characters);
+        fits(&device.limits(), &parts, &classes, slots)?;
         if parts.primitives != room.view().triangles {
             return Err(format!("parts of {} primitives for a room of {}", parts.primitives, room.view().triangles));
         }
@@ -675,8 +682,8 @@ impl Scene {
             nvf_rtgi_live::sizes(device, FLAGS, Asked::Bottom(&d))
         };
         let bottoms: Vec<(BuildSizes, Measure)> = statics.iter().chain(&fixtures).chain(&movables).map(|g| sized(g)).collect();
-        let top = nvf_rtgi_live::sizes(device, FLAGS, Asked::Top(rows.len().max(1) as u32));
-        let bytes = Bytes::of(&bottoms, top, rows.len(), 4 * (layout.firsts.len() + table.len()) as u64);
+        let top = nvf_rtgi_live::sizes(device, FLAGS, Asked::Top(slots.max(1) as u32));
+        let bytes = Bytes::of(&bottoms, top, slots, 4 * (layout.firsts.len() + table.len()) as u64);
         bevy::log::info!("{}", bytes_line(&parts, &classes, bottoms.len(), rows.len(), &bytes));
         // The bounce light keeps its room: all three under one lock, refused unless the headroom stays
         // free beside them.
@@ -693,7 +700,7 @@ impl Scene {
             let words = |w: Vec<u8>| if w.is_empty() { vec![0; 16] } else { w };
             let firsts = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt_effects_firsts"), contents: &words(layout.firsts.iter().flat_map(|w| w.to_le_bytes()).collect()), usage: wgpu::BufferUsages::STORAGE });
             let housing_table = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt_effects_housings"), contents: &words(table.iter().flat_map(|w| w.to_le_bytes()).collect()), usage: wgpu::BufferUsages::STORAGE });
-            let tlas = device.create_tlas(&wgpu::CreateTlasDescriptor { label: Some("rt_effects_tlas"), max_instances: rows.len().max(1) as u32, flags: FLAGS, update_mode: wgpu::AccelerationStructureUpdateMode::Build });
+            let tlas = device.create_tlas(&wgpu::CreateTlasDescriptor { label: Some("rt_effects_tlas"), max_instances: slots.max(1) as u32, flags: FLAGS, update_mode: wgpu::AccelerationStructureUpdateMode::Build });
             let mut scene = Scene {
                 parts: parts.clone(),
                 promoted: promoted.clone(),
@@ -717,6 +724,8 @@ impl Scene {
                 rebuilds: Rebuilds::default(),
                 pending_ms: 0.0,
                 timer: GpuTimer::new(device, queue),
+                timed_characters: false,
+                characters: None,
                 built_ms: 0.0,
                 bytes,
                 frames: 0,
@@ -735,6 +744,17 @@ impl Scene {
         });
         let mut scene = made?;
         scene.built_ms = start.elapsed().as_secs_f64() * 1e3;
+        if with_characters {
+            // Refused: the room's shadows go on without them.
+            match Characters::new(device, budget) {
+                Ok((c, held)) => {
+                    bevy::log::info!("rt shadows: characters: room for {} shapes and {} triangles, {:.1} MiB reserved", characters::MOST_SHAPES, characters::MOST_TRIANGLES, c.bytes as f64 / f64::from(1 << 20));
+                    scene.held.extend(held);
+                    scene.characters = Some(c);
+                }
+                Err(why) => bevy::log::warn!("rt shadows: characters cast no ray-traced shadows in this visit: {why}"),
+            }
+        }
         Ok(scene)
     }
 
@@ -834,8 +854,15 @@ impl Scene {
 
     /// The top level structure built again into `encoder` where an instance changed (or always, the
     /// measuring aid's): its CPU time (with the writes since the last) taken, and its GPU time where
-    /// timestamps are free.
-    pub(crate) fn rebuild(&mut self, encoder: &mut wgpu::CommandEncoder, always: bool) {
+    /// timestamps are free. The characters of `feed` posed and built first where one moved (none cast
+    /// without a feed).
+    pub(crate) fn rebuild(&mut self, encoder: &mut wgpu::CommandEncoder, always: bool, feed: Option<&Feed>) {
+        let change = self.characters.as_mut().map_or(Change::Same, |c| c.plan(feed));
+        if change != Change::Same {
+            let slot = self.rows.len();
+            self.tlas[slot] = self.characters.as_ref().filter(|_| change == Change::Build).map(|c| wgpu::TlasInstance::new(&c.blas, SAME, characters::CUSTOM, MASK_MOVABLE));
+            self.dirty = true;
+        }
         if !(self.dirty || always) {
             return;
         }
@@ -844,12 +871,21 @@ impl Scene {
         if let (true, Some(t)) = (timed, self.timer.as_ref()) {
             encoder.write_timestamp(&t.set, 0);
         }
-        encoder.build_acceleration_structures(std::iter::empty::<&wgpu::BlasBuildEntry>(), [&self.tlas]);
+        let characters = self.characters.as_mut().zip(feed).filter(|_| change == Change::Build);
+        let with_characters = characters.is_some();
+        match characters {
+            Some((c, feed)) => {
+                c.pose(feed, encoder);
+                c.build(encoder, &self.tlas);
+            }
+            None => encoder.build_acceleration_structures(std::iter::empty::<&wgpu::BlasBuildEntry>(), [&self.tlas]),
+        }
         if let (true, Some(t)) = (timed, self.timer.as_mut()) {
             encoder.write_timestamp(&t.set, 1);
             encoder.resolve_query_set(&t.set, 0..2, &t.resolve, 0);
             encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.readback, 0, 16);
             t.copied = true;
+            self.timed_characters = with_characters;
         }
         self.rebuilds.add(start.elapsed().as_secs_f64() * 1e3 + self.pending_ms);
         self.pending_ms = 0.0;
@@ -859,8 +895,13 @@ impl Scene {
     /// Cleanup: the GPU timer's answer, where one came.
     pub(crate) fn heard(&mut self) {
         if let Some(ns) = self.timer.as_mut().and_then(GpuTimer::poll) {
-            self.rebuilds.gpu_count += 1;
-            self.rebuilds.gpu_ms += ns / 1e6;
+            match self.characters.as_mut().filter(|_| self.timed_characters) {
+                Some(c) => c.gpu = (c.gpu.0 + 1, c.gpu.1 + ns / 1e6),
+                None => {
+                    self.rebuilds.gpu_count += 1;
+                    self.rebuilds.gpu_ms += ns / 1e6;
+                }
+            }
         }
     }
 }

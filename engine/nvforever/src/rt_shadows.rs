@@ -49,11 +49,16 @@
 //! the light fixtures (under a mask shadow rays skip) and each shape that may move (doors, other rigs,
 //! clutter physics moves, items), placed where its entity is now and built again when one moves.
 //! Aids for measuring it and a door check ([`S2Aids`]).
+//!
+//! **Slice S3, the same arm behind a row of its own** (`rt-character-shadows`, off in every preset):
+//! the shapes of people and creatures near a slotted lamp posed on the GPU and built into that
+//! structure each frame they move (characters.rs).
 
 use bevy::prelude::*;
 use std::sync::OnceLock;
 
 pub(crate) mod admit;
+mod characters;
 pub(crate) mod choose;
 mod effects;
 mod pass;
@@ -198,6 +203,11 @@ pub(crate) fn start_mode() -> Mode {
 
 pub(crate) fn start_mode_of(aid: bool, lamp_shadows: bool) -> Mode {
     if aid || lamp_shadows { Mode::Hard } else { Mode::Off }
+}
+
+/// Whether characters cast in `arm` (slice S3): the lamp shadows act and their row is on.
+pub(crate) fn casts_characters(arm: Arm) -> bool {
+    arm == Arm::Hard && start_mode() == Mode::Hard && crate::rt_settings::choice().characters
 }
 
 /// A refusal asked for by [`REFUSE_AID`].
@@ -494,6 +504,14 @@ pub(crate) fn add(app: &mut App) {
             .insert_resource(shared.opened.clone())
             .add_systems(Update, open_doors)
             .add_systems(PostUpdate, slotted.after(choose::slots).before(crate::light_shadows::ChooseLamps));
+        if casts_characters(arm) {
+            info!("rt shadows: slice S3: characters cast (the Ray-traced character shadows row)");
+            app.init_resource::<characters::Casters>().add_systems(PostUpdate, characters::choose.after(choose::slots).after(TransformSystems::Propagate).after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
+            // The pose pass reads the mesh buffers the main pass draws from.
+            if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+                render_app.world_mut().get_resource_or_init::<bevy::render::mesh::allocator::MeshAllocatorSettings>().extra_buffer_usages |= bevy::render::render_resource::BufferUsages::STORAGE;
+            }
+        }
         // F6, a developer's key: only in a build with the aids.
         if crate::dev_aids::ON {
             app.add_systems(Update, cycle);

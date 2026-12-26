@@ -1037,3 +1037,87 @@ fn no_housing_is_judged_with_the_lamp_shadows_off() {
     assert_eq!(housing_lamps(Mode::Hard, at), at);
     assert_eq!(housing_lamps(Mode::Debug, at), at);
 }
+
+/// Slice S3: the characters (characters.rs).
+mod characters {
+    use super::super::characters::{casts_on, places, rows_of, sphere_of, CUSTOM, MOST_SHAPES};
+    use super::super::effects::HOUSING_BIT;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::camera::primitives::Aabb;
+    use bevy::camera::visibility::RenderLayers;
+    use bevy::math::{Affine3A, Quat, Vec3, Vec4};
+    use bevy::mesh::{Mesh, MeshVertexBufferLayouts, PrimitiveTopology, VertexAttributeValues};
+
+    #[test]
+    fn the_pose_shader_validates_with_the_uniform_the_code_writes() {
+        use wgpu::naga;
+        let source = include_str!("characters.wgsl");
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        let shape = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Shape")).expect("Shape").1;
+        let naga::TypeInner::Struct { members, .. } = &shape.inner else { panic!("a struct") };
+        // characters.rs `dispatch` writes them by place.
+        assert_eq!(
+            members.iter().filter_map(|m| m.name.as_deref()).collect::<Vec<_>>(),
+            ["first_vertex", "stride", "position", "joints_at", "weights_at", "first_index", "index_kind", "triangles", "first_joint", "joint_count", "skinned", "first_out"]
+        );
+        assert!(MOST_SHAPES * 256 <= 64 << 10, "the uniforms in one buffer of the least size a device allows");
+    }
+
+    /// The contact rays know the characters' instance, which is no housing's.
+    #[test]
+    fn the_contact_rays_take_a_character_as_nothing() {
+        assert!(include_str!("half_contact.wgsl").contains(&format!("const CHARACTERS: u32 = {CUSTOM:#x}u;")));
+        assert_eq!(CUSTOM & HOUSING_BIT, 0);
+        assert!(CUSTOM < 1 << 24, "an instance's custom data is 24 bits");
+    }
+
+    #[test]
+    fn a_matrix_is_written_by_rows() {
+        let m = Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_y(0.7), Vec3::new(10.0, -4.0, 6.0));
+        let p = Vec3::new(3.0, -2.0, 5.0);
+        let by_rows = Vec3::from_array(rows_of(&m).map(|r: Vec4| r.dot(p.extend(1.0))));
+        assert!(by_rows.distance(m.transform_point3(p)) < 1e-4, "{by_rows}");
+    }
+
+    #[test]
+    fn the_arms_in_view_cast_nothing_and_the_unseen_body_does() {
+        assert!(casts_on(None), "the world's own");
+        for l in [crate::sky::BODY_LAYER, crate::sky::SHADOW_LAYER] {
+            assert!(casts_on(Some(&RenderLayers::layer(l))), "{l}");
+        }
+        assert!(!casts_on(Some(&RenderLayers::layer(crate::sky::ARMS_LAYER))));
+        assert!(!casts_on(Some(&RenderLayers::none())));
+    }
+
+    #[test]
+    fn a_shapes_reach_grows_with_its_scale() {
+        let b = Aabb::from_min_max(Vec3::splat(-10.0), Vec3::splat(10.0));
+        let at = Affine3A::from_scale_rotation_translation(Vec3::splat(2.0), Quat::IDENTITY, Vec3::X * 100.0);
+        let (centre, radius) = sphere_of(&at, Some(&b));
+        assert_eq!(centre, Vec3::X * 100.0);
+        assert!(radius > 2.0 * 10.0 * 3f32.sqrt(), "{radius}");
+        assert!(sphere_of(&at, None).1 > 128.0);
+    }
+
+    /// The places the shader reads, of a mesh as nvf-assets makes an actor's; one with narrower joints or
+    /// without them is refused by name, not read wrongly.
+    #[test]
+    fn a_vertexs_parts_are_found_where_the_mesh_has_them() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 3]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; 3]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 3]);
+        let mut layouts = MeshVertexBufferLayouts::default();
+        let rigid = mesh.get_mesh_vertex_buffer_layout(&mut layouts);
+        assert_eq!(places(rigid.0.layout(), rigid.0.attribute_ids(), false).unwrap(), [8, 0, 0, 0]);
+        assert!(places(rigid.0.layout(), rigid.0.attribute_ids(), true).unwrap_err().contains("no "), "no joints");
+        mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(vec![[0; 4]; 3]));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1.0f32, 0.0, 0.0, 0.0]; 3]);
+        let skinned = mesh.get_mesh_vertex_buffer_layout(&mut layouts);
+        let [stride, position, joints, weights] = places(skinned.0.layout(), skinned.0.attribute_ids(), true).unwrap();
+        // Joints two words, weights four, in either order after the rest.
+        assert_eq!((stride, position), (14, 0));
+        assert!(joints >= 8 && weights >= 8 && joints.max(weights) < 14 && joints != weights);
+    }
+}

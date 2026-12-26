@@ -6,11 +6,11 @@ the default. Until 2026-11-28 every slice was behind the developer aid `NVF_PLAY
 alone, not to be offered before doors, moved objects and actors are in the traced scene [design:
 the user's decision of 2026-11-27]; since then the Graphics row **Ray-traced lamp shadows
 (experimental)** (`rt-lamp-shadows`, off in every preset, read at the start, needs Ray-traced
-bounce light) is the hard arm, its note saying that actors cast none yet [design: the user's
+bounce light) is the hard arm, its note saying that actors cast none without a row of their own [design: the user's
 go-ahead of 2026-11-28, "The settings rows" below].
 
 Slices, in order: **S1a** plumbing, **S1b** hard visibility, **S2** an effects structure with
-movables (all three below), S3 actors, S4 soft shadows, S5 the settings row. Code: `engine/nvforever/src/rt_shadows*`.
+movables, S3 actors (all four below), S4 soft shadows, S5 the settings row. Code: `engine/nvforever/src/rt_shadows*`.
 
 ## S1a: what is built
 
@@ -517,7 +517,28 @@ lighting"), and its contact rays are not asked for (`rt_settings::tuning` gives 
 there), so Softer or Pronounced alone does not start the hard arm (`effects_wanted`) and nothing of
 the effects is built for them.
 
+## S3: characters
+
+Behind a row of its own, **Ray-traced character shadows (experimental)** (`rt-character-shadows`,
+off in every preset, read at the start, needs the lamp shadows). Not measured yet. Code:
+`rt_shadows/characters.rs`, `characters.wgsl`.
+
+- **Which shapes**: each frame, after the lamp slots, every shown shape of an actor or the player
+  whose bounds meet a slotted lamp's reach; not the first-person arms, nor shapes marked as casting
+  no shadow, nor blended ones. Alpha-tested shapes count as solid. At most 256 shapes and 200,000
+  triangles, the nearest to the eye first.
+- **Their pose** is worked out from the joints directly: bevy_pbr's skin buffer holds only what a
+  view draws, and with ALC's maps of the slotted lamps gone a character behind the camera is in none.
+- **Posing** is a compute pass before the visibility pass, from the very mesh buffers the main pass
+  draws (made readable by shaders only while the row is on) into one buffer of world positions.
+- **The structure** is one bottom level structure of all of them, built again (for a fast build, not
+  a fast trace) in a frame where one moved, and one more instance of the effects' top level structure.
+  Its triangles are opaque, so the visibility shader's lamp block is unchanged.
+- **The look's contact rays** take a character as nothing, so the look is what it was.
+- The log says once a visit how often it was built, the most shapes and triangles, and the GPU's
+  time for posing and both builds.
+
 ## Not yet
 
-Actors (S3); softness and history (S4); the housing rule for shapes that move
+Softness and history (S4); the housing rule for shapes that move
 (a moving shape beside a lamp is an ordinary movable).

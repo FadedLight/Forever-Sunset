@@ -2353,16 +2353,32 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 ### `rt-lamp-shadows`: Ray-traced lamp shadows (experimental)
 
 - On the page: On: up to four lamps in view cast sharp shadows indoors, traced on the GPU.
-  Actors do not cast them yet. Takes effect at the next start. Not in the original.
+  Actors cast them only with the row below. Takes effect at the next start. Not in the
+  original.
 - In full: The four lamps that light the view most each trace a hard shadow ray a pixel at
   half resolution, against the room with its doors and moved objects where they are now;
-  ALCS draws no maps for those lamps. Actors cast none of these shadows yet. Needs
+  ALCS draws no maps for those lamps. Actors cast these shadows only with
+  Ray-traced character shadows. Needs
   Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
   off, while Physical lighting is on (it does not act there yet), and with the reason when
   the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
   can still be turned off); on a device with no ray queries, from the first start. Read at
   the start. Off by default and in every preset.
 - Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-character-shadows`: Ray-traced character shadows (experimental)
+
+- On the page: On: people and creatures cast the ray-traced lamp shadows too. Costs graphics
+  time with many of them near a lamp. Takes effect at the next start. Not in the original.
+- In full: The people and creatures within reach of the lamps that Ray-traced lamp shadows
+  traces are posed again on the GPU each frame they move and block those lamps' rays, the
+  player's own body included; hair and other cut-out parts block light as if they were solid,
+  see-through parts not at all. At most 200,000 triangles of them, the nearest first. Needs
+  Ray-traced lamp shadows and what that row needs, and is greyed as it is. Read at the start.
+  Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-character-shadows`)
 - More: docs/design/rt-shadows.md
 - Registered in `engine/nvforever/src/rt_settings.rs`
 

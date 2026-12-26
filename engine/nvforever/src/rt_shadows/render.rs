@@ -7,6 +7,7 @@
 //! the main pass's size, its rays counted, and the travel's pending RT pipelines watched.
 
 use super::admit::{admit, fragment_totals, Refusal, RtCounts};
+use super::characters::{Casters, Feed, PosePipeline};
 use super::choose::{resolve, RtSlots, Slots, K, NONE};
 use super::pass::{half_contact_at, half_size, is_half, params_words, LampIn, PassPipeline, RoomIn, Targets, PARAMS_BYTES};
 use super::effects::{check_verdict, check_words, door_probes, doors_covered, left_opening, met, moved, moved_probe, rows_affine, CheckPipeline, Probe, Scene, CHECK_MASK, HEADROOM, OPEN_FRAMES, REST_FRAMES, ROOM_MASK, SHADOW_MASK};
@@ -19,6 +20,8 @@ use bevy::pbr::{ExtractedPointLight, GlobalClusterableObjectMeta, MeshPipeline, 
 use bevy::render::render_resource::PipelineDescriptor;
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::view::ExtractedView;
+use bevy::render::mesh::{allocator::MeshAllocator, RenderMesh};
+use bevy::render::render_asset::RenderAssets;
 use bevy::prelude::*;
 use bevy::camera::MainPassResolutionOverride;
 use bevy::render::camera::{ExtractedCamera, TemporalJitter};
@@ -92,7 +95,7 @@ pub(super) fn add(app: &mut SubApp, arm: Arm, refuse: Option<Refuse>, shared: su
     let super::Shared { bound, sizes, mode, active, asked, s2, scene_place, opened } = shared;
     // The frame's mode starts as the arm's (off for the contact rays alone), so the first frame
     // says no change of F6.
-    app.insert_resource(RtState { arm: Some(arm), refuse, s2, contact, contact_ao: look.map(|_| ao), half_contact, frame_mode: mode.get(), ..RtState::default() }).insert_resource(bound).insert_resource(sizes).insert_resource(mode).insert_resource(active).insert_resource(asked).insert_resource(scene_place).insert_resource(opened).init_resource::<RoomShare>();
+    app.insert_resource(RtState { arm: Some(arm), refuse, s2, contact, contact_ao: look.map(|_| ao), half_contact, frame_mode: mode.get(), characters: super::casts_characters(arm), ..RtState::default() }).insert_resource(bound).insert_resource(sizes).insert_resource(mode).insert_resource(active).insert_resource(asked).insert_resource(scene_place).insert_resource(opened).init_resource::<RoomShare>();
     app.add_systems(ExtractSchedule, extract);
     app.add_systems(Render, (prepare.in_set(RenderSystems::PrepareResources), heard.in_set(RenderSystems::Cleanup)));
     if arm == Arm::Hard {
@@ -176,6 +179,10 @@ struct RtState {
     /// once the queue is past it: the new one is built only then, so that the two are not counted on
     /// the budget at once (#8341).
     draining: Option<(Place, Arc<AtomicBool>)>,
+    /// Slice S3, where the characters' row is on: this frame's casters and the pose pass's pipeline.
+    characters: bool,
+    casters: Casters,
+    pose: Option<Result<PosePipeline, String>>,
 }
 
 /// What this frame's pass draws, settled in prepare: the half-resolution size, the main pass's size
@@ -346,6 +353,8 @@ struct Main<'w, 's> {
     shapes: Extract<'w, 's, Query<'static, 'static, (&'static GlobalTransform, &'static InheritedVisibility)>>,
     /// References repositioned this frame (nvf_play moved.rs: a script, the console, physics): their
     /// drawn root's pose baked anew.
+    /// The characters that cast (slice S3), where their row is on.
+    casters: Extract<'w, 's, Option<Res<'static, Casters>>>,
     repositioned: Extract<'w, 's, Query<'static, 'static, &'static nvf_play::RefVisual, bevy::ecs::query::Changed<nvf_play::moved::Baked>>>,
 }
 
@@ -383,6 +392,9 @@ fn extract(
         let at = |e: Entity| main.shapes.get(e).ok().filter(|(_, shown)| shown.get()).map(|(g, _)| g.affine());
         let doors_opened = opened.0.lock().unwrap_or_else(PoisonError::into_inner).clone().filter(|(p, _)| Some(*p) == state.current).map(|(_, ids)| ids);
         follow_scene(state, at, doors_opened);
+        if let Some(casters) = main.casters.as_deref() {
+            state.casters.clone_from(casters);
+        }
     }
     // Nothing is said before the device is asked (the next prepare asks it).
     if state.capability.is_some() {
@@ -1321,7 +1333,7 @@ fn effects_scene(state: &mut RtState, share: &RoomShare, device: &wgpu::Device, 
     }
     let parts = Some(parts);
     let mut made = match (parts, share.budget.as_ref()) {
-        (Some(parts), Some(budget)) => Scene::build(device, queue, &room, parts, promoted, budget, state.s2.count),
+        (Some(parts), Some(budget)) => Scene::build(device, queue, &room, parts, promoted, budget, state.s2.count, state.characters),
         (None, _) => Err("the room was not taken apart for them (the entry's worker said why)".into()),
         (Some(_), None) => Err("no budget to reserve on".into()),
     };
@@ -1611,7 +1623,7 @@ fn update_debug_words(state: &RtState, mode: Mode, indices: &[u32; K]) {
 /// of the frame's half size, and the prepass depth holding the drawn rectangle; then, and only then,
 /// the frame's size goes into the view's uniform, so the main pass never takes another frame's
 /// visibility (without it: fully lit). The visit's sample of its counts taken.
-fn rt_shadow_pass(view: ViewQuery<(Entity, Option<&ViewPrepassTextures>)>, mut state: ResMut<RtState>, (device, queue, link): (Res<RenderDevice>, Res<RenderQueue>, Option<Res<crate::rtgi_volume::entry::Link>>), mut ctx: RenderContext) {
+fn rt_shadow_pass(view: ViewQuery<(Entity, Option<&ViewPrepassTextures>)>, mut state: ResMut<RtState>, (device, queue, link): (Res<RenderDevice>, Res<RenderQueue>, Option<Res<crate::rtgi_volume::entry::Link>>), (meshes, allocator): (Res<RenderAssets<RenderMesh>>, Res<MeshAllocator>), mut ctx: RenderContext) {
     let (entity, prepass) = view.into_inner();
     let state = &mut *state;
     if state.view.is_none_or(|v| v.entity != entity) || (state.frame_mode == Mode::Off && !state.half_visible) {
@@ -1660,7 +1672,21 @@ fn rt_shadow_pass(view: ViewQuery<(Entity, Option<&ViewPrepassTextures>)>, mut s
     let mut scene = state.scene.as_mut().filter(|(p, _)| *p == place).and_then(|(_, r)| r.as_mut().ok());
     let encoder = ctx.command_encoder();
     if let Some(s) = scene.as_deref_mut() {
-        s.rebuild(encoder, every);
+        if s.characters.is_some() && state.pose.is_none() {
+            let made = PosePipeline::new(wdevice);
+            if let Err(why) = &made {
+                warn!("rt shadows: characters: their pose pass was not made: {why}; they cast no ray-traced shadows");
+            }
+            state.pose = Some(made);
+        }
+        let feed = match &state.pose {
+            Some(Ok(pipeline)) if state.frame_mode != Mode::Off => Some(Feed { casters: &state.casters, meshes: &meshes, allocator: &allocator, pipeline, device: wdevice, queue: &queue }),
+            _ => None,
+        };
+        s.rebuild(encoder, every, feed.as_ref());
+        if let Some(line) = s.characters.as_mut().and_then(|c| c.line()) {
+            info!("rt shadows: {}: {line}", at(place));
+        }
     }
     let (tlas, firsts, housings): (&wgpu::Tlas, &wgpu::Buffer, &wgpu::Buffer) = match scene.as_deref() {
         Some(s) => (s.tlas(), &s.firsts, &s.housing_table),

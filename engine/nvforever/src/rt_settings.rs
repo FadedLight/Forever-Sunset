@@ -1,6 +1,6 @@
 //! The ray-traced lighting rows (#3009) [design]: the player's switches for what was, until now,
 //! behind developer aids alone, an engineering choice of NVForever's, not the original game's.
-//! Four rows under Graphics > Lighting and Effects, **off in every preset** (the maintainer's
+//! Five rows under Graphics > Lighting and Effects, **off in every preset** (the maintainer's
 //! defaults do not change), each read once at the start like Physical lighting
 //! (`settings::physical_pbr_asked`): the command line's (`--graphics-only`), then the INI's
 //! stored row ([`decide`]).
@@ -21,6 +21,8 @@
 //!   Physical lighting the look sets the physical column alone, the gain on the bounce the
 //!   physical hook adds ([`physical`]); none of the display column acts there ([`tuning`]).
 //! - **Ray-traced lamp shadows** (`rt-lamp-shadows`): the RT effects' hard arm.
+//! - **Ray-traced character shadows** (`rt-character-shadows`): people and creatures cast those
+//!   shadows too (rt_shadows/characters.rs).
 //!
 //! **The developer aids still win** in a build with them (dev_aids.rs): an aid that is set
 //! decides its own value whatever the row says, as before; one that is not set leaves it to the
@@ -43,12 +45,13 @@ use nvf_play::settings::{add_choice_list, add_setting, set_disabled_status, set_
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-/// The rows' keys: the four the known-crash rule refuses, from the list the launcher reads
+/// The rows' keys: the five the known-crash rule refuses, from the list the launcher reads
 /// too (nvf_settings_layout `known_crash::ROWS`, #8367).
 pub(crate) const BOUNCE_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[0];
 pub(crate) const OUTDOORS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[1];
 pub(crate) const LOOK_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[2];
 pub(crate) const LAMP_SHADOWS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[3];
+pub(crate) const CHARACTERS_KEY: &str = nvf_play::settings_layout::known_crash::ROWS[4];
 /// The command-line switch every row weighs against the INI at the start.
 pub(crate) const SWITCHES: &str = "--graphics-only";
 
@@ -58,7 +61,8 @@ pub(crate) const SWITCHES: &str = "--graphics-only";
 pub(crate) const BOUNCE_NOTE: &str = "On: light bounces around rooms; outdoors only with its own row on (not with Physical lighting yet). Needs ray tracing. Takes effect at the next start.";
 pub(crate) const OUTDOORS_NOTE: &str = "On: alleys, porches and spots under roofs get less of the sky's light. Not with Physical lighting yet. Takes effect at the next start.";
 pub(crate) const LOOK_NOTE: &str = "Softer and Pronounced deepen the shade under ledges; with Physical lighting they make the bounce stronger instead. Takes effect at the next start.";
-pub(crate) const LAMP_SHADOWS_NOTE: &str = "On: up to four lamps in view cast sharp shadows indoors, traced on the GPU. Actors do not cast them yet. Takes effect at the next start. Not in the original.";
+pub(crate) const LAMP_SHADOWS_NOTE: &str = "On: up to four lamps in view cast sharp shadows indoors, traced on the GPU. Actors cast them only with the row below. Takes effect at the next start. Not in the original.";
+pub(crate) const CHARACTERS_NOTE: &str = "On: people and creatures cast the ray-traced lamp shadows too. Costs graphics time with many of them near a lamp. Takes effect at the next start. Not in the original.";
 
 /// The bounce light's look (the Bounce light look row).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -280,29 +284,30 @@ fn room_scales_words((bounce, kept): (f32, f32), var: impl Fn(&str) -> Option<St
     })
 }
 
-/// The run's choice of the four rows, fixed at the start.
+/// The run's choice of the five rows, fixed at the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Choice {
     pub(crate) bounce: bool,
     pub(crate) outdoors: bool,
     pub(crate) look: Look,
     pub(crate) lamp_shadows: bool,
+    pub(crate) characters: bool,
 }
 
 impl Default for Choice {
     /// Every preset's: nothing ray-traced, the outdoors row off too (opt-in).
     fn default() -> Self {
-        Choice { bounce: false, outdoors: false, look: Look::Faithful, lamp_shadows: false }
+        Choice { bounce: false, outdoors: false, look: Look::Faithful, lamp_shadows: false, characters: false }
     }
 }
 
 impl Choice {
     /// The choice the rows' values stand for.
     pub(crate) fn of(g: &Graphics) -> Choice {
-        Choice { bounce: g.rt_bounce_light, outdoors: g.rt_bounce_outdoors, look: g.rt_bounce_look, lamp_shadows: g.rt_lamp_shadows }
+        Choice { bounce: g.rt_bounce_light, outdoors: g.rt_bounce_outdoors, look: g.rt_bounce_look, lamp_shadows: g.rt_lamp_shadows, characters: g.rt_character_shadows }
     }
 
-    /// Whether anything ray-traced runs for it: the bounce light. The other three rows need it
+    /// Whether anything ray-traced runs for it: the bounce light. The other rows need it
     /// (the shared rules grey them while it is off; the RT effects trace the room it keeps,
     /// rt_shadows.rs `arm`), so a look or lamp shadows left on with it off run nothing.
     pub(crate) fn any(&self) -> bool {
@@ -315,10 +320,11 @@ impl Choice {
             return "off".into();
         }
         format!(
-            "bounce light on{}, look {}, lamp shadows {}",
+            "bounce light on{}, look {}, lamp shadows {}{}",
             if self.outdoors { "" } else { " (indoors only)" },
             self.look.name(),
-            if self.lamp_shadows { "on" } else { "off" }
+            if self.lamp_shadows { "on" } else { "off" },
+            if self.lamp_shadows && self.characters { ", characters cast them" } else { "" }
         )
     }
 }
@@ -357,6 +363,7 @@ pub(crate) fn decide(g: &Graphics, given: Option<&GivenSwitches>) -> Choice {
         outdoors: switch(OUTDOORS_KEY, line.outdoors),
         look: nvf_play::settings::after_ini(line.look, stored_look, given, SWITCHES),
         lamp_shadows: switch(LAMP_SHADOWS_KEY, line.lamp_shadows),
+        characters: switch(CHARACTERS_KEY, line.characters),
     }
 }
 
@@ -652,7 +659,7 @@ pub(crate) fn refused_note(answer: Answer, on: bool) -> Option<String> {
     Some(fnv_util::words::trf(REFUSED_NOTE, &[("why", &fnv_util::words::tr(why))]))
 }
 
-/// Whether the four rows are on in `w` (a look past Faithful counts as on); off where the
+/// Whether the five rows are on in `w` (a look past Faithful counts as on); off where the
 /// graphics state is not there.
 fn bounce_on(w: &World) -> bool {
     w.get_resource::<Graphics>().is_some_and(|g| g.rt_bounce_light)
@@ -666,9 +673,12 @@ fn look_on(w: &World) -> bool {
 fn lamp_shadows_on(w: &World) -> bool {
     w.get_resource::<Graphics>().is_some_and(|g| g.rt_lamp_shadows)
 }
+fn characters_on(w: &World) -> bool {
+    w.get_resource::<Graphics>().is_some_and(|g| g.rt_character_shadows)
+}
 
 /// The bounce light row set to `on`. Turned off while the device refused the bounce light, the rows
-/// that need it are settled with it (the outdoors row and the lamp shadows off, the look Faithful):
+/// that need it are settled with it (the outdoors row and both shadow rows off, the look Faithful):
 /// the shared rule then greys them (nvf_settings_layout `NEEDS`), a greyed row takes no edit, and
 /// a refused bounce light cannot be turned on again, so a child left on would stay on, greyed by
 /// that rule, with no way to turn it off, against its note ([`REFUSED_NOTE`]). None of them runs
@@ -683,6 +693,7 @@ fn set_bounce(w: &mut World, on: bool) {
         g.rt_bounce_outdoors = false;
         g.rt_bounce_look = Look::Faithful;
         g.rt_lamp_shadows = false;
+        g.rt_character_shadows = false;
     }
 }
 
@@ -691,7 +702,7 @@ pub(crate) fn has_ray_queries(device: &wgpu::Device) -> bool {
     device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
 }
 
-/// The four rows, in the Graphics group (settings.rs), each greyed while it is off and the device
+/// The five rows, in the Graphics group (settings.rs), each greyed while it is off and the device
 /// refused its feature in this run ([`refused_status`], the reason in its note while on,
 /// [`refused_note`]); the shared rules (nvf_settings_layout `NEEDS`, `NEEDS_CHOICE`) grey the
 /// last three while the bounce light is off, and the outdoors row and the lamp shadows while
@@ -711,7 +722,7 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
         },
     );
     app.add_systems(Update, hear_known_crash);
-    // All four are read once at the start ([`set`], the run's [`choice`]): a change takes effect
+    // All five are read once at the start ([`set`], the run's [`choice`]): a change takes effect
     // at the next start, as their notes say.
     for key in [BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY] {
         nvf_play::settings::set_applies_at_start(app, key);
@@ -755,6 +766,21 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
     );
     set_disabled_status(app, LAMP_SHADOWS_KEY, |w| refused_status(child_heard(Feature::Effects), lamp_shadows_on(w)));
     set_note_now(app, LAMP_SHADOWS_KEY, |w| refused_note(child_heard(Feature::Effects), lamp_shadows_on(w)));
+    add_setting(
+        app,
+        Setting {
+            key: CHARACTERS_KEY,
+            group,
+            label: "Ray-traced character shadows (experimental)",
+            note: CHARACTERS_NOTE,
+            switches: SWITCHES,
+            get: |w| w.resource::<Graphics>().rt_character_shadows,
+            set: |w, on| w.resource_mut::<Graphics>().rt_character_shadows = on,
+            slider: None,
+        },
+    );
+    set_disabled_status(app, CHARACTERS_KEY, |w| refused_status(child_heard(Feature::Effects), characters_on(w)));
+    set_note_now(app, CHARACTERS_KEY, |w| refused_note(child_heard(Feature::Effects), characters_on(w)));
 }
 
 fn look_names() -> Vec<String> {
@@ -928,16 +954,16 @@ mod tests {
             assert!(!c.outdoors, "{p:?}: the outdoors row off, opt-in");
             assert!(!c.any(), "{p:?}");
             assert_eq!(c, Choice::default(), "{p:?}");
-            for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY] {
+            for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY] {
                 assert_eq!(Graphics::preset(p).switch(key).map(|b| *b), Some(false), "{p:?} {key}");
             }
         }
         // The quality presets set none of them.
         for (_, row, _) in crate::quality::OWN {
-            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY].contains(&row));
+            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY].contains(&row));
         }
         for m in crate::quality::MAPPED {
-            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY].contains(&m.row));
+            assert!(![BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY].contains(&m.row));
         }
         // And the effects' arm follows the rows alone where no aid is set.
         assert!(!Choice::default().lamp_shadows && Look::Faithful.preset().is_none());
@@ -948,14 +974,14 @@ mod tests {
         // The bounce light named alone leaves the outdoors row off (opt-in: owner decision
         // 2026-12-11 on #4992).
         let g = Graphics::only(&["rt-bounce-light".into(), "rt-bounce-look-pronounced".into(), "rt-lamp-shadows".into()]).expect("keys");
-        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Pronounced, lamp_shadows: true });
+        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Pronounced, lamp_shadows: true, characters: false });
         assert!(!g.describe().contains("bounce light outdoors"), "{}", g.describe());
         let g = Graphics::only(&["rt-bounce-light".into(), "rt-bounce-light-outdoors".into()]).expect("keys");
-        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: true, look: Look::Faithful, lamp_shadows: false }, "named, the outdoors row on");
+        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: true, look: Look::Faithful, lamp_shadows: false, characters: false }, "named, the outdoors row on");
         assert!(g.describe().contains("ray-traced bounce light outdoors"), "{}", g.describe());
         // The older word for off is still taken, and changes nothing.
         let g = Graphics::only(&["rt-bounce-light".into(), "no-rt-bounce-light-outdoors".into(), "rt-bounce-look-pronounced".into(), "rt-bounce-look-softer".into()]).expect("keys");
-        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Softer, lamp_shadows: false }, "the last look named wins");
+        assert_eq!(Choice::of(&g), Choice { bounce: true, outdoors: false, look: Look::Softer, lamp_shadows: false, characters: false }, "the last look named wins");
         assert!(g.describe().contains("ray-traced bounce light") && g.describe().contains("softer bounce light look"));
         // No play: the command line's alone.
         assert_eq!(decide(&g, None), Choice::of(&g));
@@ -965,11 +991,13 @@ mod tests {
     /// the look in use.
     #[test]
     fn the_lines_name_the_look_in_use() {
-        let c = |bounce, outdoors, look, lamp_shadows| Choice { bounce, outdoors, look, lamp_shadows };
+        let c = |bounce, outdoors, look, lamp_shadows| Choice { bounce, outdoors, look, lamp_shadows, characters: false };
         assert_eq!(c(false, true, Look::Softer, false).words(), "off", "a look left on without the bounce light runs nothing");
         assert_eq!(c(false, true, Look::Pronounced, true).words(), "off", "nor the lamp shadows");
         assert_eq!(c(true, true, Look::Faithful, false).words(), "bounce light on, look Faithful, lamp shadows off");
         assert_eq!(c(true, false, Look::Softer, true).words(), "bounce light on (indoors only), look Softer, lamp shadows on");
+        assert_eq!(Choice { characters: true, ..c(true, false, Look::Softer, true) }.words(), "bounce light on (indoors only), look Softer, lamp shadows on, characters cast them");
+        assert_eq!(Choice { characters: true, ..c(true, true, Look::Faithful, false) }.words(), c(true, true, Look::Faithful, false).words(), "characters alone run nothing");
         assert_eq!(contact_look_word_of(false, Look::Softer), "softer");
         assert_eq!(contact_look_word_of(false, Look::Pronounced), "pronounced");
         for look in Look::ALL {
@@ -1181,7 +1209,7 @@ mod tests {
             assert_eq!(status(world, key), Some(why), "{key}: off, greyed with the reason");
             assert!(note(world, key).is_some_and(|n| n.contains(crate::rtgi_volume::KNOWN_CRASH_KEY)), "{key}: the note names the player's key");
         }
-        for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY] {
+        for key in [BOUNCE_KEY, OUTDOORS_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY] {
             let i = row(world, key);
             assert_eq!(nvf_play::settings::flip(world, i), None, "{key}: not on again");
         }
@@ -1336,6 +1364,7 @@ mod tests {
             (OUTDOORS_KEY, "Bounce light outdoors", OUTDOORS_NOTE),
             (LOOK_KEY, "Bounce light look", LOOK_NOTE),
             (LAMP_SHADOWS_KEY, "Ray-traced lamp shadows (experimental)", LAMP_SHADOWS_NOTE),
+            (CHARACTERS_KEY, "Ray-traced character shadows (experimental)", CHARACTERS_NOTE),
         ] {
             let i = s.index(key).expect(key);
             let row = s.list()[i];
@@ -1353,7 +1382,7 @@ mod tests {
             assert!(note.contains("not with Physical lighting yet") || note.contains("Not with Physical lighting yet"), "{note}");
         }
         assert!(LOOK_NOTE.contains("with Physical lighting they make the bounce stronger"));
-        assert!(LAMP_SHADOWS_NOTE.contains("Actors do not cast them yet"));
+        assert!(LAMP_SHADOWS_NOTE.contains("Actors cast them only with the row below"));
         // The greying rules (nvf_settings_layout NEEDS, NEEDS_CHOICE) as the page reads them,
         // with no device answer in this run.
         for f in [Feature::Bounce, Feature::Outdoors, Feature::Effects] {
@@ -1378,6 +1407,11 @@ mod tests {
             assert_eq!(status(&app, key), None, "{key}");
         }
         assert!(!app.world().resource::<Graphics>().rt_bounce_outdoors, "the outdoors row left off");
+        // The characters' row waits for the lamp shadows.
+        assert_eq!(status(&app, CHARACTERS_KEY), Some("Needs Ray-traced lamp shadows."));
+        app.world_mut().resource_mut::<Graphics>().rt_lamp_shadows = true;
+        assert_eq!(status(&app, CHARACTERS_KEY), None);
+        app.world_mut().resource_mut::<Graphics>().rt_lamp_shadows = false;
         // Physical lighting on as well: the outdoors part and the lamp shadows greyed, the look
         // live (it sets the bounce's gain there).
         app.world_mut().resource_mut::<Graphics>().physical_pbr = true;

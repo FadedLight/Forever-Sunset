@@ -614,6 +614,7 @@ mod shared_table_tests {
         ("rt-bounce-light-outdoors", "Graphics"),
         ("rt-bounce-look", "Graphics"),
         ("rt-lamp-shadows", "Graphics"),
+        ("rt-character-shadows", "Graphics"),
         ("tonemap-preset", "Graphics"),
         ("distant-lights", "Graphics"),
         ("volumetric-light", "Graphics"),
@@ -1097,6 +1098,8 @@ mod shared_table_tests {
         assert_eq!(needs("rt-bounce-light-outdoors"), vec![bounce, not_physical], "the window is not made under Physical lighting");
         assert_eq!(needs("rt-bounce-look"), vec![bounce], "the look acts under Physical lighting");
         assert_eq!(needs("rt-lamp-shadows"), vec![bounce, not_physical]);
+        let lamps = Rule { parent: "rt-lamp-shadows", choices: &[], why: "Needs Ray-traced lamp shadows." };
+        assert_eq!(needs("rt-character-shadows"), vec![bounce, lamps, not_physical]);
         assert_eq!(l.control_placement("bind:Jump").unwrap().path(), "Controls > Movement");
         assert_eq!(l.control_placement("bind:Sprint").unwrap().path(), "Controls > Movement", "beside the movement controls (#3000)");
         // Sprint is not greyed under the Global Toggle, as its Advanced Movement neighbours
