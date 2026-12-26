@@ -174,7 +174,7 @@ pub(crate) fn paper_nits() -> u32 {
 }
 /// Paper white as drawn: as set, but never over the peak, where the screen would clip the
 /// picture's own whites.
-fn paper_shown() -> u32 {
+pub(crate) fn paper_shown() -> u32 {
     paper_nits().min(peak_nits()).max(PAPER_MIN)
 }
 /// Paper white given to the window blit: again after the setting or the peak changed.
