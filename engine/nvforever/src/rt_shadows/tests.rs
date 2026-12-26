@@ -1061,7 +1061,7 @@ mod characters {
             members.iter().filter_map(|m| m.name.as_deref()).collect::<Vec<_>>(),
             ["first_vertex", "stride", "position", "joints_at", "weights_at", "first_index", "index_kind", "triangles", "first_joint", "joint_count", "skinned", "first_out"]
         );
-        assert!(MOST_SHAPES * 256 <= 64 << 10, "the uniforms in one buffer of the least size a device allows");
+        const { assert!(MOST_SHAPES * 256 <= 64 << 10, "the uniforms in one buffer of the least size a device allows") };
     }
 
     /// The contact rays pass the characters by; the lamps' rays and the door check meet them.
@@ -1071,7 +1071,7 @@ mod characters {
         assert_eq!(MASK & 0x0F, 0, "no contact ray meets a character");
         assert_eq!(u32::from(MASK) & CHECK_MASK, u32::from(MASK));
         assert_eq!(CUSTOM & HOUSING_BIT, 0);
-        assert!(CUSTOM < 1 << 24, "an instance's custom data is 24 bits");
+        const { assert!(CUSTOM < 1 << 24, "an instance's custom data is 24 bits") };
     }
 
     #[test]
