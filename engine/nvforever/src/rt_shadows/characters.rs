@@ -105,7 +105,7 @@ type ShapeParts = (
 );
 
 /// PostUpdate, after the slots: the frame's casters.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn choose(
     cams: Query<(&GlobalTransform, &super::choose::RtSlots), crate::fly::WorldCamera>,
     mode: Res<super::RtMode>,
@@ -192,12 +192,12 @@ pub(crate) fn places(layout: &bevy::mesh::VertexBufferLayout, ids: &[bevy::mesh:
     let find = |a: &bevy::mesh::MeshVertexAttribute, format: wgpu::VertexFormat| {
         let i = ids.iter().position(|id| *id == a.id).ok_or_else(|| format!("no {}", a.name))?;
         let at = &layout.attributes[i];
-        if at.format != format || at.offset % 4 != 0 {
+        if at.format != format || !at.offset.is_multiple_of(4) {
             return Err(format!("{} as {:?} at byte {}", a.name, at.format, at.offset));
         }
         Ok((at.offset / 4) as u32)
     };
-    if layout.array_stride % 4 != 0 {
+    if !layout.array_stride.is_multiple_of(4) {
         return Err(format!("vertices of {} bytes", layout.array_stride));
     }
     let position = find(&Mesh::ATTRIBUTE_POSITION, wgpu::VertexFormat::Float32x3)?;
@@ -378,8 +378,8 @@ impl Characters {
         f.queue.write_buffer(&self.joints, 0, &floats);
         let mut uniforms = vec![0u8; self.words.len() * SHAPE_STEP as usize];
         for (words, to) in self.words.iter().zip(uniforms.chunks_mut(SHAPE_STEP as usize)) {
-            for (w, b) in words.iter().zip(to.chunks_exact_mut(4)) {
-                b.copy_from_slice(&w.to_le_bytes());
+            for (w, b) in words.iter().zip(to.as_chunks_mut::<4>().0) {
+                *b = w.to_le_bytes();
             }
         }
         f.queue.write_buffer(&self.shapes, 0, &uniforms);
