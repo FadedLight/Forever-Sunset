@@ -55,6 +55,9 @@ pub(super) fn sources(home: &EngineHome) -> Result<Vec<Repo>, String> {
                 repos.push(repo);
             }
         }
+    } else {
+        // Once the list is changed the file holds it whole, so a removed preset stays away.
+        repos.extend(PRESET.iter().map(|r| Repo((*r).to_string())));
     }
     Ok(repos)
 }

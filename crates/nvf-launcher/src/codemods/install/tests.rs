@@ -120,7 +120,16 @@ fn fixture_release(repo: &Repo, toml: &str, bytes: &[u8]) -> (Release, String) {
 #[test]
 fn registry_persists_repositories_and_trust_is_bound_to_the_stock_name() {
     let home = Home::new();
-    let stock = sources(&home.0).unwrap().pop().unwrap();
+    let first = sources(&home.0).unwrap();
+    assert_eq!(first.len(), 1 + PRESET.len());
+    let stock = first[0].clone();
+    // The preset sources are third parties, and removing one lasts.
+    for preset in &first[1..] {
+        assert_eq!(preset.trust(), SourceTrust::ThirdParty);
+        assert!(Repo::try_from(preset.0.clone()).is_ok());
+        remove_repo(&home.0, preset).unwrap();
+    }
+    assert_eq!(sources(&home.0).unwrap(), std::slice::from_ref(&stock));
     assert_eq!(stock.0, OFFICIAL);
     assert_eq!(stock.trust(), SourceTrust::OfficialVerified);
     assert!(stock.verified());
@@ -1188,7 +1197,7 @@ fn switching_a_source_off_keeps_the_registry_readable_by_an_older_launcher() {
     assert!(off.iter().any(|r| r.matches(&other)) && off.iter().any(Repo::verified));
     // The file an older launcher reads is byte for byte what it was, and it still parses.
     assert_eq!(fs::read(home.0.root.join(REGISTRY)).unwrap(), registry);
-    assert_eq!(sources(&home.0).unwrap().len(), 2);
+    assert_eq!(sources(&home.0).unwrap().len(), 2 + PRESET.len());
 
     set_source_on(&home.0, &[], &other, true).unwrap();
     assert_eq!(sources_off(&home.0).unwrap().len(), 1);

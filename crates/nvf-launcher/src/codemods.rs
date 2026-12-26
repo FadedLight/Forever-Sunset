@@ -15,6 +15,10 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use ureq::http::Uri;
 
+/// Sources a home that never changed its list starts with, after the official one (Nuclear
+/// Sunset fork; Light, 2026-12-26: "bundle it in the launcher"). Third parties like any other:
+/// labelled so, and they can be switched off or removed.
+const PRESET: &[&str] = &["jojokengly/NVForever-CodeMods"];
 const OFFICIAL: &str = "LootJunkieAzza/NVForever-Codemods";
 const INDEX: &str = "codemods-index.json";
 const SUMS: &str = "SHA256SUMS.txt";
