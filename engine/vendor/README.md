@@ -196,7 +196,8 @@ HDR output (docs/design/hdr-output.md). Changes, marked `NVForever HDR output`:
   colour is scaled by `nvf_hdr_scale.x` (scRGB's 1.0 is 80 nits).
 - `src/upscaling/mod.rs`: the statics `NVF_HDR_PAPER_WHITE_NITS`, `NVF_HDR_HUD_NITS` and
   `NVF_HDR_GAMMA22` (set by nvforever's settings), and the upscaling pipeline's key takes
-  them for a window camera whose target is `Rgba16Float` while the window's surface is
+  them for a window camera whose target is `Rgba16Float`, or `Rgb10a2Unorm` while the surface
+  is HDR10 (key `hdr10`, shader def `NVF_HDR10`: BT.2020 and PQ), while the window's surface is
   HDR (`bevy_render`'s `NVF_HDR_SURFACE_ACTIVE`). For all other targets the key clears
   `hdr_gamma22`, matching the shader and the prewarmed mirror blit (#9046).
 
@@ -2186,7 +2187,8 @@ bevy_core_pipeline below.
 
 HDR output (docs/design/hdr-output.md), marked `NVForever HDR output` in
 `src/view/window/mod.rs`: the statics `NVF_HDR_SURFACE` (asked for), `NVF_HDR_SURFACE_ACTIVE`
-(the window's surface is fp16 scRGB) and `NVF_HDR_SURFACE_DECIDED` (a surface has been
+(the window's surface is fp16 scRGB or HDR10), `NVF_HDR10_ASKED`, `NVF_HDR10_OFFERED` and
+`NVF_HDR10_ACTIVE` (the same for `Rgb10a2Unorm` in BT.2100 PQ) and `NVF_HDR_SURFACE_DECIDED` (a surface has been
 made). When the surface is made with HDR asked for (`NVF_HDR_SURFACE` or `NVF_HDR=1`) and
 it offers `Rgba16Float` in extended linear sRGB (`nvf_hdr_color_space`, #6256: the colour
 spaces from `SurfaceCapabilities::color_spaces`), that format is chosen and configured with

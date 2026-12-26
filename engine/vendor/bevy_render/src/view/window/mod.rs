@@ -692,7 +692,7 @@ impl SurfaceData {
     fn nvf_format_stale(&self, adapter: &RenderAdapter, asked: NvfHdrAsked) -> bool {
         let caps = self.surface.get_capabilities(adapter);
         nvf_surface_formats(asked, &caps.formats, nvf_fp16_spaces(&caps), nvf_hdr10_offered(&caps), Some(self.nvf_sdr_format))
-            .is_some_and(|f| f.format != self.configuration.format)
+            .is_some_and(|f| f.format != self.configuration.format || f.hdr10 != (self.configuration.color_space == wgpu::SurfaceColorSpace::Bt2100Pq))
     }
 
     /// NVForever (2026-11-13): whether [`create_surfaces`] would reconfigure the surface this

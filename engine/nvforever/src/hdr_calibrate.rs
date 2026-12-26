@@ -84,8 +84,9 @@ impl Calibration {
             (Step::Closed, _) => return,
             (Step::Peak, Act::Down) => self.peak = self.peak.saturating_sub(PEAK_STEP).max(crate::hdr::PEAK_MIN),
             (Step::Peak, Act::Up) => self.peak = (self.peak + PEAK_STEP).min(crate::hdr::PEAK_MAX),
-            (Step::Paper, Act::Down) => crate::hdr::set_paper_nits(crate::hdr::paper_nits().saturating_sub(PAPER_STEP).max(crate::hdr::PAPER_MIN)),
-            (Step::Paper, Act::Up) => crate::hdr::set_paper_nits(crate::hdr::paper_nits() + PAPER_STEP),
+            (Step::Paper, Act::Down) => crate::hdr::set_paper_nits(crate::hdr::paper_shown().saturating_sub(PAPER_STEP)),
+            // Over the peak nothing would change on the screen.
+            (Step::Paper, Act::Up) => crate::hdr::set_paper_nits((crate::hdr::paper_shown() + PAPER_STEP).min(crate::hdr::peak_nits())),
             (Step::Peak, Act::Next) => self.step = Step::Paper,
             (Step::Paper, Act::Back) => self.step = Step::Peak,
             (Step::Peak, Act::Back) => {}
@@ -236,9 +237,9 @@ fn clicks(pressed: Query<(&PointerState, &Act), Changed<PointerState>>, mut c: R
 }
 
 /// A colour of `nits` on the window, as the interface draws it (scRGB scaled by the HUD's
-/// white, which is paper white).
+/// white, paper white as it is drawn: on a dim screen less than the setting).
 fn at_nits(nits: f32) -> Color {
-    let v = nits / crate::hdr::paper_nits().max(1) as f32;
+    let v = nits / crate::hdr::paper_shown().max(1) as f32;
     Color::LinearRgba(LinearRgba::rgb(v, v, v))
 }
 
@@ -271,7 +272,7 @@ fn draw(mut commands: Commands, mut c: ResMut<Calibration>, roots: Query<Entity,
         commands.entity(e).despawn();
     }
     let Some(faces) = &c.faces else { return };
-    let paper = crate::hdr::paper_nits() as f32;
+    let paper = crate::hdr::paper_shown() as f32;
     let (field, logo, title, value, hint) = match c.step {
         Step::Closed => return,
         Step::Peak => (
@@ -351,5 +352,22 @@ mod tests {
         c.act(Act::Up);
         assert_eq!(c.peak, crate::hdr::PEAK_MAX);
         crate::hdr::set_peak_nits(0);
+    }
+
+    /// With the peak under the brightness set, the window is drawn at the peak: the pictures
+    /// are measured by that, and the brightness moves from what is seen, never over the peak.
+    #[test]
+    fn a_dim_screens_pictures_are_measured_by_what_is_drawn() {
+        let _lock = crate::hdr::test_lock();
+        crate::hdr::set_paper_nits(200);
+        crate::hdr::set_peak_nits(100);
+        assert_eq!(at_nits(100.0), Color::LinearRgba(LinearRgba::rgb(1.0, 1.0, 1.0)), "the field is as bright as the peak");
+        let mut c = Calibration { step: Step::Paper, peak: 100, ..default() };
+        c.act(Act::Up);
+        assert_eq!(crate::hdr::paper_nits(), 100);
+        c.act(Act::Down);
+        assert_eq!(crate::hdr::paper_nits(), 100 - PAPER_STEP);
+        crate::hdr::set_peak_nits(0);
+        crate::hdr::set_paper_nits(200);
     }
 }
