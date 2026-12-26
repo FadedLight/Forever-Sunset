@@ -64,8 +64,12 @@ use std::f32::consts::PI;
 pub mod ini;
 pub use ini::{CloudUpgradeConfig, MoonlightConfig, CLOUD_UPGRADE_INI_PATH, MOONLIGHT_INI_PATH};
 
-/// Dome radius in Bevy units (inside the camera's far plane).
-const DOME_RADIUS: f32 = 350_000.0;
+/// Dome radius in Bevy units. Wide enough that no land reaches [`SKY_DEPTH_FROM`]: lod.rs draws
+/// a terrain chunk whose nearest point is within 250,000 units, and a level 32 chunk's far
+/// corner lies up to 185,364 units (131,072 x sqrt 2) beyond that. At 350,000 the moon and the
+/// stars stood in front of the farthest hills. The projection has no far plane, and culling
+/// tests none; the moon ([`SUN_DISTANCE`], 392,000) is within [`OUTDOOR_FAR`] all the same.
+const DOME_RADIUS: f32 = 980_000.0;
 /// Radius of the game's sky meshes [observed: atmosphere.nif and clouds.nif span about
 /// ±500 units horizontally].
 const NIF_SKY_RADIUS: f32 = 500.0;
@@ -73,8 +77,8 @@ const NIF_SKY_RADIUS: f32 = 500.0;
 /// sky objects stay within half the dome radius to remain in front of it overhead.
 const SKY_INNER: f32 = 0.5 * DOME_RADIUS;
 /// Depth beyond this distance from the camera (game units) is the sky dome's (it is opaque
-/// and in the depth prepass); nothing of the world is drawn this far (sun shafts,
-/// `shafts.rs`).
+/// and in the depth prepass); nothing of the world is drawn this far ([`DOME_RADIUS`]; sun
+/// shafts, `shafts.rs`).
 pub const SKY_DEPTH_FROM: f32 = 0.9 * SKY_INNER;
 /// Distance of the sun and moon discs and the sun's size [hypothesis: about 4 degrees
 /// across].
@@ -7810,6 +7814,19 @@ mod tests {
         let pos1 = app.world().entity(moon).get::<Transform>().unwrap().translation;
         assert!((pos1 - dir1 * SUN_DISTANCE).length() < 1e-2);
         assert!((pos1 - pos0).length() > 1.0, "moon disc must advance between half-minute steps");
+    }
+
+    /// The land ends before the sky begins, so no star and no hill's pixel is taken for the
+    /// other; and the sky's parts keep their band of the draw order (`sorts_with_sky`).
+    #[test]
+    fn the_sky_lies_beyond_the_farthest_land() {
+        let reach = crate::lod::LodSettings::default().terrain_reach();
+        let farthest = reach + 32.0 * 4096.0 * std::f32::consts::SQRT_2;
+        assert!(SKY_DEPTH_FROM > farthest, "{SKY_DEPTH_FROM} against {farthest}");
+        // All but the last corner of a level 32 chunk stands in front of the moon too.
+        assert!(SUN_DISTANCE > reach + 32.0 * 4096.0);
+        const { assert!(SUN_DISTANCE < OUTDOOR_FAR) };
+        assert!(sorts_with_sky(SKY_SORT_BIAS - 20.0 - SUN_DISTANCE));
     }
 
     /// #5857: the Mojave's climate (NVDefaultClimate TNAM: sunrise 06:00-08:00, sunset

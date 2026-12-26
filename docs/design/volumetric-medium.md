@@ -1077,8 +1077,8 @@ medium_air_compose.rs `pixel_mirror` over medium_air.rs's functions):
    sample's own share. *Follows from the fog.*
 6. **The blend** `t = t_d + (1 - t_d) g` between the world's rule (0) and the sky's (1), the same t
    in the correction and in its budget (below). **The far blend** t_d: 1 for cleared depth, else
-   `smoothstep(0.6 S, S, d)`, S sky.rs
-   `SKY_DEPTH_FROM` (157,500 units): 0 near, 1 for the sky, continuous in value and slope between,
+   `smoothstep(0.6 S, S, d)`, S medium_air.rs
+   `AIR_SKY_FROM` (157,500 units): 0 near, 1 for the sky, continuous in value and slope between,
    so far terrain (which lies beyond S too) reaches the sky's form with no step on a hillside
    [design]. The sky dome's samples have depth beyond S, so they
    reach t = 1 by their distance, as far terrain does; only cleared depth takes t = 1 as such.
@@ -1113,7 +1113,7 @@ medium_air_compose.rs `pixel_mirror` over medium_air.rs's functions):
    dome only within the fog colour's budget (with `C' = 0` not at all), while cleared sky would
    take the full modulation. The dome cannot be told from far terrain by depth: its mesh is the
    weather's own `atmosphere.nif` scaled to `DOME_RADIUS` (sky.rs), so its distance varies with
-   the direction and with the data, and distant terrain reaches beyond `SKY_DEPTH_FROM` [design; known limits].
+   the direction and with the data, and distant terrain reaches beyond `AIR_SKY_FROM` [design; known limits].
    *SKY and SKYPHASE are artistic weights; the budget, the floors and the display space follow
    from the fog.*
 8. **The bright hold**: a gain (`corr_t` above 0) on a pixel that is already bright pushed a lit

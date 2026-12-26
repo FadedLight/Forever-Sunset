@@ -775,14 +775,14 @@ mod tests {
         // The main view: the axis is the moon's direction.
         assert!((glow_axis(eye, m * SUN_DISTANCE, eye) - m).length() < 1e-5);
         // The mirrored eye: the axis points at the disc it sees; the moon's own direction
-        // would miss it by about the clear-air glow's half width.
+        // would miss it by a degree and a half.
         let seen = (disc - mirrored).normalize();
         assert!((glow_axis(eye, m * SUN_DISTANCE, mirrored) - seen).length() < 1e-5);
         let miss = m.dot(seen).clamp(-1.0, 1.0).acos().to_degrees();
-        assert!(miss > 3.5 && miss < 4.5, "{miss}");
+        assert!(miss > 1.2 && miss < 1.7, "{miss}");
         // A star of the dome reads the same lattice cell from either eye.
         let s = Vec3::new(-0.2, 0.3, 0.93).normalize();
-        let star = eye + s * 0.9 * 175_000.0;
+        let star = eye + s * 0.9 * 490_000.0;
         assert!((star_direction(star, eye) - s).length() < 1e-5);
         let night = Vec4::new(0.5, twinkle_cells(), 0.0, 0.0);
         for t in [0.1, 0.37, 0.8] {

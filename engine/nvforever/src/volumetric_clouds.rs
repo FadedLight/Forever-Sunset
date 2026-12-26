@@ -12,8 +12,8 @@
 //!   `vc_trace_refined`), and composed as a sky part of its own in the main pass. The sky dome's
 //!   own geometry drawn again ([`proxy_mesh`]: its exact vertices, at the dome's transform)
 //!   with the depth test Equal ([`draw_on_dome`]), so it draws only where the dome's own
-//!   depth is the nearest (distant LOD terrain reaches beyond `sky::SKY_DEPTH_FROM`, so no
-//!   fixed distance would do), with a material of our own
+//!   depth is the nearest (the dome's distance depends on the direction and the weather's
+//!   own model, so no fixed distance would do), with a material of our own
 //!   ([`CloudVolumeMaterial`], volumetric_clouds.wesl) whose fragment reads the far buffer
 //!   where its view ray lies. Drawn in the sky's transparent band ([`SORT_BIAS`]: after the stars, the
 //!   moon and the flat cloud layers' sort keys, before the world's blended things),

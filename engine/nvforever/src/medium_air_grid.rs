@@ -365,7 +365,7 @@ pub fn air_uniform(cam: &AirCamera, phase: &NormedPhase, view: &AirViewInputs) -
     let p = view.clip_from_view;
     AirGpuUniform {
         world_from_view: view.world_from_view,
-        proj: Vec4::new(p.x_axis.x, p.y_axis.y, p.w_axis.z, crate::sky::SKY_DEPTH_FROM),
+        proj: Vec4::new(p.x_axis.x, p.y_axis.y, p.w_axis.z, crate::medium_air::AIR_SKY_FROM),
         grid: Vec4::from_array(packed.grid),
         curve: Vec4::from_array(packed.curve),
         fog: Vec4::from_array(packed.fog),
@@ -3756,7 +3756,7 @@ pub(crate) mod tests {
         let py = 1.0 / 0.5f32.tan();
         assert!((u.proj.y - py).abs() < 1e-5 && (u.proj.x - py * 9.0 / 16.0).abs() < 1e-5);
         assert_eq!(u.proj.z, 5.0);
-        assert_eq!(u.proj.w, crate::sky::SKY_DEPTH_FROM);
+        assert_eq!(u.proj.w, crate::medium_air::AIR_SKY_FROM);
         assert_eq!(u.grid, Vec4::new(160.0, 88.0, 64.0, medium_air::AIR_DEPTH));
         assert_eq!(u.fog, Vec4::new(0.0, 200_000.0, 0.6, 0.8));
         assert_eq!(u.phase2.w, AirView::Slice.code() as f32);

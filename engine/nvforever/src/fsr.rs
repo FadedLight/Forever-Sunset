@@ -1150,10 +1150,10 @@ mod tests {
     fn reactive_reference_takes_the_sky_band_then_the_terrain_layers() {
         use nvf_assets::nif_material::sort_first;
         // Sorted keys as Bevy draws them: the stars (-30) at the world's origin up to
-        // 200,000 units ahead, the moon (-20) 140,000 units out, the cloud layers (0-7) at
+        // 200,000 units ahead, the moon (-20) 392,000 units out, the cloud layers (0-7) at
         // the camera, the stars again with the origin 200,000 units behind; then terrain
         // layers, then ordinary blended meshes.
-        let sky = [-1.0e6 - 30.0 - 200_000.0, -1.0e6 - 20.0 - 140_000.0, -1.0e6, -1.0e6 + 7.0, -1.0e6 - 30.0 + 200_000.0];
+        let sky = [-1.0e6 - 30.0 - 200_000.0, -1.0e6 - 20.0 - 392_000.0, -1.0e6, -1.0e6 + 7.0, -1.0e6 - 30.0 + 200_000.0];
         let layers = [sort_first(2.0) - 9_000.0, sort_first(4.0) - 300.0, sort_first(2.0) + 2_500.0];
         let others = [-60_000.0, -40.0, 3.0];
         let keys: Vec<f32> = sky.iter().chain(&layers).chain(&others).copied().collect();
