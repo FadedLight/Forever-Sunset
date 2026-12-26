@@ -1594,6 +1594,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         },
     );
     nvf_play::settings::set_choice_labels(app, QUALITY_KEY, quality_label);
+    nvf_play::settings::set_note_now(app, QUALITY_KEY, crate::dlss::overridden_note);
     // The upscaler's own rows show only for the upscaler chosen (the Upscaler row's choice),
     // Anti-Aliasing only without one [design: owner 2026-11-15, the menu overhaul].
     // The DLSS model, under the mode: dimmed while DLSS is not what draws.

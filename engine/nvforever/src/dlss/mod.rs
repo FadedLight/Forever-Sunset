@@ -667,6 +667,42 @@ fn ngx_errors_total() -> u64 {
     NGX.total()
 }
 
+/// The size DLSS draws at when that is not the chosen mode's (`sizing::overridden`): width and
+/// height in one, 0: the mode's own.
+static MODE_OVERRIDDEN: AtomicU64 = AtomicU64::new(0);
+
+/// What the player is told once when NVIDIA's setting decides the mode.
+pub(crate) const OVERRIDDEN_NOTE: &str = "NVIDIA's own settings choose the DLSS mode now ({size}), not this row. NVIDIA App, Graphics: set DLSS Override - Super Resolution to the application's setting.";
+
+pub(crate) fn set_mode_overridden(size: Option<UVec2>) {
+    MODE_OVERRIDDEN.store(size.map_or(0, |s| u64::from(s.x) << 32 | u64::from(s.y)), Ordering::Relaxed);
+}
+
+/// The size NVIDIA's own setting makes DLSS draw at, where it overrides the chosen mode.
+pub(crate) fn mode_overridden() -> Option<UVec2> {
+    let v = MODE_OVERRIDDEN.load(Ordering::Relaxed);
+    (v != 0).then(|| UVec2::new((v >> 32) as u32, v as u32))
+}
+
+/// [`OVERRIDDEN_NOTE`] while it is so and DLSS draws.
+pub(crate) fn overridden_note(world: &World) -> Option<String> {
+    let size = mode_overridden()?;
+    (crate::upscaler::effective(world).upscaler() == crate::upscaler::Upscaler::Dlss)
+        .then(|| fnv_util::words::trf(OVERRIDDEN_NOTE, &[("size", &format!("{}x{}", size.x, size.y))]))
+}
+
+/// Tells the player once a run ([`OVERRIDDEN_NOTE`]).
+fn tell_overridden(world: &mut World, mut told: Local<bool>) {
+    if *told || mode_overridden().is_none() {
+        return;
+    }
+    let Some(text) = overridden_note(world) else { return };
+    let Some(mut corner) = world.get_resource_mut::<nvf_play::corner_messages::CornerMessages>() else { return };
+    corner.push(text.clone().into());
+    *told = true;
+    warn!("DLSS: {text}");
+}
+
 /// Writes the waiting lines to the log.
 fn drain_log() {
     let lines = std::mem::take(&mut *PENDING.lock().unwrap_or_else(PoisonError::into_inner));
@@ -697,7 +733,7 @@ impl Plugin for DlssInitPlugin {
     /// `NVF_DLSS_PRELOAD=0` unless DLSS is chosen (`upscaler::UpscalerStartup::loads_streamline`).
     fn build(&self, app: &mut App) {
         LOADER_RAN.store(true, Ordering::Relaxed);
-        app.add_systems(First, drain_log);
+        app.add_systems(First, (drain_log, tell_overridden));
         start(app);
     }
 

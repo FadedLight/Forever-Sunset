@@ -119,6 +119,21 @@ pub(crate) fn validate(render: UVec2, output: UVec2) -> Result<UVec2, String> {
     }
 }
 
+/// Whether the size DLSS asks for is another mode's: NVIDIA's own setting for the program or for
+/// all (the NVIDIA App's DLSS override of the mode) decides over ours [observed 2026-12-26: every
+/// mode gave 1280x720 for 3840x2160 while NGX logged `Override Reported: PerformanceMode`]. Each
+/// mode's share of the output's width: 1, 2/3, 0.58, 1/2, 1/3 [documented: the guide below, §3.2].
+pub(crate) fn overridden(quality: UpscaleQuality, render: UVec2, output: UVec2) -> bool {
+    let share = match quality {
+        UpscaleQuality::NativeAa => 1.0,
+        UpscaleQuality::Quality => 2.0 / 3.0,
+        UpscaleQuality::Balanced => 0.58,
+        UpscaleQuality::Performance => 0.5,
+        UpscaleQuality::UltraPerformance => 1.0 / 3.0,
+    };
+    (render.x as f32 / output.x.max(1) as f32 - share).abs() > 0.03
+}
+
 /// NVIDIA's minimum jitter phase count for each mode: 8 for DLAA, 18 Quality, 24 Balanced, 32
 /// Performance, 72 Ultra Performance [documented: NVIDIA DLSS Programming Guide (31 March
 /// 2026), §3.7.1.1 "Pattern Phases", its table, p. 22,
@@ -180,6 +195,9 @@ impl OptimalSizes {
                 format!("optimal settings: {}: render {} (min {} max {})", key.describe(), size(optimal.render), size(optimal.min), size(optimal.max)),
             ),
             Err(why) => note(Level::WARN, format!("optimal settings: {}: {why}; the view renders natively", key.describe())),
+        }
+        if let Ok(optimal) = &result {
+            super::set_mode_overridden(overridden(key.quality, optimal.render, key.output).then_some(optimal.render));
         }
         self.last = Some((key, result.clone()));
         result
@@ -354,5 +372,18 @@ mod tests {
     fn hdr_formats_are_the_float_ones() {
         assert!(hdr_format(wgpu::TextureFormat::Rgba16Float));
         assert!(!hdr_format(wgpu::TextureFormat::Rgba8UnormSrgb));
+    }
+
+    /// Every mode at 1280x720 of 3840x2160 is NVIDIA's setting, but for Ultra
+    /// Performance; DLSS's own sizes are not.
+    #[test]
+    fn a_size_of_another_mode_is_nvidias_setting() {
+        use UpscaleQuality::*;
+        let tv = UVec2::new(3840, 2160);
+        assert_eq!(UpscaleQuality::ALL.map(|q| overridden(q, UVec2::new(1280, 720), tv)), [true, true, true, true, false]);
+        for (q, w) in [(NativeAa, 3840), (Quality, 2560), (Balanced, 2227), (Performance, 1920)] {
+            assert!(!overridden(q, UVec2::new(w, w * 9 / 16), tv), "{q:?}");
+        }
+        assert!(!overridden(Quality, UVec2::new(1280, 720), UVec2::new(1920, 1080)));
     }
 }

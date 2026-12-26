@@ -678,7 +678,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   Aggressive. On, a governor watches the mean frame time over 2 s of play (less what the
   frame limiter waited) against a target: the frame cap, else the display's refresh rate
   with vertical sync, else 60 fps (held to 30-144). A reading needs at least 30 frames and
-  one frame counts as at most three target frames, so a single long hitch is not a load.
+  one frame counts as at most three target frames, so a single long hitch is not a load; a
+  game so slow that most of its frames are 50 % over the target is read after the 2 s.
   Loading screens, the pause menu, other menus, conversations, cells loading around you,
   the game's window not in front and the 3 s after any of those do not count, nor frames
   while DLSS frame generation runs. After 5 s at 10 % or more over the target it takes one
@@ -686,7 +687,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   on), volumetric clouds a level lower and the upscaling mode a step lower (never past
   Performance, never turning an upscaler on). With the Android thermal adjustment also
   lowering FSR, each lowers your chosen mode and the lower of the two wins; they do not add
-  up. At 50 % over, Aggressive takes two steps at once (clouds and upscaling two lower);
+  up. At 50 % over, Aggressive takes two steps at once (clouds and upscaling two lower), and
+  the second too when the load is still there 10 s after the first;
   Balanced never takes the second, and switching to it from Aggressive's second step goes
   back to the first. Each minute of continuous room (15 % under the target, or
   on it while vertical sync holds the frames) gives one step back; a step back that has to
@@ -2872,6 +2874,10 @@ graphics preset leaves the switch off. Enhanced turns it on.
   and the steps that give memory back act as on a card of that size. It never raises the
   budget past the driver's. Where the budget could not be read, a size is taken at its word,
   at most 8 GB. The log says `memory budget: graphics memory <choice>: …` when it is taken.
+  The steps that give memory back, one at a time over 95 % of the budget: shadow maps to 2048,
+  ALCS lower, anti-aliasing lower; over 100 % also frame generation off, the upscaling mode a
+  step lower down to Performance and ray-traced light off. They last for the run: the rows
+  show the lower value and NVForever.ini keeps yours, until you change that row yourself.
   Not a setting of the original's.
 - Registered in `engine/nvforever/src/memory_budget.rs`
 

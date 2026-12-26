@@ -120,9 +120,18 @@
 //! Performance to off, #8276, then multisampling 8x to 4x, then 4x to off — 2x is not a sample count every device guarantees, #7298), at most one every
 //! [`SHED_WAIT_SECS`]; each is logged with the use before, the next check logs the use
 //! after, and the player is told in a corner message what was lowered. The change is made as the settings page's own rows make it, so the page shows
-//! the lower value; it is kept in `NVForever.ini` only if the player saves the settings
-//! page afterwards [design: on that card the lower value is the one that fits]. Nothing
-//! is raised again in the run.
+//! the lower value; `NVForever.ini` keeps the player's own
+//! (`nvf_play::settings::for_this_run`) until he changes that row himself. Nothing is raised
+//! again in the run.
+//!
+//! Over the whole budget the driver moves the game's memory out and in, so past
+//! [`DEEP_SHARE`] costlier things go too ([`next_shed`]): generated frames, the upscaling mode
+//! a step at a time down to Performance, ray-traced light. With nothing left to lower the
+//! player is told so once. [Observed 2026-12-26: an 8 GB RTX 2080 SUPER at 3840x2160 with ray
+//! tracing and DLSS held 6,481 MB while the budget fell from 6,381 to 5,609 MB; the shadow maps
+//! were the only step there was, and the game ended at 2 fps. A travel there let 1,577 textures
+//! go and the use stayed the same, each 256 MB block still holding something: hence the small
+//! blocks up to [`LARGE_BLOCKS_VRAM_MB`].]
 //!
 //! Test aids, since there is no small machine to test on: `NVF_PLAY_TEST_VRAM_MB=<MB>` and
 //! `NVF_PLAY_TEST_RAM_MB=<MB>` take the GPU budget and the RAM as at most that (the RAM's
@@ -158,9 +167,9 @@ pub const PRESSED: KeepLimits = MIN_LIMITS;
 const MIN_LIMITS: KeepLimits = KeepLimits { secs: 30.0, max: 128 };
 
 /// A GPU budget under this (or not known yet) takes the allocator's small blocks [design:
-/// the 4 GB card in #2754 reached 0.95 of its budget; a 6 GB card reads a budget under
-/// 6 GB, so this takes it too].
-pub const LARGE_BLOCKS_VRAM_MB: u64 = 6 * 1024;
+/// the 4 GB card in #2754 reached 0.95 of its budget; an 8 GB card in large blocks got nothing
+/// back from a travel's trim (module notes, 2026-12-26), so cards under 10 GB take small ones].
+pub const LARGE_BLOCKS_VRAM_MB: u64 = SMALL_GPU_BUDGET_MB;
 /// The share of the GPU budget held at which the player is told, once a run [design:
 /// past the 0.85 that presses the caches, before the 1.0 where allocations may fail].
 pub const TELL_SHARE: f64 = 0.95;
@@ -169,6 +178,9 @@ pub const TELL_TEXT: &str = "Graphics memory is almost full. If the game stutter
 /// The share of the GPU budget held over which a step of [`next_shed`] is taken [design:
 /// the same share at which the player is told].
 pub const SHED_SHARE: f64 = TELL_SHARE;
+/// The share over which the steps that cost more of the picture are taken too ([`next_shed`])
+/// [design: over it the driver has to move memory out].
+pub const DEEP_SHARE: f64 = 1.0;
 /// Checks in a row (2 s apart, [`TRAVEL_CHECK_SECS`] while a travel's load is watched)
 /// over [`SHED_SHARE`], with no loading screen up, before a step is taken [design: a
 /// moment's peak, such as a load, does not lower anything]. A travel whose plan was tight
@@ -178,6 +190,8 @@ pub const SHED_AFTER_CHECKS: u32 = 2;
 /// The least time between two steps, seconds [design: the memory of the step before is
 /// back by then; checked in `gpu-sheds-over-budget`].
 pub const SHED_WAIT_SECS: f64 = 10.0;
+/// What the player is told, once, when nothing is left to lower.
+pub const NOTHING_LEFT_TEXT: &str = "Graphics memory is full and nothing more can be lowered here. Close other programs or lower the resolution.";
 /// The share of the GPU budget a travel's load is expected to peak at ([`TravelPlan`])
 /// over which the travel lets go first: the caches are pressed and drop at once what the
 /// place left no longer uses (module notes, #5439, #7877) [design: the share that presses
@@ -215,6 +229,27 @@ pub enum Shed {
     Msaa8,
     /// Multisampling from 4x to off (2x is not a guaranteed sample count, #7298).
     Msaa4,
+    /// Frame generation off: its copies of the picture are of the display's size.
+    FrameGeneration,
+    /// The upscaler's mode a step lower: what the world is drawn to gets smaller.
+    Upscaling,
+    /// Ray-traced light off, with the scene kept for it.
+    RayTracing,
+}
+
+/// What the steps look at.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Held {
+    /// The shadow maps' side.
+    pub shadow_side: usize,
+    /// The ALCS row's choice.
+    pub lamps: usize,
+    /// The multisampling drawn.
+    pub msaa_drawn: Option<bevy::render::view::Msaa>,
+    pub frame_generation: bool,
+    /// The upscaler's mode can go a step lower.
+    pub upscaling: bool,
+    pub ray_tracing: bool,
 }
 
 impl Shed {
@@ -226,6 +261,9 @@ impl Shed {
             Shed::LampsPerformance => "ALCS turned off",
             Shed::Msaa8 => "anti-aliasing lowered to 4x",
             Shed::Msaa4 => "anti-aliasing lowered to off",
+            Shed::FrameGeneration => "frame generation turned off",
+            Shed::Upscaling => "upscaling mode lowered a step",
+            Shed::RayTracing => "ray-traced light turned off",
         }
     }
 }
@@ -235,9 +273,12 @@ impl Shed {
 /// drawn (`None` while the anti-aliasing is done after the picture or by an upscaler,
 /// where the samples are not drawn and lowering them gives nothing back). ALCS comes
 /// before the multisampling: its cube textures are the largest opt-in block and the
-/// allocation that failed first in 57 of 110 GPU out-of-memory crash logs (#8276).
-pub fn next_shed(shadow_side: usize, lamps: usize, msaa_drawn: Option<bevy::render::view::Msaa>) -> Option<Shed> {
+/// allocation that failed first in 57 of 110 GPU out-of-memory crash logs (#8276). `deep`: over
+/// [`DEEP_SHARE`], where generated frames, the upscaling mode and ray-traced light follow
+/// [design: in the order of what the picture loses].
+pub fn next_shed(held: Held, deep: bool) -> Option<Shed> {
     use bevy::render::view::Msaa;
+    let Held { shadow_side, lamps, msaa_drawn, .. } = held;
     if shadow_side > 2048 {
         return Some(Shed::Shadows);
     }
@@ -247,23 +288,56 @@ pub fn next_shed(shadow_side: usize, lamps: usize, msaa_drawn: Option<bevy::rend
         _ => {}
     }
     match msaa_drawn {
-        Some(Msaa::Sample8) => Some(Shed::Msaa8),
-        Some(Msaa::Sample4) => Some(Shed::Msaa4),
-        _ => None,
+        Some(Msaa::Sample8) => return Some(Shed::Msaa8),
+        Some(Msaa::Sample4) => return Some(Shed::Msaa4),
+        _ => {}
     }
+    [(held.frame_generation, Shed::FrameGeneration), (held.upscaling, Shed::Upscaling), (held.ray_tracing, Shed::RayTracing)]
+        .into_iter()
+        .find_map(|(there, step)| (deep && there).then_some(step))
+}
+
+/// The upscaler's mode a step lower, down to Performance; `None`: no lower, no upscaler that
+/// rebuilds the picture, or NVIDIA's own setting decides (`dlss::mode_overridden`).
+fn upscaling_step(world: &World) -> Option<crate::upscaler::UpscaleQuality> {
+    use crate::upscaler::UpscaleQuality;
+    let chosen = crate::upscaler::effective(world);
+    if !chosen.is_temporal() || crate::dlss::mode_overridden().is_some() {
+        return None;
+    }
+    let i = UpscaleQuality::ALL.iter().position(|&q| Some(q) == chosen.quality())?;
+    UpscaleQuality::ALL.get(i + 1).copied().filter(|&q| q != UpscaleQuality::UltraPerformance)
 }
 
 /// Take the next step of [`next_shed`] in `world`, if there is one, as the settings
 /// page's rows would.
-fn shed_one(world: &mut World) -> Option<Shed> {
+fn shed_one(world: &mut World, deep: bool) -> Option<Shed> {
     use crate::graphics::{self, ScreenAa};
     use bevy::render::view::Msaa;
     let side = crate::sky::map_side(world.get_resource::<bevy::light::DirectionalLightShadowMap>());
     let samples_drawn = world.get_resource::<graphics::Graphics>().is_some_and(|g| g.screen_aa == ScreenAa::Off) && !crate::upscaler::temporal_active(world);
     let drawn = world.get_resource::<graphics::MsaaSetting>().map(|m| m.0).filter(|_| samples_drawn);
     let lamps = world.get_resource::<crate::light_shadows::LightShadows>().map_or(0, |l| l.choice);
-    let step = next_shed(side, lamps, drawn)?;
+    let upscaling = upscaling_step(world);
+    let held = Held {
+        shadow_side: side,
+        lamps,
+        msaa_drawn: drawn,
+        frame_generation: world.get_resource::<crate::frame_gen::FrameGeneration>().is_some_and(|f| f.kind != crate::frame_gen::FrameGenKind::Off),
+        upscaling: upscaling.is_some(),
+        ray_tracing: world.get_resource::<graphics::Graphics>().is_some_and(|g| g.rt_bounce_light),
+    };
+    let step = next_shed(held, deep)?;
     match step {
+        Shed::FrameGeneration => {
+            nvf_play::settings::load_row(world, crate::settings::FRAME_GENERATION_KEY, crate::frame_gen::FrameGenKind::Off.name());
+        }
+        Shed::Upscaling => {
+            nvf_play::settings::load_row(world, crate::settings::QUALITY_KEY, upscaling?.name());
+        }
+        Shed::RayTracing => {
+            nvf_play::settings::load_row(world, crate::rt_settings::BOUNCE_KEY, "0");
+        }
         Shed::Shadows => graphics::set_shadow_resolution_choice(world, 0),
         Shed::LampsQuality | Shed::LampsPerformance => {
             world.insert_resource(crate::light_shadows::LightShadows { choice: lamps - 1 });
@@ -680,6 +754,8 @@ pub struct MemoryBudget {
     shed_at: Option<f64>,
     /// The steps taken, in order.
     pub shed: Vec<Shed>,
+    /// The player was told that nothing is left to lower (once a run).
+    nothing_left: bool,
     /// The step just taken and the use before it (MB), said with the next check's use.
     shed_before: Option<(Shed, u64)>,
     /// A travel's load watched, and the most one added (#7877).
@@ -1425,13 +1501,22 @@ fn watch_use(
         if budget.over_checks >= SHED_AFTER_CHECKS && budget.shed_at.is_none_or(|t| now - t >= SHED_WAIT_SECS) {
             budget.shed_at = Some(now);
             commands.queue(move |world: &mut World| {
-                let Some(step) = shed_one(world) else { return };
+                let deep = used as f64 > b as f64 * DEEP_SHARE;
+                let Some(step) = nvf_play::settings::for_this_run(world, |world| shed_one(world, deep)) else {
+                    if deep && !std::mem::replace(&mut world.resource_mut::<MemoryBudget>().nothing_left, true) {
+                        warn!("memory budget: over the GPU budget ({used} of {b} MB) and nothing is left to lower; the player is told once");
+                        if let Some(mut c) = world.get_resource_mut::<nvf_play::corner_messages::CornerMessages>() {
+                            c.push(NOTHING_LEFT_TEXT.to_string().into());
+                        }
+                    }
+                    return;
+                };
                 warn!("memory budget: over {:.0} % of the GPU budget ({used} of {b} MB) at {SHED_AFTER_CHECKS} checks in a row: {} to give memory back", SHED_SHARE * 100.0, step.what());
                 let mut m = world.resource_mut::<MemoryBudget>();
                 m.shed.push(step);
                 m.shed_before = Some((step, used));
                 if let Some(mut c) = world.get_resource_mut::<nvf_play::corner_messages::CornerMessages>() {
-                    c.push(format!("Graphics memory is full: {}.", step.what()).into());
+                    c.push(format!("Graphics memory is full: {} for now. Your saved settings stay.", step.what()).into());
                 }
             });
         }
@@ -1657,11 +1742,12 @@ mod tests {
         use super::{hints_for, parse_remembered, Blocks};
         assert_eq!(hints_for(Some(1819), None), Blocks::Small);
         assert_eq!(hints_for(Some(3600), None), Blocks::Small);
-        assert_eq!(hints_for(Some(7300), None), Blocks::Large);
+        assert_eq!(hints_for(Some(7432), None), Blocks::Small, "an 8 GB card");
+        assert_eq!(hints_for(Some(15_000), None), Blocks::Large);
         assert_eq!(hints_for(None, None), Blocks::Small, "a first run");
         assert_eq!(hints_for(Some(1819), Some("large")), Blocks::Large);
-        assert_eq!(hints_for(Some(7300), Some(" small ")), Blocks::Small);
-        assert_eq!(hints_for(Some(7300), Some("other")), Blocks::Large);
+        assert_eq!(hints_for(Some(15_000), Some(" small ")), Blocks::Small);
+        assert_eq!(hints_for(Some(15_000), Some("other")), Blocks::Large);
         assert_eq!(parse_remembered("1819\n"), Some(1819));
         assert_eq!(parse_remembered("0"), None);
         assert_eq!(parse_remembered("lots"), None);
@@ -1729,6 +1815,7 @@ mod tests {
     #[test]
     fn memory_is_given_back_shadows_first_then_lamps_then_samples_to_off() {
         use bevy::render::view::Msaa;
+        let next_shed = |shadow_side, lamps, msaa_drawn| super::next_shed(Held { shadow_side, lamps, msaa_drawn, ..default() }, false);
         assert_eq!(next_shed(4096, 2, Some(Msaa::Sample8)), Some(Shed::Shadows));
         // #8276: ALCS steps down before the samples, Quality to Performance to off.
         assert_eq!(next_shed(2048, 2, Some(Msaa::Sample8)), Some(Shed::LampsQuality));
@@ -1744,6 +1831,22 @@ mod tests {
         assert_eq!(Shed::LampsQuality.what(), "ALCS lowered to Performance");
         // Shed::Msaa4 describes dropping 4x to off (what() reads "lowered to off").
         assert_eq!(Shed::Msaa4.what(), "anti-aliasing lowered to off");
+    }
+
+    /// Past the whole budget the costlier things go, one after another; under it they stay.
+    #[test]
+    fn over_the_whole_budget_generated_frames_upscaling_and_ray_tracing_go_too() {
+        let mut held = Held { shadow_side: 4096, frame_generation: true, upscaling: true, ray_tracing: true, ..default() };
+        assert_eq!(next_shed(held, true), Some(Shed::Shadows), "the cheap steps first");
+        held.shadow_side = 2048;
+        assert_eq!(next_shed(held, false), None);
+        assert_eq!(next_shed(held, true), Some(Shed::FrameGeneration));
+        held.frame_generation = false;
+        assert_eq!(next_shed(held, true), Some(Shed::Upscaling));
+        held.upscaling = false;
+        assert_eq!(next_shed(held, true), Some(Shed::RayTracing));
+        held.ray_tracing = false;
+        assert_eq!(next_shed(held, true), None);
     }
 
     #[test]
