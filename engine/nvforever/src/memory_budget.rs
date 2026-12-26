@@ -302,7 +302,7 @@ pub fn next_shed(held: Held, deep: bool) -> Option<Shed> {
 fn upscaling_step(world: &World) -> Option<crate::upscaler::UpscaleQuality> {
     use crate::upscaler::UpscaleQuality;
     let chosen = crate::upscaler::effective(world);
-    if !chosen.is_temporal() || crate::dlss::mode_overridden().is_some() {
+    if !chosen.is_temporal() || (chosen.upscaler() == crate::upscaler::Upscaler::Dlss && crate::dlss::mode_overridden().is_some()) {
         return None;
     }
     let i = UpscaleQuality::ALL.iter().position(|&q| Some(q) == chosen.quality())?;

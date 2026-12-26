@@ -955,7 +955,9 @@ fn take(world: &mut World, i: usize, apply: impl FnOnce(&mut World) -> bool) -> 
     let (Some(s), Some(c)) = (settings.list().get(i).copied(), settings.choices(i)) else { return false };
     let before = (c.save)(world);
     probe(world, s.key, EditPhase::Begin);
-    let kept = kept_now(world);
+    // The row itself is his once it is kept (`own` below, or `keep`), so a revert finds what was set aside.
+    let mut kept = kept_now(world);
+    kept.retain(|(row, _)| *row != i);
     // Rows `apply` sets on its way (a preset's) write the INI once, below (StoreHold).
     hold_store(world);
     if !apply(world) {
@@ -2201,6 +2203,32 @@ reach=0.5
         assert_eq!((w.resource::<Size>().0.as_str(), w.contains_resource::<PendingKeep>()), ("1280x800", true));
         revert(w);
         assert_eq!(w.resource::<Size>().0, "800x600");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stored choice a run set aside is still in the INI after another one was tried and put
+    /// back; once one is kept, that is.
+    #[test]
+    fn trying_a_choice_and_going_back_keeps_the_one_set_aside() {
+        let dir = std::env::temp_dir().join(format!("nvf-settings-aside-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "[Settings]\nsize=1920x1080;kept\n").unwrap();
+        let mut app = App::new();
+        app.insert_resource(Size("800x600".into())).init_resource::<Time<Real>>().insert_resource(SettingsFile(Some(path.clone())));
+        add_choice_list(&mut app, Setting { slider: None, ..setting("size", "Test") }, sizes());
+        app.insert_resource(KeptRows(vec![(0, "1920x1080;kept".into())]));
+        let w = app.world_mut();
+        let ini = || std::fs::read_to_string(&path).unwrap();
+        assert!(pick(w, 0, "1280x800"));
+        assert!(ini().contains("size=1920x1080;kept"), "while it waits: {}", ini());
+        revert(w);
+        assert_eq!(w.resource::<Size>().0, "800x600");
+        assert!(ini().contains("size=1920x1080;kept"), "put back: {}", ini());
+        assert!(pick(w, 0, "1280x800"));
+        keep(w);
+        assert!(ini().contains("size=1280x800;kept"), "kept: {}", ini());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
