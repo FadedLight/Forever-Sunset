@@ -1161,7 +1161,7 @@ pub const SECTIONS: &[Section] = &[
     // The developer rows, then those that only make the game look broken when off, and the
     // experimental Deferred present [design: owner 2026-12-23, #9746]. Show collision: the
     // console's tcg as a row [design: owner 2026-11-20].
-    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "collision-view", "test-room-holotape", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]),
+    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "motion-check", "collision-view", "test-room-holotape", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]),
     section("Code Mods", Some("Asset budget"), &[
         "codemod-asset-budget",
         "codemod-legacy-gltf-import",
@@ -1492,6 +1492,8 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // deferred_present.rs keeps both off whatever the row says. "Off" here is the parent's
     // state that keeps the row usable: the row greys with either mode on.
     ("deferred-present", "frame-generation", &["Off"], "Not with frame generation."),
+    // Only an upscaler that keeps a history is told what moved (engine motion_check.rs).
+    ("motion-check", "upscaler", &["FSR 3.1", "DLSS", "SGSR 2", "MetalFX"], "Needs DLSS, FSR 3.1 or SGSR 2."),
     ("deferred-present", "latency-reduction", &["Off"], "Not with Latency reduction."),
 ];
 

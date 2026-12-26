@@ -301,6 +301,7 @@ pub fn register(app: &mut App) {
         );
     }
     register_terrain_wireframe(app);
+    register_motion_check(app);
     register_phys_step_off_chain(app);
     if app.world().contains_resource::<nvf_play::codemods::Launch>() {
         crate::codemod_gltf::budget::register(app);
@@ -800,6 +801,25 @@ fn register_terrain_wireframe(app: &mut App) {
             switches: crate::terrain_wireframe::SWITCHES,
             get: |w| w.resource::<TerrainWireframe>().on,
             set: |w, on| w.resource_mut::<TerrainWireframe>().on = on,
+            slider: None,
+        },
+    );
+}
+
+/// The Debug row Motion check (`crate::motion_check`): live, off by default; greyed without an
+/// upscaler that keeps a history (nvf-settings-layout `NEEDS_CHOICE`).
+fn register_motion_check(app: &mut App) {
+    use crate::motion_check::MotionCheck;
+    add_setting(
+        app,
+        Setting {
+            key: crate::motion_check::KEY,
+            group: GROUP_DEVELOPER,
+            label: "Motion check",
+            note: crate::motion_check::NOTE,
+            switches: "",
+            get: |w| w.get_resource::<MotionCheck>().is_some_and(|check| check.on),
+            set: |w, on| w.get_resource_or_init::<MotionCheck>().on = on,
             slider: None,
         },
     );

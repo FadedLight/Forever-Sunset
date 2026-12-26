@@ -316,6 +316,7 @@ mod rtgi_window;
 mod rt_settings;
 mod rt_shadows;
 mod minimap_render;
+mod motion_check;
 mod refraction;
 mod residents;
 mod resurrect;

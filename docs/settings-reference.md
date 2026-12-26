@@ -3603,6 +3603,20 @@ brightness, beam and shadows), on their body, and see it change as they change t
 - More: docs/spec-notes/world.md §3 "Smoothing"
 - Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvforever/src/terrain_wireframe.rs`)
 
+### `motion-check`: Motion check
+
+- On the page: On: shows where the upscaler is told wrong about movement. Red: wrong. Yellow:
+  told it stands still, but it changed. Blue: was hidden, no fault.
+- In full: Off by default. DLSS, FSR 3.1 and SGSR 2 build each frame out of the ones before it
+  and are told where every pixel came from. On: the game looks up the last frame's colour by
+  the same data, right before the upscaler, and colours each pixel where it does not fit the
+  picture now. The rest is drawn in dark grey. Smoke, water and glass are drawn without
+  movement data of their own and can show red; changing lights and textures can show yellow.
+  Greyed without an upscaler that keeps a history. Costs a little frame time while on. Not in
+  the original.
+- Command-line switches: none
+- Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvforever/src/motion_check.rs`)
+
 ### `collision-view`: Show collision
 
 - On the page: On: the collision shapes near the camera are drawn as coloured lines, as the

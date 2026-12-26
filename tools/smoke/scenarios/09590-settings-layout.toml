@@ -40,6 +40,7 @@ expect = [
   "settings layout: sky-clock -> Debug",
   "settings layout: god-mode -> Debug",
   "settings layout: terrain-wireframe -> Debug",
+  "settings layout: motion-check -> Debug",
   { text = "pause menu: tab Tweaks; selected category", label = "the Tweaks tab opens on its Category row" },
   { re = 'pause menu: inspect: Tweaks, keys on the rows, selected category, lines 1-\d+ of \d+', label = "its group's categories under it" },
   { re = 'pause menu: inspect: words Advanced View \| Changed \| Gameplay \| Display \| Audio \| Controls \| Graphics \| Co-op \| NVF Features \| Tweaks \| Debug \| Search: ', label = "the rail's words (the Simple view's: its View line first, #7674; no Search line), then the search's box over the rows on a tab (#6625)" },
