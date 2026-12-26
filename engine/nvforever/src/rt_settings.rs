@@ -840,7 +840,7 @@ mod tests {
     #[test]
     fn the_known_crash_rows_are_the_launchers() {
         use nvf_play::settings_layout::known_crash;
-        assert_eq!([BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY], known_crash::ROWS);
+        assert_eq!([BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY], known_crash::ROWS);
         assert_eq!(crate::rtgi_volume::KNOWN_CRASH_KEY, known_crash::KEY);
         // The rule's answer greys a row while it is off.
         assert!(refused_status(Answer::KnownCrash, false).is_some());

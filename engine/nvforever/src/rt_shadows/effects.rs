@@ -658,6 +658,7 @@ impl Scene {
     /// refused past the most movables. Its bytes reserved on `budget` under one lock where
     /// [`HEADROOM`] stays free beside them; the bottom level builds' scratch let go once that work is
     /// done. Every movable at its captured place.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, room: &Room, parts: Arc<RoomParts>, promoted: BTreeSet<u32>, budget: &Budget, count: Option<usize>, with_characters: bool) -> Result<Scene, String> {
         let start = std::time::Instant::now();
         let classes = parts.classes(&promoted, super::split::MOST_MOVABLES);
