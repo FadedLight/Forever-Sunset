@@ -3534,6 +3534,13 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         // The weather's sounds, precipitation and lightning (weather_fx.rs).
         app.add_plugins(weather_fx::WeatherFxPlugin);
     }
+    // The explorer says what it is and how to move (fly.rs); not in a run that takes pictures.
+    if args.explore && !args.no_overlay && args.screenshot.is_none() && args.timelapse.is_none() {
+        app.add_systems(Startup, fly::show_help).add_systems(Update, fly::hide_help.after(fly::fly));
+    }
+    if args.explore {
+        app.add_systems(Update, fly::pad_quits);
+    }
     if play.is_none() {
         // The fade's length follows the drawn volume outside play too (the time-lapse, #5492).
         app.add_systems(Update, sky::fade_cadence.before(sky::update_sky));

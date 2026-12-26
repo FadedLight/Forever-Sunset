@@ -637,6 +637,7 @@ notes); **built** = compiles and its unit tests pass, not yet seen in a run.
 | — | Balls of light in the air in Megaton at night | Megaton Lighting Overhaul's script places 116 lights without a lamp; Volumetric light drew a glow around each | such lights still light the walls and get no glow in the air (`lights.rs`, `medium_air_local.rs`) | count matches a play log; the picture not looked at yet |
 | — | The launcher stays over the game, uses a processor core, and can start a second game after a save is loaded | nothing handed the screen over; a window title sent every frame; a loaded save goes on in a new process | `nvf-launcher/src/front.rs`, `watch.rs`, `app.rs`, `nvforever/src/handoff.rs`, `handoff/cover.rs` | trials with real windows; not yet with the game |
 | — | A stray controller press in the launcher opens the free camera, which looks like a frozen game | the free camera and the test rooms stood beside Play on the controller screen | moved to Extras, Test scenes: `nvf-launcher/src/app/dash.rs` | launcher tests; not yet with a controller |
+| — | The free camera itself says nothing and ignores a controller, so it looks frozen | its keys stood only in the last line of the small developer text, which can be off | the keys on the screen until the camera has moved, controller sticks and triggers, Start quits: `nvforever/src/fly.rs` | unit tests; not yet looked at in the game |
 
 ## Building
 
