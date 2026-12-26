@@ -243,21 +243,20 @@ pub(crate) fn set_peak_nits(nits: u32) {
 /// The HDR row as the INI keeps it: `On` or `Off`, then the calibration (`peak=` 0 for the
 /// screen's own, `paper=`), as `On;peak=1000;paper=200`.
 fn hdr_saved() -> String {
-    // `hdr10` is a part of its own, which an older build passes over.
-    let kind = if chosen_name() == HDR10 { ";hdr10" } else { "" };
-    format!("{};peak={};paper={}{kind}", if WANTED.load(Relaxed) { "On" } else { "Off" }, PEAK_NITS.load(Relaxed), paper_nits())
+    // The choice is the first part: the launcher changes that part and keeps the rest.
+    format!("{};peak={};paper={}", chosen_name(), PEAK_NITS.load(Relaxed), paper_nits())
 }
 /// The HDR row from its INI text ([`hdr_saved`]; a bare `1`, `true` or `on` as the old switch
 /// kept it); false when the first part is no on or off.
 fn hdr_load(text: &str) -> bool {
     let mut parts = text.split(';').map(str::trim);
-    let on = match parts.next().map(str::to_ascii_lowercase).as_deref() {
-        Some("on" | "1" | "true") => true,
-        Some("off" | "0" | "false") => false,
+    let name = match parts.next().map(str::to_ascii_lowercase).as_deref() {
+        Some("on" | "1" | "true") => "On",
+        Some("off" | "0" | "false") => "Off",
+        Some("hdr10") => HDR10,
         _ => return false,
     };
-    WANT_HDR10.store(on && text.split(';').any(|p| p.trim().eq_ignore_ascii_case("hdr10")), Relaxed);
-    set_wanted(on);
+    pick_output(name);
     for part in parts {
         match part.split_once('=').map(|(k, v)| (k.trim(), v.trim().parse::<u32>())) {
             Some(("peak", Ok(n))) => set_peak_nits(n),
@@ -707,26 +706,23 @@ mod tests {
         assert_ne!(no_scrgb.format, Rgba16Float);
     }
 
-    /// The HDR10 choice comes back from the INI, is told apart from On, and goes with Off; text
-    /// kept by an earlier build reads as before.
+    /// The HDR10 choice comes back from the INI, also as the launcher writes it (it changes the
+    /// first part alone, both ways), and text kept by an earlier build reads as before.
     #[test]
-    fn the_hdr10_choice_is_kept_and_leaves_with_off() {
+    fn the_hdr10_choice_is_kept_and_leaves_with_on_and_off() {
         let _one = test_lock();
         let before = hdr_saved();
-        assert!(pick_output(HDR10));
-        let kept = hdr_saved();
-        assert!(kept.starts_with("On;") && kept.ends_with(";hdr10"), "{kept}");
-        assert!(pick_output("On"));
-        assert_eq!(chosen_name(), "On");
-        assert!(!hdr_saved().contains("hdr10"));
-        assert!(hdr_load(&kept));
-        assert_eq!(chosen_name(), HDR10);
-        assert!(pick_output("Off"));
-        assert_eq!(chosen_name(), "Off");
-        assert!(!hdr_saved().contains("hdr10"));
         assert!(hdr_load("On;peak=400;paper=220"));
-        assert_eq!(chosen_name(), "On");
-        assert!(!pick_output(CALIBRATE) && !pick_output("Maybe"));
+        assert_eq!((chosen_name(), hdr_saved().as_str()), ("On", "On;peak=400;paper=220"));
+        for name in [HDR10, "Off", HDR10, "On"] {
+            let saved = hdr_saved();
+            let (_, rest) = saved.split_once(';').unwrap();
+            assert!(hdr_load(&format!("{name};{rest}")));
+            assert_eq!((chosen_name(), on()), (name, name != "Off" || std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1")));
+            assert_eq!(hdr_saved(), format!("{name};peak=400;paper=220"));
+        }
+        assert!(pick_output(HDR10) && hdr_saved().starts_with("HDR10;"));
+        assert!(!pick_output(CALIBRATE) && !hdr_load("Maybe;peak=400"));
         assert!(hdr_load(&before));
     }
 
