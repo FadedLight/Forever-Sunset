@@ -303,8 +303,10 @@ struct Levels {
     /// A share of every category's sound on top of the master's: split screen lowers the
     /// other half's game during a conversation (nvforever `split/sound.rs`); 1 otherwise.
     duck: AtomicU32,
+    /// The window is not in front and the player wants silence then (`crate::away`).
+    away: AtomicBool,
     categories: [AtomicU32; 5],
-    /// Bumped whenever master, duck or a category changes so [`Gain`] skips redundant
+    /// Bumped whenever master, duck, away or a category changes so [`Gain`] skips redundant
     /// slider loads and easing math in the steady state [design].
     gen: AtomicU64,
     meters: MeterCounters,
@@ -327,6 +329,7 @@ impl Default for SoundVolumes {
         SoundVolumes(Arc::new(Levels {
             master: level(1.0),
             duck: level(1.0),
+            away: AtomicBool::new(false),
             categories: DEFAULT_VOLUMES.map(level),
             gen: AtomicU64::new(1),
             meters: MeterCounters::default(),
@@ -363,9 +366,23 @@ impl SoundVolumes {
         self.0.gen.fetch_add(1, Ordering::Release);
     }
 
+    /// Whether all sound is silent because the window is not in front (`crate::away`).
+    pub fn away(&self) -> bool {
+        self.0.away.load(Ordering::Relaxed)
+    }
+
+    pub fn set_away(&self, on: bool) {
+        self.0.away.store(on, Ordering::Relaxed);
+        self.0.gen.fetch_add(1, Ordering::Release);
+    }
+
     /// What a category's sound is played at: its volume times the master's (and the
-    /// duck's, [`SoundVolumes::duck`]); a change is eased to.
+    /// duck's, [`SoundVolumes::duck`]), nothing while [`SoundVolumes::away`]; a change is
+    /// eased to.
     pub fn gain(&self, c: SoundCategory) -> f32 {
+        if self.away() {
+            return 0.0;
+        }
         self.master() * self.get(c) * self.duck()
     }
 }

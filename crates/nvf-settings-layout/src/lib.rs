@@ -210,7 +210,7 @@ pub const SECTIONS: &[Section] = &[
     section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
     section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
     section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
-    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "borderless", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
+    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "borderless", "pause-unfocused", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate", "adaptive-quality"]),
     section("Display", Some("Anti-Aliasing and Picture"), &["anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength", "ambient-light", "ambient-light-strength", "clarity-wide", "clarity-wide-strength", "depth-cues", "depth-cues-strength", "whole-rework-look", "pipboy-native-res"]),
     // The player's own colour grade (Nuclear Sunset fork; engine post.rs `ColourGrade`), each
@@ -268,7 +268,7 @@ pub const SECTIONS: &[Section] = &[
         ],
     ),
     section("Audio", Some("Volume"), &["volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio"]),
-    section("Audio", Some("Sound"), &["music", "voice", "reverb", "room-echo", "voice-reverb", "sound-distance", "sound-occlusion"]),
+    section("Audio", Some("Sound"), &["music", "voice", "reverb", "room-echo", "voice-reverb", "sound-distance", "sound-occlusion", "mute-unfocused"]),
     // Hold time, Double-tap window and Combo window: the controller's binding kinds
     // (controller.md §2a).
     section("Controls", Some("Input"), &["controls:device", "button-style", "controls:automatic-input", "controls:rumble", "controls:hold-time", "controls:double-tap", "controls:combo-window"]),

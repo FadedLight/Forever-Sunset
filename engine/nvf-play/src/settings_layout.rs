@@ -493,6 +493,7 @@ mod shared_table_tests {
         ("sky-clock", "World"),
         ("resolution", "Display"),
         ("borderless", "Display"),
+        ("pause-unfocused", "Display"),
         ("split-layout", "Display"),
         ("hdr-output", "Display"),
         ("renderer", "Display"),
@@ -641,6 +642,7 @@ mod shared_table_tests {
         ("room-echo", "Sound"),
         ("voice-reverb", "Sound"),
         ("sound-occlusion", "Sound"),
+        ("mute-unfocused", "Sound"),
         ("overlay", "Debug"),
         ("hit-markers", "Debug"),
         ("god-mode", "Debug"),
@@ -997,7 +999,7 @@ mod shared_table_tests {
         all.sort_unstable();
         assert_eq!(all, (0..list.len()).collect::<Vec<_>>(), "each registered row once");
         assert_eq!(keys(&list, &l, "Gameplay")[..20], ["[Game]", "difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp", "hardcore", "", "[Rules]", "reload-slows", "sound-cover", "npc-weapon-mods", "enable-big-guns", "localized-dt-dr", "sneak-bounding-box", "bed-lie-down", "", "[V.A.T.S.]", "vats-style", "vats-slowdown", "kill-camera"]);
-        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "room-echo", "voice-reverb", "sound-distance", "sound-occlusion"]);
+        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "room-echo", "voice-reverb", "sound-distance", "sound-occlusion", "mute-unfocused"]);
         assert_eq!(keys(&list, &l, "Controls")[..9], ["[Input]", "@device", "button-style", "@automatic-input", "@rumble", "@hold-time", "@double-tap", "@combo-window", ""]);
         assert_eq!(
             keys(&list, &l, NVF_FEATURES_TAB),
@@ -1451,7 +1453,7 @@ mod android_profile_tests {
         all.sort_unstable();
         assert_eq!(all, (0..list.len()).collect::<Vec<_>>(), "each registered row once");
         assert_eq!(keys(&list, &l, "Gameplay")[..20], ["[Game]", "difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp", "hardcore", "", "[Rules]", "reload-slows", "sound-cover", "npc-weapon-mods", "enable-big-guns", "localized-dt-dr", "sneak-bounding-box", "bed-lie-down", "", "[V.A.T.S.]", "vats-style", "vats-slowdown", "kill-camera"]);
-        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "room-echo", "voice-reverb", "sound-distance", "sound-occlusion"]);
+        assert_eq!(keys(&list, &l, "Audio"), ["[Volume]", "volume-master", "volume-music", "volume-footstep", "volume-voice", "volume-effects", "volume-radio", "", "[Sound]", "music", "voice", "reverb", "room-echo", "voice-reverb", "sound-distance", "sound-occlusion", "mute-unfocused"]);
         assert_eq!(keys(&list, &l, "Controls")[..9], ["[Input]", "@device", "button-style", "@automatic-input", "@rumble", "@hold-time", "@double-tap", "@combo-window", ""]);
         assert_eq!(
             keys(&list, &l, NVF_FEATURES_TAB),

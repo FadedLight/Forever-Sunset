@@ -588,6 +588,14 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Command-line switches: `--window`
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `pause-unfocused`: Pause when not in front
+
+- On the page: On: the pause menu opens when you switch to another window or minimize the
+  game. Off: the game goes on. Does nothing in split screen.
+- Off by default. NVForever's own. It opens after a second away, once, as Esc opens it (not
+  over the weapon wheel or photo mode), and stays open when you are back.
+- Registered in `engine/nvf-play/src/away.rs`
+
 ### `split-layout`: Split screen layout
 
 - On the page: How the screen is shared with player 2. Top and bottom: player 1 above, player
@@ -1550,6 +1558,13 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - Off by default.
 - Command-line switches: `--sound-occlusion`
 - Registered in `engine/nvf-play/src/audio_out.rs`
+
+### `mute-unfocused`: Mute when not in front
+
+- On the page: On: no sound while another window is in front or the game is minimized. Off:
+  you still hear the game. Does nothing in split screen.
+- Off by default. NVForever's own.
+- Registered in `engine/nvf-play/src/away.rs`
 
 ## Controls › Input
 

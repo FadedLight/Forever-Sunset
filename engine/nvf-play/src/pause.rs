@@ -4457,6 +4457,9 @@ type PauseOpenBlocks<'w> = (
 /// The play state and the menu a pause menu opens over ([`OverMenu`]).
 type PauseOpenUnder<'w> = (Option<Res<'w, State<PlayState>>>, MenuUnder<'w>, Option<ResMut<'w, OverMenu>>);
 
+/// The window not in front (`crate::away`): the pause menu opens for it as for Esc.
+type PauseOpenAway<'w> = (Option<ResMut<'w, crate::away::Away>>, Option<Res<'w, crate::away::AwaySettings>>, Option<Res<'w, Time<Real>>>);
+
 #[allow(clippy::too_many_arguments)]
 fn open(
     keys: crate::pad::ActionButtons<KeyCode>,
@@ -4472,6 +4475,7 @@ fn open(
     form: Option<Res<FormOver>>,
     (photo, live_tool, phase3f, phase3g): PauseOpenBlocks<'_>,
     (state, under, over): PauseOpenUnder<'_>,
+    (mut away, away_settings, real): PauseOpenAway<'_>,
 ) {
     let keys = keys.snapshot();
     // The stage's clock: nothing is due before it starts (`AidTime::stage_secs`).
@@ -4486,7 +4490,11 @@ fn open(
         }
         _ => None,
     };
-    if !keys.just_pressed(KeyCode::Escape) && !by_aid && by_script.is_none() {
+    let by_away = match (away.as_deref_mut(), away_settings, real) {
+        (Some(a), Some(s), Some(t)) => a.due(&s, t.delta_secs()),
+        _ => false,
+    };
+    if !keys.just_pressed(KeyCode::Escape) && !by_aid && by_script.is_none() && !by_away {
         return;
     }
     if let Some(mode) = by_script {
@@ -4515,6 +4523,12 @@ fn open(
     }
     if by_aid {
         info!("test aid NVF_PLAY_TEST_PAUSE: Esc");
+    }
+    if by_away {
+        info!("pause menu: opened because the window is not in front");
+    }
+    if let Some(a) = away.as_deref_mut() {
+        a.opened();
     }
     info!("pause menu: open");
     let talking = state.as_ref().is_some_and(|s| *s.get() == PlayState::Dialogue);
@@ -8445,6 +8459,21 @@ mod tests {
         keys.release(KeyCode::Escape);
         keys.clear();
         keys.press(KeyCode::Escape);
+    }
+
+    /// `crate::away`: the window not in front opens the menu without a key, but not over
+    /// what keeps Esc from it.
+    #[test]
+    fn a_window_not_in_front_pauses_only_when_asked_to() {
+        for (pause, form, want) in [(false, false, false), (true, false, true), (true, true, false)] {
+            let mut app = pause_open_app();
+            let mut real = Time::<Real>::default();
+            real.advance_by(std::time::Duration::from_secs(2));
+            app.insert_resource(real).insert_resource(FormOver(form));
+            app.insert_resource(crate::away::AwaySettings { pause, mute: false }).insert_resource(crate::away::Away::out_for_tests());
+            app.update();
+            assert_eq!(app.world().resource::<Paused>().0, want, "pause {pause}, form {form}");
+        }
     }
 
     #[test]

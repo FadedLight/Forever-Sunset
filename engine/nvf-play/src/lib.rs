@@ -209,6 +209,7 @@ pub mod moved;
 pub mod music;
 pub mod occlusion;
 pub mod room_echo;
+pub mod away;
 pub mod os_key_layout;
 pub mod pad;
 pub mod full_screen_key;
@@ -777,6 +778,7 @@ impl Plugin for PlayPlugin {
             settings::setup(app);
         }
         full_screen_key::setup(app);
+        away::setup(app);
     }
 }
 

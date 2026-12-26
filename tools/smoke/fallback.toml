@@ -64,7 +64,7 @@ name = "nuclear-sunset-game"
 always = true
 why = "the fork's looks, renderer row, controller reader, ray tracing clusters and test tools are registered at every start: the game must still start, load and draw."
 paths = [
-  "engine/nvf-clusters/src/", "engine/nvf-play/src/bug_hunt.rs", "engine/nvf-play/src/bug_log.rs",
+  "engine/nvf-play/src/away.rs", "engine/nvf-clusters/src/", "engine/nvf-play/src/bug_hunt.rs", "engine/nvf-play/src/bug_log.rs",
   "engine/nvf-play/src/mod_list.rs", "engine/nvf-play/src/sweep.rs", "engine/nvf-play/src/test_room.rs",
   "engine/nvf-play/src/test_room/", "engine/nvforever/src/cinema.rs", "engine/nvforever/src/height_fog.rs",
   "engine/nvforever/src/hot_shaders.rs", "engine/nvforever/src/hot_tune.rs", "engine/nvforever/src/nvr_look.rs",
