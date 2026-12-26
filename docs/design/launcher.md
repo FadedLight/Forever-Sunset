@@ -325,6 +325,7 @@ Balanced, Quality, Cinematic** (`src/presets.rs`, `TABLE` and `rows`) [design: L
 - The first one taken keeps the rows as they were (`[Launcher] own-graphics`); **My own
   settings** puts them back. After a change by hand the card reads Custom, and **Keep these as
   mine** makes that mix the one to go back to.
+- On a screen of 75 Hz or less, Display sync Off becomes Vertical sync; any other choice stays.
 - They wait while the game runs or the page has unsaved changes, and count from the next start.
 - The frame rate each look reaches is not measured yet.
 

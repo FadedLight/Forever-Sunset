@@ -212,11 +212,14 @@ pub fn rows(look: Look, pc: &Pc) -> Vec<(&'static str, &'static str)> {
     if pc.rtx {
         out.push(("latency-reduction", "1"));
     }
-    // A screen this slow is a TV or an office screen, seldom one with variable refresh: no tearing.
-    if (1..=75).contains(&pc.hz) {
-        out.push(("display-sync", "vsync"));
-    }
     out
+}
+
+/// Whether taking a look turns vertical sync on: on a screen of 75 Hz or less (a TV or an office
+/// screen, seldom one with variable refresh) whose Display sync is Off. A choice the player made
+/// there (Strict, Newest frame, Variable refresh) stays, and the row is no part of [`current`].
+fn wants_vsync(text: &str, pc: &Pc) -> bool {
+    (1..=75).contains(&pc.hz) && ini_get(text, SETTINGS, "display-sync").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0"))
 }
 
 /// The look whose rows the INI `text` holds now; `None`: the player's own mix.
@@ -243,6 +246,7 @@ pub fn keep_own(text: &str) -> String {
 /// `text` with `look` taken. The player's own rows are kept first, unless they already are.
 pub fn take(text: &str, look: Look, pc: &Pc) -> String {
     let text = if has_own(text) { text.to_string() } else { keep_own(text) };
+    let text = if wants_vsync(&text, pc) { ini_set(&text, SETTINGS, "display-sync", "vsync") } else { text };
     rows(look, pc).iter().fold(text, |t, (key, value)| ini_set(&t, SETTINGS, key, value))
 }
 
@@ -316,9 +320,12 @@ mod tests {
         assert_eq!(Look::ALL.map(|l| value(l, &DESK, "rt-bounce-light").unwrap()), ["0", "0", "0", "1"]);
         assert_eq!(value(Look::Cinematic, &TV, "rt-bounce-light"), Some("0"));
         assert_eq!(value(Look::Cinematic, &SLOW, "volumetric-clouds"), Some("Off"));
-        // The TV's 60 Hz gets vertical sync; a fast screen keeps what the player chose.
-        assert_eq!(value(Look::Balanced, &TV, "display-sync"), Some("vsync"));
-        assert_eq!(value(Look::Balanced, &DESK, "display-sync"), None);
+        // The TV's 60 Hz gets vertical sync in place of Off; any other choice, and a fast screen's, stay.
+        for (pc, was, is) in [(&TV, "off", "vsync"), (&TV, "strict", "strict"), (&TV, "variable", "variable"), (&DESK, "off", "off")] {
+            let took = take(&format!("[Settings]\ndisplay-sync={was}\n"), Look::Balanced, pc);
+            assert_eq!(ini_get(&took, SETTINGS, "display-sync").as_deref(), Some(is), "{was}");
+            assert_eq!(current(&took, pc), Some(Look::Balanced));
+        }
         assert_eq!((value(Look::Quality, &SLOW, "upscaler"), value(Look::Quality, &SLOW, "latency-reduction")), (Some("FSR 3.1"), None));
     }
 
