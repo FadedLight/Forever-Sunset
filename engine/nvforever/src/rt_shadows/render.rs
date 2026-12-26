@@ -351,10 +351,10 @@ struct Main<'w, 's> {
     script: Extract<'w, 's, Option<Res<'static, nvf_play::script::ScriptState>>>,
     /// The shapes the effects' structure places on their own (slice S2): where they are now.
     shapes: Extract<'w, 's, Query<'static, 'static, (&'static GlobalTransform, &'static InheritedVisibility)>>,
-    /// References repositioned this frame (nvf_play moved.rs: a script, the console, physics): their
-    /// drawn root's pose baked anew.
     /// The characters that cast (slice S3), where their row is on.
     casters: Extract<'w, 's, Option<Res<'static, Casters>>>,
+    /// References repositioned this frame (nvf_play moved.rs: a script, the console, physics): their
+    /// drawn root's pose baked anew.
     repositioned: Extract<'w, 's, Query<'static, 'static, &'static nvf_play::RefVisual, bevy::ecs::query::Changed<nvf_play::moved::Baked>>>,
 }
 

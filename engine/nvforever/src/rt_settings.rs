@@ -724,7 +724,7 @@ pub(crate) fn add_rows(app: &mut App, group: &'static str) {
     app.add_systems(Update, hear_known_crash);
     // All five are read once at the start ([`set`], the run's [`choice`]): a change takes effect
     // at the next start, as their notes say.
-    for key in [BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY] {
+    for key in [BOUNCE_KEY, OUTDOORS_KEY, LOOK_KEY, LAMP_SHADOWS_KEY, CHARACTERS_KEY] {
         nvf_play::settings::set_applies_at_start(app, key);
     }
     set_disabled_status(app, BOUNCE_KEY, |w| refused_status(answer(Feature::Bounce), bounce_on(w)));
