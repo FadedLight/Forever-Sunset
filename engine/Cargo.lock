@@ -5882,6 +5882,14 @@ name = "nvf-build"
 version = "0.10.2"
 
 [[package]]
+name = "nvf-clusters"
+version = "0.10.2"
+dependencies = [
+ "ash",
+ "wgpu",
+]
+
+[[package]]
 name = "nvf-coop"
 version = "0.10.2"
 dependencies = [

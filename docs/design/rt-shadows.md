@@ -534,7 +534,7 @@ off in every preset, read at the start, needs the lamp shadows). Not measured ye
 - **The structure** is one bottom level structure of all of them, built again (for a fast build, not
   a fast trace) in a frame where one moved, and one more instance of the effects' top level structure.
   Its triangles are opaque, so the visibility shader's lamp block is unchanged.
-- **The look's contact rays** take a character as nothing, so the look is what it was.
+- **The look's contact rays** pass characters by (an instance mask of their own), so the look is what it was.
 - The log says once a visit how often it was built, the most shapes and triangles, and the GPU's
   time for posing and both builds.
 

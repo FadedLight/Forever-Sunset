@@ -15,9 +15,9 @@
 //!   where what is drawn is.
 //! - **Built**: one bottom level structure of all of them, room for [`MOST_TRIANGLES`], built again when
 //!   a character moved, placed by one instance of the effects' top level structure under
-//!   `MASK_MOVABLE`. Its triangles are opaque, so the lamp block of pass.wgsl never sees them as
-//!   candidates and stays as it is. The bounce light look's contact rays take a hit of theirs as none
-//!   ([`CUSTOM`], half_contact.wgsl): the look stays what it was.
+//!   [`MASK`]. Its triangles are opaque, so the lamp block of pass.wgsl never sees them as
+//!   candidates and stays as it is. The bounce light look's contact rays do not meet them (the
+//!   mask, half_contact.wgsl): the look stays what it was.
 
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
@@ -39,9 +39,11 @@ const SHADER: &str = include_str!("characters.wgsl");
 pub(crate) const MOST_SHAPES: usize = 256;
 pub(crate) const MOST_JOINTS: usize = 16384;
 pub(crate) const MOST_TRIANGLES: u32 = 200_000;
-/// The instance's custom data (half_contact.wgsl `CHARACTERS`): no segment of the geometry table, its
+/// The instance's custom data: no segment of the geometry table, its
 /// housing bit clear.
 pub(crate) const CUSTOM: u32 = 0x7f_ffff;
+/// The instance's mask: every slot's lamp rays and the door check meet it, the contact rays do not.
+pub(crate) const MASK: u8 = super::effects::MASK_SLOTS;
 /// Units a shape's bounds are widened by for the reach test: they may be a frame behind the pose.
 const MARGIN: f32 = 32.0;
 /// Bytes of a shape's uniform, and from one to the next (the most a device asks for an offset).

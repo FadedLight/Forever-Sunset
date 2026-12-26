@@ -1,0 +1,12 @@
+[package]
+name = "nvf-clusters"
+description = "Triangles that move built for ray tracing as clusters (VK_NV_cluster_acceleration_structure), and a check that measures it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Bevy-independent: the device comes from outside. Both are in the lock already.
+[dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl"] }
+ash = { version = "0.38", default-features = false }

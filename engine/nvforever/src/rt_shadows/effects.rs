@@ -45,7 +45,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub(crate) const MASK_STATIC: u8 = 0x01;
 pub(crate) const MASK_FIXTURE: u8 = 0x02;
 pub(crate) const MASK_MOVABLE: u8 = 0x04;
-// Only the half-resolution contact ray sees an otherwise masked-out instance.
+// What the half-resolution contact ray meets of an instance that carries slots' bits or none: it takes
+// the four low bits alone, so the characters, which carry every slot's bit and not this one, are out of it.
 const MASK_CONTACT_ONLY: u8 = 0x08;
 pub(crate) const MASK_SLOT: u8 = 0x10;
 /// All four slots' bits.
@@ -53,6 +54,8 @@ pub(crate) const MASK_SLOTS: u8 = 0xF0;
 /// What every shadow ray meets: the static copy and the movables; a ray toward slot `k`'s lamp adds
 /// `MASK_SLOT << k` (pass.wgsl), never the fixtures.
 pub(crate) const SHADOW_MASK: u32 = (MASK_STATIC | MASK_MOVABLE) as u32;
+/// The half-resolution contact ray's (half_contact.wgsl): everything but the characters.
+const CONTACT_MASK: u8 = 0x0F;
 /// The door check's rays: everything a shadow ray of any slot meets.
 pub(crate) const CHECK_MASK: u32 = (MASK_STATIC | MASK_MOVABLE | MASK_SLOTS) as u32;
 /// The bounce light's structure (one instance, mask 0xff) traced as it is: the comparison's arm alone
@@ -103,9 +106,9 @@ pub(crate) fn mask_of(s: &Shape, housed: u8) -> u8 {
 }
 
 fn contact_instance_mask(mask: u8, half_contact: bool) -> u8 {
-    // A movable housing all four lamps has no direct slot bit. Keep that surface
+    // A movable that houses a lamp has slots' bits alone, or none (all four). Keep that surface
     // visible to contact without making any lamp ray or door check meet it.
-    if mask == 0 && half_contact { MASK_CONTACT_ONLY } else { mask }
+    if mask & CONTACT_MASK == 0 && half_contact { mask | MASK_CONTACT_ONLY } else { mask }
 }
 
 /// The geometry table: of each bottom level structure in turn (the static copy, the fixtures, each
@@ -860,7 +863,7 @@ impl Scene {
         let change = self.characters.as_mut().map_or(Change::Same, |c| c.plan(feed));
         if change != Change::Same {
             let slot = self.rows.len();
-            self.tlas[slot] = self.characters.as_ref().filter(|_| change == Change::Build).map(|c| wgpu::TlasInstance::new(&c.blas, SAME, characters::CUSTOM, MASK_MOVABLE));
+            self.tlas[slot] = self.characters.as_ref().filter(|_| change == Change::Build).map(|c| wgpu::TlasInstance::new(&c.blas, SAME, characters::CUSTOM, characters::MASK));
             self.dirty = true;
         }
         if !(self.dirty || always) {
@@ -1121,7 +1124,7 @@ mod tests {
             let old = mask_of(&p.shapes[4], housed);
             let with_contact = contact_instance_mask(old, true);
             assert_eq!(contact_instance_mask(old, false), old);
-            assert_ne!(with_contact, 0, "the contact ray's 0xff mask meets every housing");
+            assert_ne!(with_contact & CONTACT_MASK, 0, "the contact ray's mask meets every housing");
             for k in 0..4 {
                 assert_eq!(ray(k) & u32::from(with_contact), ray(k) & u32::from(old));
             }

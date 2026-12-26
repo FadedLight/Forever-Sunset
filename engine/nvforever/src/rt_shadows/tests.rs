@@ -1040,8 +1040,8 @@ fn no_housing_is_judged_with_the_lamp_shadows_off() {
 
 /// Slice S3: the characters (characters.rs).
 mod characters {
-    use super::super::characters::{casts_on, places, rows_of, sphere_of, CUSTOM, MOST_SHAPES};
-    use super::super::effects::HOUSING_BIT;
+    use super::super::characters::{casts_on, places, rows_of, sphere_of, CUSTOM, MASK, MOST_SHAPES};
+    use super::super::effects::{CHECK_MASK, HOUSING_BIT};
     use bevy::asset::RenderAssetUsages;
     use bevy::camera::primitives::Aabb;
     use bevy::camera::visibility::RenderLayers;
@@ -1064,10 +1064,12 @@ mod characters {
         assert!(MOST_SHAPES * 256 <= 64 << 10, "the uniforms in one buffer of the least size a device allows");
     }
 
-    /// The contact rays know the characters' instance, which is no housing's.
+    /// The contact rays pass the characters by; the lamps' rays and the door check meet them.
     #[test]
-    fn the_contact_rays_take_a_character_as_nothing() {
-        assert!(include_str!("half_contact.wgsl").contains(&format!("const CHARACTERS: u32 = {CUSTOM:#x}u;")));
+    fn the_contact_rays_pass_the_characters_by() {
+        assert!(include_str!("half_contact.wgsl").contains("const CONTACT_MASK: u32 = 0x0fu;"));
+        assert_eq!(MASK & 0x0F, 0, "no contact ray meets a character");
+        assert_eq!(u32::from(MASK) & CHECK_MASK, u32::from(MASK));
         assert_eq!(CUSTOM & HOUSING_BIT, 0);
         assert!(CUSTOM < 1 << 24, "an instance's custom data is 24 bits");
     }

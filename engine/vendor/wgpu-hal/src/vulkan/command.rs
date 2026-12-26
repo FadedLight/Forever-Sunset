@@ -575,6 +575,23 @@ impl crate::CommandEncoder for super::CommandEncoder {
         >::with_capacity(descriptor_count);
 
         for desc in descriptors {
+            // NVForever (2026-12-25, nvf_own_blas.rs): built by the application's own command.
+            if let Some((own, triangles)) = super::nvf_own_blas::takes(self.device.raw.handle(), desc.flags, desc.entries) {
+                let built = unsafe {
+                    own.build(
+                        self.active,
+                        get_device_address(triangles.vertex_buffer) + u64::from(triangles.first_vertex) * triangles.vertex_stride,
+                        triangles.vertex_count / 3,
+                        ray_tracing_functions.acceleration_structure.get_acceleration_structure_device_address(
+                            &vk::AccelerationStructureDeviceAddressInfoKHR::default().acceleration_structure(desc.destination_acceleration_structure.raw),
+                        ),
+                        get_device_address(Some(desc.scratch_buffer)) + desc.scratch_buffer_offset,
+                    )
+                };
+                if built {
+                    continue;
+                }
+            }
             let (geometries, ranges) = match *desc.entries {
                 crate::AccelerationStructureEntries::Instances(ref instances) => {
                     let instance_data = vk::AccelerationStructureGeometryInstancesDataKHR::default(
@@ -735,6 +752,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
             geometry_info.geometry_count = geometries_storage[i].len() as u32;
             geometry_info.p_geometries = geometries_storage[i].as_ptr();
             ranges_ptrs.push(&ranges_storage[i]);
+        }
+        if geometry_infos.is_empty() {
+            return;
         }
 
         unsafe {
