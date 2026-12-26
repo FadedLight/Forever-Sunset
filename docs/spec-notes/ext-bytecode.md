@@ -202,7 +202,11 @@ supplies the string positions. Each declared string is length-prefixed. Other
 operands, including additional format arguments, use the classic value tags.
 The decoder preserves the raw payload for commands
 with axis, actor-value, unknown, other, array or variable operands, whose
-classic extender encoding the catalogue does not establish, and
+classic extender encoding the catalogue does not establish, except that a call which
+passes only the parameters before the first such operand is read (a string among them:
+PrintC and DebugPrint with a bare text, MessageBoxExAlt with its callback and text)
+[observed: the bytes of NS.esp SCPT 0x001656 and 0x00D812 and EDGE TTW.esm SCPT
+0x0B15FA in Nuclear Sunset: u16 count, then u16 length + text], and
 continues to defer SpawnTempParticle's native layout (`ext-itr.md`, #5737).
 Decoded arguments go to the
 existing named implementations. A classic statement can call an extender that

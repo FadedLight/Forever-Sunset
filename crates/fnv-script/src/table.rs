@@ -200,6 +200,10 @@ pub struct FunctionTable {
     /// numbers ([`OPCODES_JSON`]); opcodes `functions` holds are left out.
     pub ext_names: HashMap<u16, String>,
     classic_ext_params: HashMap<u16, Vec<ParamEnc>>,
+    /// The parameters before the first one of an unplaceable kind, for extender functions
+    /// that have a string among them. A call that passes no more than these is read; one
+    /// that goes past them is not ([`Self::past_known`]).
+    classic_ext_known: HashMap<u16, Vec<ParamEnc>>,
     by_name: HashMap<String, u16>,
 }
 
@@ -480,15 +484,22 @@ impl FunctionTable {
             // No classic layout is established here for untagged axis or actor-value
             // arguments, nor for kinds the catalogue cannot place (`unknown`,
             // `other`, `array`, `variable`): a guessed layout must not dispatch.
-            if opcode == 0x40DE || function.params.iter().any(|param| {
-                matches!(param.kind.as_str(), "axis" | "actor_value" | "unknown" | "other" | "array" | "variable")
-            }) {
+            if opcode == 0x40DE {
                 continue;
             }
-            let encodings = function.params.iter().map(|param| {
-                if param.kind == "string" { ParamEnc::String } else { ParamEnc::Value }
-            });
-            t.classic_ext_params.insert(opcode, encodings.collect());
+            let known: Vec<ParamEnc> = function
+                .params
+                .iter()
+                .take_while(|param| {
+                    !matches!(param.kind.as_str(), "axis" | "actor_value" | "unknown" | "other" | "array" | "variable")
+                })
+                .map(|param| if param.kind == "string" { ParamEnc::String } else { ParamEnc::Value })
+                .collect();
+            if known.len() == function.params.len() {
+                t.classic_ext_params.insert(opcode, known);
+            } else if known.contains(&ParamEnc::String) {
+                t.classic_ext_known.insert(opcode, known);
+            }
         }
         Ok(t)
     }
@@ -525,8 +536,15 @@ impl FunctionTable {
     }
 
     pub(crate) fn classic_param_enc(&self, opcode: u16, position: usize) -> ParamEnc {
-        self.classic_ext_params.get(&opcode).and_then(|params| params.get(position)).cloned()
+        self.classic_ext_params.get(&opcode).or_else(|| self.classic_ext_known.get(&opcode))
+            .and_then(|params| params.get(position)).cloned()
             .unwrap_or_else(|| self.param_enc(opcode, position))
+    }
+
+    /// Whether the parameter at `position` is at or behind one the catalogue cannot place,
+    /// in a function whose parameters before it are read ([`Self::classic_param_enc`]).
+    pub(crate) fn past_known(&self, opcode: u16, position: usize) -> bool {
+        self.classic_ext_known.get(&opcode).is_some_and(|known| position >= known.len())
     }
 
     pub fn trailer(&self, opcode: u16) -> &[TrailerEnc] {

@@ -33,6 +33,7 @@
 
 use super::{one_param, params_from, Ctx, Piece, Rd};
 use crate::ir::*;
+use crate::table::ParamEnc;
 use crate::unit::VarType;
 use std::collections::HashSet;
 
@@ -380,7 +381,7 @@ fn mixed_args(c: &mut Ctx<'_>, opcode: u16, b: &[u8], base: usize) -> Result<Vec
     let mut r = Rd::new(b);
     let Some(count) = r.u16() else { return err(base, "parameter block too short for a count") };
     let mut out = Vec::with_capacity(count as usize);
-    let mut inline = false;
+    let (mut inline, mut bare_text) = (false, false);
     for k in 0..count as usize {
         if r.peek() == Some(0xFF) && r.peek_at(1) == Some(0xFF) {
             r.i += 2;
@@ -395,7 +396,13 @@ fn mixed_args(c: &mut Ctx<'_>, opcode: u16, b: &[u8], base: usize) -> Result<Vec
             inline = true;
             continue;
         }
+        // Behind a bare text a parameter the catalogue cannot place is not guessed; behind an
+        // inline one it is a tagged value, as `fnvtool ext lineup` shows against the source.
+        if bare_text && c.table.past_known(opcode, k) {
+            return err(base + r.i, format!("parameter {} is of a kind the catalogue does not place", k + 1));
+        }
         let enc = c.table.classic_param_enc(opcode, k);
+        bare_text |= enc == ParamEnc::String;
         match one_param(&mut r, &enc, false).and_then(arg_expr) {
             Some(e) => out.push(e),
             None => return err(base + r.i, format!("parameter {} is neither a classic value nor an inline expression", k + 1)),

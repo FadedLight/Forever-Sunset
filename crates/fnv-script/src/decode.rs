@@ -370,6 +370,9 @@ fn params_from(
         out.truncate(save.1);
         return false;
     }
+    if opcode.is_some_and(|o| table.past_known(o, k)) {
+        return false;
+    }
     let enc = opcode.map(|o| table.classic_param_enc(o, k)).unwrap_or(ParamEnc::Value);
     let tries: &[bool] = if enc == ParamEnc::Value && r.peek() == Some(b'r') && matches!(r.peek_at(3), Some(b's' | b'f'))
     {

@@ -313,6 +313,51 @@ fn case_20_inline_expression_as_a_base_game_argument() {
     assert_eq!(b, vec![Stmt::Eval { expr: XExpr::Call { call: want } }]);
 }
 
+/// A classic parameter: u16 length + text.
+fn text(t: &str) -> Vec<u8> {
+    cat(&[&u16le(t.len() as u16), t.as_bytes()])
+}
+
+/// The one extended call a script of one statement makes: its name and arguments.
+fn only_call(code: &[u8]) -> (String, Vec<XExpr>) {
+    match &body(&gamemode(code))[..] {
+        [Stmt::Eval { expr: XExpr::Call { call: XCall { func: FuncId::Name(n), args, .. } } }] => (n.to_ascii_lowercase(), args.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_print_with_only_its_text_is_read_and_one_with_values_is_not_guessed() {
+    // NS.esp's `PrintC "…"` and `DebugPrint "…"` [observed]: u16 1, u16 length, the text.
+    for (opcode, name) in [(0x14A0, "printtoconsole"), (0x14A1, "debugprint")] {
+        let code = stmt(opcode, &cat(&[&u16le(1), &text("RAD.cfg updated")]));
+        assert_eq!(only_call(&code), (name.to_string(), vec![XExpr::Str { s: "RAD.cfg updated".into() }]));
+        // The catalogue cannot place the values behind the text, so they stay unread.
+        let code = stmt(opcode, &cat(&[&u16le(2), &text("v %g"), &[b'n', 3, 0, 0, 0]]));
+        assert!(run(&gamemode(&code)).1.raw_total() > 0, "{name}");
+    }
+}
+
+#[test]
+fn a_message_box_with_a_lambda_and_its_text_is_read() {
+    // EDGE TTW.esm's `MessageBoxExAlt (begin function {} … end) "^title^text|button"`
+    // [observed]: u16 2, FF FF + length + the lambda, then u16 length + text.
+    let inner = stmt(0x1539, &args(&[&cat(&[&v(1, 1), &byte(1), &[0x00]])]));
+    let f = lambda(&[0x01, 0x00, 0x00], &inner);
+    let inline = cat(&[&[0xFF, 0xFF], &u16le(f.len() as u16 + 2), &f]);
+    let (name, args_read) = only_call(&stmt(0x2826, &cat(&[&u16le(2), &inline, &text("^Bench^Clear it?|Yes|No")])));
+    assert_eq!(name, "messageboxexalt");
+    assert!(matches!(&args_read[..], [XExpr::Lambda { body, .. }, XExpr::Str { s }] if body.len() == 1 && s == "^Bench^Clear it?|Yes|No"), "{args_read:?}");
+    // A text written as an expression keeps the values behind it (`MessageExAlt 2 ("a" + "b") 3`).
+    let e = cat(&[&s("a"), &s("b"), &[0x0E]]);
+    let code = stmt(0x2738, &cat(&[&u16le(3), &[b'n', 2, 0, 0, 0], &[0xFF, 0xFF], &u16le(e.len() as u16 + 2), &e, &[b'n', 3, 0, 0, 0]]));
+    let (name, read) = only_call(&code);
+    assert_eq!((name.as_str(), read.len(), &read[2]), ("messageexalt", 3, &num(3)));
+    // With a value behind a bare text it is not guessed.
+    let code = stmt(0x2826, &cat(&[&u16le(3), &inline, &text("%g left"), &[b'n', 3, 0, 0, 0]]));
+    assert!(run(&gamemode(&code)).1.raw_total() > 0);
+}
+
 #[test]
 fn compiler_override_markers_do_nothing() {
     let code = cat(&[&stmt(0x154D, &[]), &stmt(0x1E, &[]), &stmt(0x154E, &[])]);
