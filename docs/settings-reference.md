@@ -625,12 +625,14 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `display-sync`: Display sync
 
-- On the page: Vertical sync: frames wait for the screen. Strict: a late frame waits too
-  (never tears). Newest frame: no tearing, less lag. Variable refresh: for G-Sync or
-  FreeSync. Off: may tear.
+- On the page: Vertical sync: frames wait for the screen. Strict: late ones too (never
+  tears). Timed: as strict, less lag. Newest frame: no tearing, less lag. Variable refresh:
+  G-Sync, FreeSync. Off: may tear.
 - In full: Vertical sync: each frame waits for the display's refresh; one that comes late is
   shown at once and can tear. Strict vertical sync: a late frame waits for the next refresh
-  too, so nothing tears. Newest frame: at each refresh the newest finished frame, with no queue
+  too, so nothing tears. Timed vertical sync: the same, and each frame is begun just in time
+  for its refresh, for a screen of one fixed rate such as a 60 Hz TV; it needs Windows and a
+  game that reaches the screen's rate, and is Strict otherwise. Newest frame: at each refresh the newest finished frame, with no queue
   of finished ones; frames the screen has no time for are drawn for nothing. Variable
   refresh: for a G-Sync or FreeSync screen, vertical sync with the frame rate held a few
   frames under the screen's refresh rate, so frames are shown as soon as they are drawn

@@ -333,6 +333,7 @@ mod view_sway;
 mod weapon_lower;
 mod sprint_view;
 mod third_motion;
+mod timed_sync;
 mod setup;
 mod shadow_anchor;
 mod shadow_probe;
