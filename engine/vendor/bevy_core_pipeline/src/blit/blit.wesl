@@ -26,5 +26,18 @@ fn fs_main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // NVForever HDR output: scRGB's 1.0 is 80 nits; display-referred 1.0 goes to the HUD's white.
     @if(NVF_HDR_PAPER_WHITE)
     color = vec4(color.rgb * nvf_hdr_scale.x, color.a);
+    // NVForever HDR output, HDR10: the same light (1.0 is 80 nits) in BT.2020's primaries and
+    // the PQ curve [documented: ITU-R BT.2087-0 the matrix, SMPTE ST 2084 the curve].
+    @if(NVF_HDR10)
+    {
+        let c = color.rgb;
+        let wide = max(vec3(
+            dot(c, vec3(0.6274039, 0.3292830, 0.0433131)),
+            dot(c, vec3(0.0690973, 0.9195404, 0.0113623)),
+            dot(c, vec3(0.0163914, 0.0880133, 0.8955953)),
+        ), vec3(0.0));
+        let y = pow(min(wide * 0.008, vec3(1.0)), vec3(0.1593017578125));
+        color = vec4(pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3(78.84375)), color.a);
+    }
     return color;
 }

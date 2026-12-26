@@ -18,6 +18,16 @@ pub static NVF_HDR_SURFACE: core::sync::atomic::AtomicBool = core::sync::atomic:
 pub static NVF_HDR_SURFACE_ACTIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// NVForever HDR output: a window's surface has been made, so `NVF_HDR_SURFACE_ACTIVE` holds.
 pub static NVF_HDR_SURFACE_DECIDED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// NVForever HDR output: with HDR asked for, HDR10 (`Rgb10a2Unorm` in BT.2100 PQ) is asked for in
+/// place of scRGB, where the surface offers it. DLSS Frame Generation takes no fp16 back buffer
+/// (nvforever `frame_gen.rs`). Read every frame, as [`NVF_HDR_SURFACE`].
+pub static NVF_HDR10_ASKED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// NVForever HDR output: the window's surface is HDR10 now ([`NVF_HDR_SURFACE_ACTIVE`] holds too).
+pub static NVF_HDR10_ACTIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// NVForever HDR output: the window's surface offers HDR10, as last read.
+pub static NVF_HDR10_OFFERED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// NVForever HDR output: the HDR10 surface's format.
+pub const NVF_HDR10_FORMAT: TextureFormat = TextureFormat::Rgb10a2Unorm;
 
 /// NVForever HDR output (#6256): whether a surface offers an HDR output the game can draw, as
 /// the colour spaces it offers `Rgba16Float` in. Only extended linear sRGB (scRGB) counts:
@@ -25,7 +35,7 @@ pub static NVF_HDR_SURFACE_DECIDED: core::sync::atomic::AtomicBool = core::sync:
 /// offered [documented: wgpu-core 30.0.1 `device/surface_config.rs`
 /// `resolve_auto_color_space`], and plain sRGB clips values above 1.0, so an fp16 format alone
 /// is no HDR. A surface that offers fp16 only in PQ (`Bt2100Pq`) or another colour space stays
-/// SDR: the game has no PQ encode (docs/design/hdr-output.md "Linux").
+/// SDR (docs/design/hdr-output.md "Linux"); PQ is drawn in 10 bits only ([`NVF_HDR10_ASKED`]).
 pub fn nvf_hdr_color_space(fp16_color_spaces: wgpu::SurfaceColorSpaces) -> Option<wgpu::SurfaceColorSpace> {
     fp16_color_spaces
         .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
@@ -33,10 +43,13 @@ pub fn nvf_hdr_color_space(fp16_color_spaces: wgpu::SurfaceColorSpaces) -> Optio
 }
 
 /// NVForever HDR output (#6256): the colour space a surface of `format` is configured with:
-/// scRGB, asked for by name, for the fp16 HDR surface; `Auto` (sRGB) for the SDR formats.
-/// Both are tested in nvforever `hdr.rs` (this crate is not a workspace member).
-pub fn nvf_color_space(format: TextureFormat) -> wgpu::SurfaceColorSpace {
-    if format == TextureFormat::Rgba16Float {
+/// scRGB, asked for by name, for the fp16 HDR surface; BT.2100 PQ for the HDR10 one (`hdr10`:
+/// the format alone does not say, as 10 bits can be SDR too); `Auto` (sRGB) for the SDR formats.
+/// Tested in nvforever `hdr.rs` (this crate is not a workspace member).
+pub fn nvf_color_space(format: TextureFormat, hdr10: bool) -> wgpu::SurfaceColorSpace {
+    if hdr10 {
+        wgpu::SurfaceColorSpace::Bt2100Pq
+    } else if format == TextureFormat::Rgba16Float {
         wgpu::SurfaceColorSpace::ExtendedSrgbLinear
     } else {
         wgpu::SurfaceColorSpace::Auto
@@ -54,25 +67,55 @@ pub static NVF_TEST_SDR_SURFACE: core::sync::atomic::AtomicBool = core::sync::at
 /// NVForever HDR output (#9326): the formats a window's surface is given ([`nvf_surface_formats`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NvfSurfaceFormats {
-    /// The format the surface is configured with: fp16 (scRGB), or `sdr`.
+    /// The format the surface is configured with: fp16 (scRGB), HDR10's, or `sdr`.
     pub format: TextureFormat,
+    /// `format` is HDR10's, in BT.2100 PQ.
+    pub hdr10: bool,
     /// The SDR format, kept while HDR is on.
     pub sdr: TextureFormat,
     /// The surface offers an HDR output the game can draw ([`nvf_hdr_color_space`]).
     pub fp16: bool,
 }
 
+/// NVForever HDR output: which HDR surface is asked for ([`NVF_HDR_SURFACE`], [`NVF_HDR10_ASKED`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NvfHdrAsked {
+    #[default]
+    Off,
+    /// scRGB.
+    ScRgb,
+    /// HDR10 where the surface offers it, else scRGB.
+    Hdr10,
+}
+
+impl NvfHdrAsked {
+    /// HDR `on` or not, as HDR10 if `hdr10`.
+    pub fn new(on: bool, hdr10: bool) -> Self {
+        match (on, hdr10) {
+            (false, _) => Self::Off,
+            (true, false) => Self::ScRgb,
+            (true, true) => Self::Hdr10,
+        }
+    }
+
+    pub fn on(self) -> bool {
+        self != Self::Off
+    }
+}
+
 /// NVForever HDR output (#9326): the formats for a surface that offers `offered`, and
-/// `Rgba16Float` in `fp16_color_spaces`, with HDR output `asked` for or not. A surface's offer
+/// `Rgba16Float` in `fp16_color_spaces` and [`NVF_HDR10_FORMAT`] in PQ or not
+/// (`hdr10_offered`), with HDR output `asked` for or not. A surface's offer
 /// is its screen's, so this is asked when the surface is made and again whenever it is
 /// configured again. `sdr_now` (the SDR format in use) stays while it is offered; otherwise an
 /// sRGB format, else the first offered, as upstream picks at the start. `None`: the surface
 /// offers nothing (its capabilities could not be read, e.g. a lost surface).
 /// Tested in nvforever `hdr.rs` (this crate is not a workspace member).
 pub fn nvf_surface_formats(
-    asked: bool,
+    asked: NvfHdrAsked,
     offered: &[TextureFormat],
     fp16_color_spaces: wgpu::SurfaceColorSpaces,
+    hdr10_offered: bool,
     sdr_now: Option<TextureFormat>,
 ) -> Option<NvfSurfaceFormats> {
     let first = *offered.first()?;
@@ -83,17 +126,23 @@ pub fn nvf_surface_formats(
         offered.iter().find(srgb).copied().unwrap_or(first)
     });
     let fp16 = nvf_hdr_color_space(fp16_color_spaces).is_some();
-    let format = if asked && fp16 { TextureFormat::Rgba16Float } else { sdr };
-    Some(NvfSurfaceFormats { format, sdr, fp16 })
+    // Only beside scRGB: a surface without it keeps SDR, as before HDR10 was drawn.
+    let hdr10 = asked == NvfHdrAsked::Hdr10 && fp16 && hdr10_offered;
+    let format = match asked {
+        _ if hdr10 => NVF_HDR10_FORMAT,
+        NvfHdrAsked::ScRgb | NvfHdrAsked::Hdr10 if fp16 => TextureFormat::Rgba16Float,
+        _ => sdr,
+    };
+    Some(NvfSurfaceFormats { format, hdr10, sdr, fp16 })
 }
 
 /// NVForever HDR output (#9326): `configuration` for `format`, with the colour space and the
 /// sRGB view format that go with it. The view format, when it is another than `format`.
-pub fn nvf_set_format(configuration: &mut SurfaceConfiguration, format: TextureFormat) -> Option<TextureFormat> {
+pub fn nvf_set_format(configuration: &mut SurfaceConfiguration, format: TextureFormat, hdr10: bool) -> Option<TextureFormat> {
     let view_format = (!format.is_srgb()).then(|| format.add_srgb_suffix());
     configuration.format = format;
     configuration.view_formats = view_format.into_iter().collect();
-    configuration.color_space = nvf_color_space(format);
+    configuration.color_space = nvf_color_space(format, hdr10);
     view_format
 }
 
@@ -110,6 +159,25 @@ fn nvf_fp16_spaces(caps: &wgpu::SurfaceCapabilities) -> wgpu::SurfaceColorSpaces
         wgpu::SurfaceColorSpaces::SRGB
     } else {
         caps.color_spaces(TextureFormat::Rgba16Float)
+    }
+}
+
+/// NVForever HDR output: whether the surface offers HDR10, kept in [`NVF_HDR10_OFFERED`] too.
+fn nvf_hdr10_offered(caps: &wgpu::SurfaceCapabilities) -> bool {
+    let offered = !NVF_TEST_SDR_SURFACE.load(core::sync::atomic::Ordering::Relaxed)
+        && caps.color_spaces(NVF_HDR10_FORMAT).contains(wgpu::SurfaceColorSpaces::BT2100_PQ);
+    NVF_HDR10_OFFERED.store(offered, core::sync::atomic::Ordering::Relaxed);
+    offered
+}
+
+/// NVForever HDR output: the surface's kind in the log's words.
+fn nvf_hdr_kind(format: TextureFormat, hdr10: bool) -> &'static str {
+    if hdr10 {
+        "HDR10"
+    } else if format == TextureFormat::Rgba16Float {
+        "scRGB"
+    } else {
+        "SDR"
     }
 }
 
@@ -200,8 +268,9 @@ pub struct ExtractedWindow {
     /// On Wayland, windows must present at least once before they are shown.
     /// See <https://wayland.app/protocols/xdg-shell#xdg_surface>
     pub needs_initial_present: bool,
-    /// NVForever HDR output (#9326): HDR output is asked for ([`NVF_HDR_SURFACE`]) this frame.
-    pub nvf_hdr_asked: bool,
+    /// NVForever HDR output (#9326): the HDR output asked for this frame ([`NVF_HDR_SURFACE`],
+    /// [`NVF_HDR10_ASKED`]).
+    pub nvf_hdr_asked: NvfHdrAsked,
     /// NVForever HDR output (#9326): read again what the surface offers this frame: the HDR row
     /// changed, or the window's screen did ([`NVF_SURFACE_RECHECK`]).
     pub nvf_recheck: bool,
@@ -458,7 +527,10 @@ pub fn extract_windows(
     mapper: Extract<Query<&RenderEntity>>,
 ) {
     // NVForever HDR output (#9326): taken once a frame, so every system of the frame sees the same.
-    let nvf_hdr_asked = NVF_HDR_SURFACE.load(core::sync::atomic::Ordering::Relaxed);
+    let nvf_hdr_asked = NvfHdrAsked::new(
+        NVF_HDR_SURFACE.load(core::sync::atomic::Ordering::Relaxed),
+        NVF_HDR10_ASKED.load(core::sync::atomic::Ordering::Relaxed),
+    );
     let nvf_recheck = NVF_SURFACE_RECHECK.swap(false, core::sync::atomic::Ordering::Relaxed);
     for (render_entity, window, handle, is_primary) in windows.iter() {
         if is_primary {
@@ -576,6 +648,8 @@ pub struct SurfaceData {
     /// (as last read: at every reconfigure, #9326).
     nvf_sdr_format: TextureFormat,
     nvf_fp16: bool,
+    /// NVForever HDR output: whether it offers HDR10, as last read.
+    nvf_hdr10: bool,
     texture_view_format: Option<TextureFormat>,
     /// NVForever (2026-11-08): the configuration as [`SharedSurface`] holders see it, and the
     /// lock they take the surface's images under. NVForever (2026-11-09): with whether a holder
@@ -606,15 +680,18 @@ impl SurfaceData {
     /// NVForever HDR output: the HDR row asks for a surface other than the one this has, or what
     /// the surface offers has to be read again (#9326).
     fn nvf_hdr_changed(&self, window: &ExtractedWindow) -> bool {
-        let want = window.nvf_hdr_asked && self.nvf_fp16;
-        window.nvf_recheck || want != (self.configuration.format == TextureFormat::Rgba16Float)
+        let hdr10 = window.nvf_hdr_asked == NvfHdrAsked::Hdr10 && self.nvf_fp16 && self.nvf_hdr10;
+        let scrgb = window.nvf_hdr_asked.on() && self.nvf_fp16 && !hdr10;
+        window.nvf_recheck
+            || hdr10 != (self.configuration.color_space == wgpu::SurfaceColorSpace::Bt2100Pq)
+            || scrgb != (self.configuration.format == TextureFormat::Rgba16Float)
     }
 
     /// NVForever HDR output (#9326): the format for what the surface offers now is another than
     /// the one it is configured with.
-    fn nvf_format_stale(&self, adapter: &RenderAdapter, asked: bool) -> bool {
+    fn nvf_format_stale(&self, adapter: &RenderAdapter, asked: NvfHdrAsked) -> bool {
         let caps = self.surface.get_capabilities(adapter);
-        nvf_surface_formats(asked, &caps.formats, nvf_fp16_spaces(&caps), Some(self.nvf_sdr_format))
+        nvf_surface_formats(asked, &caps.formats, nvf_fp16_spaces(&caps), nvf_hdr10_offered(&caps), Some(self.nvf_sdr_format))
             .is_some_and(|f| f.format != self.configuration.format)
     }
 
@@ -837,20 +914,30 @@ pub fn create_surfaces(
             let present_mode = present_mode(&window, &caps);
             // NVForever HDR output (#6256): fp16 counts only in scRGB (`nvf_hdr_color_space`).
             let nvf_fp16_spaces = nvf_fp16_spaces(&caps);
-            let nvf_hdr = window.nvf_hdr_asked || std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1");
+            let nvf_hdr10_offered = nvf_hdr10_offered(&caps);
+            let nvf_asked = if window.nvf_hdr_asked.on() {
+                window.nvf_hdr_asked
+            } else {
+                NvfHdrAsked::new(
+                    std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1"),
+                    NVF_HDR10_ASKED.load(core::sync::atomic::Ordering::Relaxed),
+                )
+            };
+            let nvf_hdr = nvf_asked.on();
             if nvf_hdr {
                 info!("hdr: surface offers {:?}", caps.format_capabilities);
             }
             // NVForever HDR output (nvforever hdr.rs): with HDR asked for, an fp16 surface in
             // scRGB (extended linear sRGB), asked for by name (`nvf_color_space`, #6256), where it
             // is offered; else the SDR format, which is also kept for a live switch back.
-            let nvf_formats = nvf_surface_formats(nvf_hdr, &caps.formats, nvf_fp16_spaces, None)
+            let nvf_formats = nvf_surface_formats(nvf_asked, &caps.formats, nvf_fp16_spaces, nvf_hdr10_offered, None)
                 .expect("No supported formats for surface");
             let format = nvf_formats.format;
-            let nvf_active = format == TextureFormat::Rgba16Float;
+            let nvf_active = nvf_formats.hdr10 || format == TextureFormat::Rgba16Float;
+            NVF_HDR10_ACTIVE.store(nvf_formats.hdr10, core::sync::atomic::Ordering::Relaxed);
             NVF_HDR_SURFACE_ACTIVE.store(nvf_active, core::sync::atomic::Ordering::Relaxed);
             if nvf_active {
-                bevy_log::info!("hdr: window surface Rgba16Float (scRGB)");
+                bevy_log::info!("hdr: window surface {format:?} ({})", nvf_hdr_kind(format, nvf_formats.hdr10));
             } else if nvf_hdr {
                 nvf_warn_no_hdr(nvf_fp16_spaces);
             }
@@ -885,7 +972,7 @@ pub fn create_surfaces(
                     Some(format) => vec![format],
                     None => vec![],
                 },
-                color_space: nvf_color_space(format),
+                color_space: nvf_color_space(format, nvf_formats.hdr10),
             };
 
             render_device.configure_surface(&surface, &configuration);
@@ -907,6 +994,7 @@ pub fn create_surfaces(
                 texture_view_format,
                 nvf_sdr_format: nvf_formats.sdr,
                 nvf_fp16: nvf_formats.fp16,
+                nvf_hdr10: nvf_hdr10_offered,
             });
             continue;
         };
@@ -926,13 +1014,15 @@ pub fn create_surfaces(
             // else an SDR format. A surface that offers nothing keeps what it has.
             let caps = data.surface.get_capabilities(&render_adapter);
             let nvf_fp16_spaces = nvf_fp16_spaces(&caps);
-            let nvf_formats = nvf_surface_formats(window.nvf_hdr_asked, &caps.formats, nvf_fp16_spaces, Some(data.nvf_sdr_format));
+            let nvf_hdr10_offered = nvf_hdr10_offered(&caps);
+            let nvf_formats = nvf_surface_formats(window.nvf_hdr_asked, &caps.formats, nvf_fp16_spaces, nvf_hdr10_offered, Some(data.nvf_sdr_format));
             if let Some(formats) = nvf_formats {
+                data.nvf_hdr10 = nvf_hdr10_offered;
                 data.nvf_sdr_format = formats.sdr;
                 data.nvf_fp16 = formats.fp16;
             }
-            let nvf_new_format = nvf_formats.map(|f| f.format).filter(|f| *f != data.configuration.format);
-            if window.nvf_hdr_asked && nvf_formats.is_some_and(|f| !f.fp16) && (window.nvf_recheck || nvf_new_format.is_some()) {
+            let nvf_new_format = nvf_formats.filter(|f| f.format != data.configuration.format || f.hdr10 != (data.configuration.color_space == wgpu::SurfaceColorSpace::Bt2100Pq));
+            if window.nvf_hdr_asked.on() && nvf_formats.is_some_and(|f| !f.fp16) && (window.nvf_recheck || nvf_new_format.is_some()) {
                 nvf_warn_no_hdr(nvf_fp16_spaces);
             }
             // Asked again only because of the HDR row or the screen, and the format stays.
@@ -958,11 +1048,12 @@ pub fn create_surfaces(
             }
             // NVForever HDR output: the HDR row changed, or the window's screen (#9326): the
             // surface takes fp16 scRGB or its SDR format, with no restart (nvforever hdr.rs).
-            if let Some(format) = nvf_new_format {
-                let hdr = format == TextureFormat::Rgba16Float;
-                data.texture_view_format = nvf_set_format(&mut data.configuration, format);
+            if let Some(NvfSurfaceFormats { format, hdr10, .. }) = nvf_new_format {
+                let hdr = hdr10 || format == TextureFormat::Rgba16Float;
+                data.texture_view_format = nvf_set_format(&mut data.configuration, format, hdr10);
+                NVF_HDR10_ACTIVE.store(hdr10, core::sync::atomic::Ordering::Relaxed);
                 NVF_HDR_SURFACE_ACTIVE.store(hdr, core::sync::atomic::Ordering::Relaxed);
-                bevy_log::info!("hdr: window surface now {format:?} in colour space {:?} ({})", data.configuration.color_space, if hdr { "scRGB" } else { "SDR" });
+                bevy_log::info!("hdr: window surface now {format:?} in colour space {:?} ({})", data.configuration.color_space, nvf_hdr_kind(format, hdr10));
             }
             // NVForever (2026-11-08): not while a thread holding the surface takes or presents.
             let mut shared = data.shared.configuration.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

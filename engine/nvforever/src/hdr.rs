@@ -35,6 +35,8 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// Peak brightness in nits (the row's slider); 0 takes the screen's own (`AUTO_PEAK`).
 static PEAK_NITS: AtomicU32 = AtomicU32::new(0);
+/// Paper white in nits as set ([`paper_shown`] is what is drawn).
+static PAPER_NITS: AtomicU32 = AtomicU32::new(200);
 /// The HDR screen's peak as Windows reports it, read at start; 0 when none reported.
 static AUTO_PEAK: AtomicU32 = AtomicU32::new(0);
 /// The HDR row's choice that opens the calibration.
@@ -123,6 +125,17 @@ fn log_window_system(windows: Query<&bevy::window::RawHandleWrapper, With<bevy::
     info!("window: the game window is {what}");
 }
 
+/// The HDR window's kind now, in words.
+fn kind() -> &'static str {
+    if bevy::render::view::window::NVF_HDR10_ACTIVE.load(Relaxed) { "HDR10" } else { "scRGB" }
+}
+
+/// While DLSS Frame Generation is loaded the HDR window is HDR10, which it takes, in place of
+/// scRGB, which it does not (`frame_gen.rs` `dlss_unavailable_reason`).
+fn ask_hdr10() {
+    bevy::render::view::window::NVF_HDR10_ASKED.store(crate::dlss::frame_generation_loaded(), Relaxed);
+}
+
 /// The corner message that says what the screen shows, each time it changes after the start:
 /// HDR with its peak and paper white, SDR, or HDR asked for on a screen that offers none.
 fn announce(mut last: Local<Option<(bool, bool)>>, messages: Option<ResMut<nvf_play::corner_messages::CornerMessages>>, windows: Query<&bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>) {
@@ -133,7 +146,8 @@ fn announce(mut last: Local<Option<(bool, bool)>>, messages: Option<ResMut<nvf_p
     let first = last.is_none();
     *last = Some(now);
     let text = match now {
-        (_, true) => format!("HDR on: scRGB, peak {} nits, paper white {} nits", peak_nits(), paper_nits()),
+        (_, true) => format!("HDR on: {}, peak {} nits, paper white {} nits", kind(), peak_nits(), paper_shown())
+            + &over_the_screen().map(|n| format!(". The screen reports a peak of {n} nits: Calibrate... can lower it")).unwrap_or_default(),
         (true, false) => no_hdr_text(windows.single().map(WindowSystem::of).unwrap_or(if cfg!(windows) { WindowSystem::Windows } else { WindowSystem::Other })).to_string(),
         (false, false) => "HDR off: SDR output".to_string(),
     };
@@ -149,19 +163,37 @@ fn announce(mut last: Local<Option<(bool, bool)>>, messages: Option<ResMut<nvf_p
 /// The calibration's ranges, nits: brightness (paper white) and peak [design].
 pub(crate) const PAPER_MIN: u32 = 80;
 pub(crate) const PAPER_MAX: u32 = 400;
-pub(crate) const PEAK_MIN: u32 = 400;
+/// Low enough for a screen that takes HDR but is no brighter than an SDR one [observed: one
+/// reported a peak of 192 nits, 2026-12-13].
+pub(crate) const PEAK_MIN: u32 = 100;
 pub(crate) const PEAK_MAX: u32 = 4000;
 
-/// Paper white in nits: how bright the picture's white and, with it, the HUD look.
+/// Paper white in nits as set: how bright the picture's white and, with it, the HUD look.
 pub(crate) fn paper_nits() -> u32 {
-    bevy::core_pipeline::upscaling::NVF_HDR_PAPER_WHITE_NITS.load(Relaxed)
+    PAPER_NITS.load(Relaxed)
+}
+/// Paper white as drawn: as set, but never over the peak, where the screen would clip the
+/// picture's own whites.
+fn paper_shown() -> u32 {
+    paper_nits().min(peak_nits()).max(PAPER_MIN)
+}
+/// Paper white given to the window blit: again after the setting or the peak changed.
+fn apply_paper() {
+    let nits = paper_shown();
+    bevy::core_pipeline::upscaling::NVF_HDR_PAPER_WHITE_NITS.store(nits, Relaxed);
+    bevy::core_pipeline::upscaling::NVF_HDR_HUD_NITS.store(nits, Relaxed);
+}
+/// The screen's reported peak, when the calibration's is well over it: the picture's
+/// highlights, or its whites too, may clip.
+fn over_the_screen() -> Option<u32> {
+    let screen = AUTO_PEAK.load(Relaxed);
+    (screen > 0 && peak_nits() > screen + screen / 4).then_some(screen)
 }
 /// Brightness (paper white), the HUD's white with it: one value, as most games' HDR
 /// calibration has [design: PR #3348 review, fewer rows].
 pub(crate) fn set_paper_nits(nits: u32) {
-    let nits = nits.clamp(PAPER_MIN, PAPER_MAX);
-    bevy::core_pipeline::upscaling::NVF_HDR_PAPER_WHITE_NITS.store(nits, Relaxed);
-    bevy::core_pipeline::upscaling::NVF_HDR_HUD_NITS.store(nits, Relaxed);
+    PAPER_NITS.store(nits.clamp(PAPER_MIN, PAPER_MAX), Relaxed);
+    apply_paper();
 }
 /// The peak in nits now: the calibration's, else the screen's, else [`FALLBACK_PEAK`].
 pub(crate) fn peak_nits() -> u32 {
@@ -180,6 +212,7 @@ pub(crate) fn peak_setting() -> u32 {
 /// The calibration's peak in nits; 0 takes the screen's own again.
 pub(crate) fn set_peak_nits(nits: u32) {
     PEAK_NITS.store(if nits == 0 { 0 } else { nits.clamp(PEAK_MIN, PEAK_MAX) }, Relaxed);
+    apply_paper();
 }
 
 /// The HDR row as the INI keeps it: `On` or `Off`, then the calibration (`peak=` 0 for the
@@ -285,6 +318,7 @@ fn follow_monitor(
             info!("hdr: the window's screen {name} reports no HDR peak; Auto uses {FALLBACK_PEAK} nits");
         }
     }
+    apply_paper();
     *last = Some(name);
 }
 
@@ -328,7 +362,7 @@ fn mark_started(mut frames: Local<u32>) {
     *frames += 1;
     if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) || !on() || *frames >= 300 {
         *frames = u32::MAX;
-        info!("hdr: output {}", if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) { "on (scRGB)" } else if on() { "asked for, but the screen's surface has no fp16 scRGB" } else { "off" });
+        info!("hdr: output {}", if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) { if kind() == "HDR10" { "on (HDR10)" } else { "on (scRGB)" } } else if on() { "asked for, but the screen's surface has no fp16 scRGB" } else { "off" });
     }
 }
 
@@ -339,7 +373,7 @@ impl Plugin for HdrPlugin {
         use nvf_play::settings::{add_choice_list, set_choice_action, ChoiceList, Setting};
         if let Ok(v) = std::env::var("NVF_HDR_PAPER_WHITE") {
             if let Ok(n) = v.trim().parse::<u32>() {
-                bevy::core_pipeline::upscaling::NVF_HDR_PAPER_WHITE_NITS.store(n.clamp(80, 1000), Relaxed);
+                PAPER_NITS.store(n.clamp(80, 1000), Relaxed);
             }
         }
         if let Some(n) = std::env::var("NVF_HDR_PEAK").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
@@ -357,6 +391,7 @@ impl Plugin for HdrPlugin {
                 _ => info!("hdr: no HDR screen reports its peak; Auto uses {FALLBACK_PEAK} nits"),
             }
         }
+        apply_paper();
         // One row [design: PR #3348 review, "a lot of settings"]: Off, On, and Calibrate...,
         // which opens the two calibration pictures (hdr_calibrate.rs) and keeps nothing itself.
         // Gamma 2.2, highlight colour, expansion and light source gain keep their defaults;
@@ -396,7 +431,7 @@ impl Plugin for HdrPlugin {
         if std::env::var("NVF_HDR").is_ok_and(|v| v.trim() == "1") {
             bevy::render::view::window::NVF_HDR_SURFACE.store(true, Relaxed);
         }
-        app.add_systems(Update, (mark_started, follow_monitor, announce, log_window_system, sdr_surface_aid));
+        app.add_systems(Update, (ask_hdr10, mark_started, follow_monitor, announce, log_window_system, sdr_surface_aid));
         crate::hdr_calibrate::add(app);
         bevy::asset::embedded_asset!(app, "hdr_expand.wesl");
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
@@ -472,7 +507,7 @@ pub(crate) fn hdr_expand(view: ViewQuery<(&ViewTarget, &bevy::render::camera::Ex
     // The pass works in units of the HUD's white (the blit's scale): the picture's white is
     // `scene` of them and its peak `ratio`.
     let hud = bevy::core_pipeline::upscaling::nvf_hdr_paper_white().max(80) as f32;
-    let scene = paper_nits().clamp(80, 1000) as f32 / hud;
+    let scene = paper_shown() as f32 / hud;
     let ratio = (peak_nits() as f32 / hud).max(scene);
     let params = [
         ratio,
@@ -538,9 +573,11 @@ mod tests {
     #[test]
     fn the_hdr_surface_asks_for_scrgb_by_name() {
         use bevy::render::view::window::nvf_color_space;
-        assert_eq!(nvf_color_space(TextureFormat::Rgba16Float), wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
-        assert_eq!(nvf_color_space(TextureFormat::Bgra8UnormSrgb), wgpu::SurfaceColorSpace::Auto);
-        assert_eq!(nvf_color_space(TextureFormat::Rgba8UnormSrgb), wgpu::SurfaceColorSpace::Auto);
+        assert_eq!(nvf_color_space(TextureFormat::Rgba16Float, false), wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
+        assert_eq!(nvf_color_space(TextureFormat::Bgra8UnormSrgb, false), wgpu::SurfaceColorSpace::Auto);
+        assert_eq!(nvf_color_space(TextureFormat::Rgba8UnormSrgb, false), wgpu::SurfaceColorSpace::Auto);
+        assert_eq!(nvf_color_space(TextureFormat::Rgb10a2Unorm, true), wgpu::SurfaceColorSpace::Bt2100Pq);
+        assert_eq!(nvf_color_space(TextureFormat::Rgb10a2Unorm, false), wgpu::SurfaceColorSpace::Auto, "10 bits alone are no HDR10");
     }
 
     /// What a window's surface offers on a screen with HDR on, and on one without (the lists of
@@ -578,10 +615,10 @@ mod tests {
         /// Configured again on `screen` with the HDR row at `asked`; the format it has then,
         /// which the screen must offer.
         fn configure(&mut self, asked: bool, screen: (Vec<TextureFormat>, wgpu::SurfaceColorSpaces)) -> TextureFormat {
-            use bevy::render::view::window::{nvf_set_format, nvf_surface_formats};
-            let formats = nvf_surface_formats(asked, &screen.0, screen.1, self.sdr).expect("the screen offers formats");
+            use bevy::render::view::window::{nvf_set_format, nvf_surface_formats, NvfHdrAsked};
+            let formats = nvf_surface_formats(NvfHdrAsked::new(asked, false), &screen.0, screen.1, true, self.sdr).expect("the screen offers formats");
             self.sdr = Some(formats.sdr);
-            nvf_set_format(&mut self.configuration, formats.format);
+            nvf_set_format(&mut self.configuration, formats.format, formats.hdr10);
             assert!(screen.0.contains(&self.configuration.format), "{:?} is not offered: Surface::configure fails", self.configuration.format);
             self.configuration.format
         }
@@ -633,17 +670,33 @@ mod tests {
     /// format before the first offered. fp16 without scRGB is no HDR; no formats, no choice.
     #[test]
     fn the_sdr_format_is_one_the_screen_offers() {
-        use bevy::render::view::window::nvf_surface_formats as formats;
+        use bevy::render::view::window::{nvf_surface_formats as formats, NvfHdrAsked};
         use wgpu::SurfaceColorSpaces as Set;
         use TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba16Float, Rgba8UnormSrgb};
-        let sdr = |offered: &[TextureFormat], now| formats(false, offered, Set::empty(), now).map(|f| f.sdr);
+        let sdr = |offered: &[TextureFormat], now| formats(NvfHdrAsked::Off, offered, Set::empty(), false, now).map(|f| f.sdr);
         assert_eq!(sdr(&SDR_SCREEN, Some(Rgba8UnormSrgb)), Some(Rgba8UnormSrgb));
         assert_eq!(sdr(&[Bgra8Unorm, Bgra8UnormSrgb], Some(Rgba8UnormSrgb)), Some(Bgra8UnormSrgb));
         assert_eq!(sdr(&[Bgra8Unorm], Some(Rgba8UnormSrgb)), Some(Bgra8Unorm));
         assert_eq!(sdr(&[], Some(Rgba8UnormSrgb)), None);
-        let no_scrgb = formats(true, &hdr_screen().0, Set::SRGB, None).unwrap();
+        let no_scrgb = formats(NvfHdrAsked::ScRgb, &hdr_screen().0, Set::SRGB, false, None).unwrap();
         assert_eq!((no_scrgb.format, no_scrgb.fp16), (Bgra8UnormSrgb, false));
         assert_ne!(no_scrgb.format, Rgba16Float);
+    }
+
+    /// HDR10 (DLSS Frame Generation loaded) is taken where the surface offers it, else scRGB; an
+    /// SDR screen stays SDR, and HDR off is SDR whatever is asked for with it.
+    #[test]
+    fn hdr10_only_where_offered_and_asked_for() {
+        use bevy::render::view::window::{nvf_surface_formats, NvfHdrAsked};
+        let made = |on, hdr10, screen: (Vec<TextureFormat>, wgpu::SurfaceColorSpaces), offered| {
+            let f = nvf_surface_formats(NvfHdrAsked::new(on, hdr10), &screen.0, screen.1, offered, None).unwrap();
+            (f.format, f.hdr10)
+        };
+        assert_eq!(made(true, true, hdr_screen(), true), (TextureFormat::Rgb10a2Unorm, true));
+        assert_eq!(made(true, true, hdr_screen(), false), (TextureFormat::Rgba16Float, false));
+        assert_eq!(made(true, false, hdr_screen(), true), (TextureFormat::Rgba16Float, false));
+        assert_eq!(made(true, true, sdr_screen(), false), (TextureFormat::Bgra8UnormSrgb, false));
+        assert_eq!(made(false, true, hdr_screen(), true), (TextureFormat::Bgra8UnormSrgb, false));
     }
 
     #[test]
@@ -751,12 +804,33 @@ mod tests {
         assert_eq!(peak_nits(), FALLBACK_PEAK);
         AUTO_PEAK.store(616, Relaxed);
         assert_eq!(peak_nits(), 616);
-        set_peak_nits(100);
+        set_peak_nits(50);
         assert_eq!(peak_nits(), PEAK_MIN);
         set_peak_nits(9000);
         assert_eq!(peak_nits(), PEAK_MAX);
         set_peak_nits(0);
         AUTO_PEAK.store(0, Relaxed);
+    }
+
+    /// A dim HDR screen: paper white is drawn at its peak at most, the setting kept; a
+    /// calibrated peak far over the reported one is said.
+    #[test]
+    fn paper_white_never_over_the_peak() {
+        let _lock = test_lock();
+        let hud = || bevy::core_pipeline::upscaling::NVF_HDR_HUD_NITS.load(Relaxed);
+        AUTO_PEAK.store(192, Relaxed);
+        set_peak_nits(0);
+        set_paper_nits(240);
+        assert_eq!((paper_nits(), paper_shown(), hud()), (240, 192, 192));
+        assert_eq!(over_the_screen(), None);
+        set_peak_nits(750);
+        assert_eq!((paper_shown(), hud()), (240, 240), "the calibration's peak wins over the report");
+        assert_eq!(over_the_screen(), Some(192));
+        set_peak_nits(200);
+        assert_eq!((peak_nits(), hud(), over_the_screen()), (200, 200, None));
+        AUTO_PEAK.store(0, Relaxed);
+        set_peak_nits(0);
+        set_paper_nits(200);
     }
 
     #[test]

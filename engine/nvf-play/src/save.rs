@@ -1186,6 +1186,7 @@ fn prepare_save_shot(
         source_space: ResolvedCompositingSpace::space(resolved_space),
         hdr: false,
         hdr_gamma22: false,
+        hdr10: false,
     };
     let pipeline_id = pipelines.specialize(&pipeline_cache, &blit, key);
     if pipeline_cache.get_render_pipeline(pipeline_id).is_none() {

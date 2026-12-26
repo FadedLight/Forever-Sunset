@@ -139,6 +139,7 @@ fn prepare_msaa_writeback_pipelines(
             let key = BlitPipelineKey {
                 hdr: false,
                 hdr_gamma22: false,
+                hdr10: false,
                 target_format: view_target.main_texture_format(),
                 samples: msaa.samples(),
                 blend_state: None,

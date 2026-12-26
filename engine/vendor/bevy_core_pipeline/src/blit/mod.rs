@@ -123,6 +123,8 @@ pub struct BlitPipelineKey {
     pub hdr: bool,
     /// NVForever HDR output: decode the 0..1 range with gamma 2.2 before the scale.
     pub hdr_gamma22: bool,
+    /// NVForever HDR output: the window is HDR10: BT.2020 and PQ after the scale.
+    pub hdr10: bool,
 }
 
 impl SpecializedRenderPipeline for BlitPipeline {
@@ -139,6 +141,9 @@ impl SpecializedRenderPipeline for BlitPipeline {
             shader_defs.push("NVF_HDR_PAPER_WHITE".into());
             if key.hdr_gamma22 {
                 shader_defs.push("NVF_HDR_GAMMA22".into());
+            }
+            if key.hdr10 {
+                shader_defs.push("NVF_HDR10".into());
             }
         }
 

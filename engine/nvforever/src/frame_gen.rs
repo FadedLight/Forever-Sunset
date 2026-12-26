@@ -237,21 +237,24 @@ pub fn dlss_unavailable_reason(world: &World) -> Option<&'static str> {
         Some(why)
     } else if let Some(why) = dlssg_upscaler_reason(world) {
         Some(why)
-    } else if crate::hdr::on() {
-        // HDR output makes the window an FP16 scRGB image, while the HUD-less copy and UI colour
-        // DLSS-G is tagged with are sRGB-encoded 8-bit for an SDR back buffer (`dlss/frame_gen.rs`
-        // `ENCODED_FORMAT`, which also notes DLSS-G does not take FP16 for them [documented:
-        // `ProgrammingGuideDLSS_G.md` §5.1, §11.0]): the colour spaces cannot match. In the one
-        // run seen with HDR on it ran with status eOk and the mode on, in front, yet presented
-        // one frame per real frame [observed: RTX 4060 Ti, driver 621.47, 2026-12-12, "430 real
-        // frames, 430 presented"; that HDR is the cause is a hypothesis]. Off with the reason
-        // until an HDR path is written, rather than on and doing nothing.
-        Some("Not with HDR")
+    } else if scrgb_only() {
+        // DLSS-G takes no FP16 scRGB back buffer; with HDR it wants 10 bits in HDR10
+        // [documented: `ProgrammingGuideDLSS_G.md` §11.0]. While it is loaded the window is
+        // HDR10 (`hdr.rs` `ask_hdr10`), where the screen's surface offers that. With scRGB it ran
+        // with status eOk yet presented one frame per real frame [observed: RTX 4060 Ti, driver
+        // 621.47, 2026-12-12, "430 real frames, 430 presented"].
+        Some("Needs HDR10")
     } else if world.resource::<crate::frame_pace::FramePace>().sync == crate::frame_pace::DisplaySync::Vsync {
         Some("Needs vsync off")
     } else {
         None
     }
+}
+
+/// The window is HDR and its surface offers scRGB but no HDR10.
+fn scrgb_only() -> bool {
+    use bevy::render::view::window::{NVF_HDR10_OFFERED, NVF_HDR_SURFACE_ACTIVE};
+    crate::hdr::on() && NVF_HDR_SURFACE_ACTIVE.load(Ordering::Relaxed) && !NVF_HDR10_OFFERED.load(Ordering::Relaxed)
 }
 
 /// Why DLSS-G cannot work with what draws the world now: it takes an upscaler's depth and motion.
@@ -1161,6 +1164,8 @@ pub(crate) struct WindowHdr {
     /// The HUD's white in nits over scRGB's 80.
     pub scale: f32,
     pub gamma22: bool,
+    /// The window is HDR10: BT.2020's primaries and the PQ curve after the scale.
+    pub hdr10: bool,
 }
 
 impl WindowHdr {
@@ -1168,16 +1173,17 @@ impl WindowHdr {
     /// same rule as the vendored `upscaling` module's pipeline key).
     pub(crate) fn of(format: wgpu::TextureFormat) -> Option<Self> {
         let nits = bevy::core_pipeline::upscaling::nvf_hdr_paper_white();
-        (nits > 0 && format == wgpu::TextureFormat::Rgba16Float).then(|| WindowHdr {
+        bevy::core_pipeline::upscaling::nvf_hdr_window_format(format).then(|| WindowHdr {
             scale: nits as f32 / 80.0,
             gamma22: bevy::core_pipeline::upscaling::NVF_HDR_GAMMA22.load(Ordering::Relaxed),
+            hdr10: format == bevy::render::view::window::NVF_HDR10_FORMAT,
         })
     }
 
-    /// The blit's fragment shader: a plain copy, or Bevy's HDR window blit.
-    fn shader(hdr: Option<Self>) -> String {
-        let Some(hdr) = hdr else { return BLIT.to_string() };
-        let gamma = if hdr.gamma22 {
+    /// `fn window_encode`: the frame's linear colour as the window's image holds it, what the
+    /// vendored `blit.wesl` does.
+    pub(crate) fn encode_wgsl(self) -> String {
+        let gamma = if self.gamma22 {
             "    let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
     let enc = select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
     color = select(color, pow(enc, vec3<f32>(2.2)), color <= vec3<f32>(1.0));
@@ -1185,12 +1191,31 @@ impl WindowHdr {
         } else {
             ""
         };
-        BLIT.replace(
+        let hdr10 = if self.hdr10 { HDR10_WGSL } else { "" };
+        format!("fn window_encode(frame: vec3<f32>) -> vec3<f32> {{\n    var color = frame;\n{gamma}    color = color * {:?};\n{hdr10}    return color;\n}}\n", self.scale)
+    }
+
+    /// The blit's fragment shader: a plain copy, or Bevy's HDR window blit.
+    fn shader(hdr: Option<Self>) -> String {
+        let Some(hdr) = hdr else { return BLIT.to_string() };
+        let body = BLIT.replace(
             "    return vec4<f32>(textureSample(source, nearest, in.uv).rgb, 1.0);",
-            &format!("    var color = textureSample(source, nearest, in.uv).rgb;\n{gamma}    return vec4<f32>(color * {:?}, 1.0);", hdr.scale),
-        )
+            "    return vec4<f32>(window_encode(textureSample(source, nearest, in.uv).rgb), 1.0);",
+        );
+        format!("{}{body}", hdr.encode_wgsl())
     }
 }
+
+/// scRGB light (1.0 is 80 nits) to HDR10: BT.709 to BT.2020 [documented: ITU-R BT.2087-0], then
+/// the PQ curve over 10,000 nits [documented: SMPTE ST 2084]. The same as `blit.wesl`'s.
+const HDR10_WGSL: &str = "    let wide = max(vec3<f32>(
+        dot(color, vec3<f32>(0.6274039, 0.3292830, 0.0433131)),
+        dot(color, vec3<f32>(0.0690973, 0.9195404, 0.0113623)),
+        dot(color, vec3<f32>(0.0163914, 0.0880133, 0.8955953)),
+    ), vec3<f32>(0.0));
+    let y = pow(min(wide * 0.008, vec3<f32>(1.0)), vec3<f32>(0.1593017578125));
+    color = pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3<f32>(78.84375));
+";
 
 const BLIT: &str = "
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -1515,11 +1540,13 @@ mod tests {
         let plain = WindowHdr::shader(None);
         assert_eq!(plain, BLIT);
         for gamma22 in [true, false] {
-            let hdr = WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22 }));
+            let hdr = WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22, hdr10: false }));
             assert!(hdr.contains("color * 2.5"), "{hdr}");
             assert_eq!(hdr.contains("pow(enc, vec3<f32>(2.2))"), gamma22, "{hdr}");
         }
-        for source in [plain, WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true })), WindowHdr::shader(Some(WindowHdr { scale: 1.0, gamma22: false }))] {
+        let hdr10 = WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true, hdr10: true }));
+        assert!(hdr10.contains("78.84375") && !WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true, hdr10: false })).contains("78.84375"));
+        for source in [plain, hdr10, WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true, hdr10: false })), WindowHdr::shader(Some(WindowHdr { scale: 1.0, gamma22: false, hdr10: false }))] {
             let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         }

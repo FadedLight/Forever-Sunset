@@ -11,10 +11,9 @@
 //!   back (gamma 1/2.2, or sRGB's curve with gamma 2.2 off), so the shot looks as the game
 //!   does on an SDR screen. Light above the picture's white (the HDR highlights) is clipped
 //!   to white, as an SDR screen shows it; negative scRGB values to black.
-//! - `Rgb10a2Unorm` (10-bit output): every window surface but fp16 is configured in sRGB
-//!   (`nvf_color_space` gives `Auto`), so the 10-bit values are taken as sRGB-encoded and
-//!   rounded to 8 bits [hypothesis: the engine asks for no HDR10 surface today; a PQ one
-//!   would need its own curve].
+//! - `Rgb10a2Unorm`: on an HDR10 window ([`HdrScale::hdr10`]) the blit's PQ curve and BT.2020
+//!   primaries are undone first, then as the scRGB values above; else the values are
+//!   sRGB-encoded (`nvf_color_space` gives `Auto`) and rounded to 8 bits.
 
 use bevy::render::render_resource::TextureFormat;
 use std::sync::atomic::Ordering::Relaxed;
@@ -27,19 +26,21 @@ pub struct HdrScale {
     pub scale: f32,
     /// The blit decoded 0..1 with gamma 2.2 (else the values are linear sRGB).
     pub gamma22: bool,
+    /// The window is HDR10: its 10-bit values are PQ in BT.2020's primaries.
+    pub hdr10: bool,
 }
 
 impl HdrScale {
-    /// The blit's scale now (`nvf_hdr_paper_white` is 0 while the window is not fp16 scRGB).
+    /// The blit's scale now (`nvf_hdr_paper_white` is 0 while the window is not HDR).
     pub fn now() -> Self {
         let nits = bevy::core_pipeline::upscaling::nvf_hdr_paper_white().max(80);
-        Self { scale: nits as f32 / 80.0, gamma22: bevy::core_pipeline::upscaling::NVF_HDR_GAMMA22.load(Relaxed) }
+        Self { scale: nits as f32 / 80.0, gamma22: bevy::core_pipeline::upscaling::NVF_HDR_GAMMA22.load(Relaxed), hdr10: bevy::render::view::window::NVF_HDR10_ACTIVE.load(Relaxed) }
     }
 }
 
 impl Default for HdrScale {
     fn default() -> Self {
-        Self { scale: 1.0, gamma22: true }
+        Self { scale: 1.0, gamma22: true, hdr10: false }
     }
 }
 
@@ -62,6 +63,13 @@ pub fn rgb8(data: &[u8], w: u32, h: u32, format: TextureFormat, hdr: HdrScale) -
         // [documented: the WebGPU spec's rgb10a2unorm, wgpu's TextureFormat::Rgb10a2Unorm]
         // one little-endian 32-bit word a pixel: red in bits 0-9, green 10-19, blue 20-29,
         // alpha 30-31.
+        TextureFormat::Rgb10a2Unorm if hdr.hdr10 => {
+            let inv = 1.0 / hdr.scale.max(f32::MIN_POSITIVE);
+            out.extend(data.as_chunks::<4>().0.iter().flat_map(|p| {
+                let v = u32::from_le_bytes(*p);
+                hdr10_to_scrgb([0, 10, 20].map(|s| ((v >> s) & 0x3FF) as f32 / 1023.0)).map(|c| encode(c * inv, hdr.gamma22))
+            }));
+        }
         TextureFormat::Rgb10a2Unorm => out.extend(data.as_chunks::<4>().0.iter().flat_map(|p| {
             let v = u32::from_le_bytes(*p);
             [0, 10, 20].map(|s| ten_to_eight((v >> s) & 0x3FF))
@@ -75,6 +83,20 @@ pub fn rgb8(data: &[u8], w: u32, h: u32, format: TextureFormat, hdr: HdrScale) -
         _ => unreachable!(),
     }
     Ok(out)
+}
+
+/// An HDR10 pixel as scRGB light (1.0 is 80 nits): the PQ curve undone [documented: SMPTE
+/// ST 2084], then BT.2020's primaries to BT.709's [documented: ITU-R BT.2407-0].
+fn hdr10_to_scrgb(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb.map(|e| {
+        let p = e.clamp(0.0, 1.0).powf(1.0 / 78.843_75);
+        ((p - 0.835_937_5).max(0.0) / (18.851_563 - 18.6875 * p)).powf(1.0 / 0.159_301_76) * 125.0
+    });
+    [
+        1.660_491 * r - 0.587_641_1 * g - 0.072_849_9 * b,
+        -0.124_550_5 * r + 1.132_899_9 * g - 0.008_349_4 * b,
+        -0.018_150_8 * r - 0.100_578_9 * g + 1.118_729_7 * b,
+    ]
 }
 
 /// A 10-bit unorm value rounded to 8 bits.
@@ -174,7 +196,7 @@ mod tests {
     /// blit writes them; the shot is the SDR picture again.
     #[test]
     fn scrgb_undoes_the_blit() {
-        let s = HdrScale { scale: 2.5, gamma22: true };
+        let s = HdrScale { scale: 2.5, gamma22: true, hdr10: false };
         // What the blit makes of an sRGB-encoded value `e` (0..1): e^2.2 x scale.
         let blit = |e: f32| e.powf(2.2) * 2.5;
         let px = fp16(&[[blit(1.0), blit(0.5), 0.0, 1.0], [6.0, -0.3, blit(0.2), 1.0]]);
@@ -188,13 +210,36 @@ mod tests {
     /// Paper white at 80 nits with gamma 2.2 off: linear sRGB at 1.0 per white, sRGB's curve.
     #[test]
     fn scrgb_with_srgb_curve() {
-        let s = HdrScale { scale: 1.0, gamma22: false };
+        let s = HdrScale { scale: 1.0, gamma22: false, hdr10: false };
         let px = fp16(&[[1.0, 0.214, 0.002, 1.0]]);
         let rgb = rgb8(&px, 1, 1, TextureFormat::Rgba16Float, s).unwrap();
         // sRGB's curve: 0.214 → about 0.5; 0.002 is on the linear part, x 12.92.
         assert_eq!(rgb[0], 255);
         assert!(rgb[1].abs_diff(128) <= 1, "{rgb:?}");
         assert!(rgb[2].abs_diff(7) <= 1, "{rgb:?}");
+    }
+
+    /// An HDR10 window's pixels as the blit writes them (`blit.wesl`, `NVF_HDR10`) give the SDR
+    /// picture back, and white at 100 nits is where ST 2084 puts it (0.508).
+    #[test]
+    fn hdr10_undoes_the_blit() {
+        let s = HdrScale { scale: 2.5, gamma22: true, hdr10: true };
+        let pq = |v: f32| {
+            let y = (v.max(0.0) * 0.008).min(1.0).powf(0.159_301_76);
+            ((0.835_937_5 + 18.851_563 * y) / (1.0 + 18.6875 * y)).powf(78.843_75)
+        };
+        assert!((pq(1.25) - 0.508).abs() < 0.001, "{}", pq(1.25));
+        let blit = |rgb: [f32; 3]| {
+            let c = rgb.map(|e| e.powf(2.2) * 2.5);
+            let row = |m: [f32; 3]| (pq(c[0] * m[0] + c[1] * m[1] + c[2] * m[2]) * 1023.0).round() as u32;
+            let (r, g, b) = (row([0.627_403_9, 0.329_283, 0.043_313_1]), row([0.069_097_3, 0.919_540_4, 0.011_362_3]), row([0.016_391_4, 0.088_013_3, 0.895_595_3]));
+            (r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes()
+        };
+        let px: Vec<u8> = [blit([1.0, 1.0, 1.0]), blit([0.5, 0.5, 0.5]), blit([0.8, 0.3, 0.2]), blit([0.0, 0.0, 0.0])].concat();
+        let rgb = rgb8(&px, 4, 1, TextureFormat::Rgb10a2Unorm, s).unwrap();
+        for (got, want) in rgb.iter().zip([255, 255, 255, 128, 128, 128, 204, 77, 51, 0, 0, 0]) {
+            assert!(got.abs_diff(want) <= 2, "{rgb:?}");
+        }
     }
 
     #[test]
