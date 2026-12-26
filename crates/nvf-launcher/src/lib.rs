@@ -27,6 +27,8 @@ mod gpu;
 #[cfg(feature = "desktop")]
 mod wine;
 #[cfg(feature = "desktop")]
+mod front;
+#[cfg(feature = "desktop")]
 mod home_folder;
 #[cfg(feature = "desktop")]
 mod intro;

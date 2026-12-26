@@ -89,6 +89,29 @@ pub fn down() {
     }
 }
 
+/// The focus from the old run (process `pid`) to the cover, while the old run still has it, so
+/// it never falls to another program between the two: Windows gives a program the foreground
+/// while it is the foreground program's own child or allowed by it, and not once that has gone
+/// [documented: Microsoft Learn, "SetForegroundWindow function", Remarks]. The new run ended up
+/// drawn in front without the focus, and the keys went to the launcher [observed: 2026-12-26, a
+/// save loaded with the launcher in full screen]. With another program in front nothing is
+/// taken. Whether this run has the focus after it.
+pub fn take_focus(pid: u32) -> bool {
+    let h = COVER.load(Ordering::Relaxed);
+    h != 0 && imp::take_focus(h, |front| front == pid)
+}
+
+/// The old run lets the new one (process `pid`) take the foreground, for [`take_focus`]. Refused,
+/// harmlessly, when the old run is not in front.
+pub fn allow_focus(pid: u32) {
+    imp::allow_focus(pid);
+}
+
+/// The focus from the cover to `window`, this run's own; nothing when this run has not got it.
+pub fn pass_focus(window: isize) {
+    imp::take_focus(window, |front| front == std::process::id());
+}
+
 /// Whether `window` (this run's) has a picture in it: what Windows holds of its inside,
 /// read even under the cover, is not all black. Frames counted were not enough: the window's
 /// first picture reached the screen up to 0.8 s after it showed, black where the cover had
@@ -467,6 +490,42 @@ mod imp {
         }
     }
 
+    pub fn allow_focus(pid: u32) {
+        // SAFETY: names a process only.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid) };
+    }
+
+    /// The longest wait for the foreground to arrive [engineering choice].
+    const FOCUS_WAIT: Duration = Duration::from_millis(100);
+
+    /// `window` (this run's) to the foreground if `from` says so of the process that has it.
+    /// Whether this run has it then.
+    pub fn take_focus(window: isize, from: impl Fn(u32) -> bool) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        let front = || {
+            let mut pid = 0;
+            // SAFETY: `pid` outlives the call; without a foreground window it stays 0.
+            let w = unsafe { GetForegroundWindow() };
+            if !w.is_null() {
+                // SAFETY: as above.
+                unsafe { GetWindowThreadProcessId(w, &mut pid) };
+            }
+            (w as isize, pid)
+        };
+        let (at, pid) = front();
+        if at != window && from(pid) {
+            // SAFETY: this run's own window; the call fails harmlessly when Windows refuses.
+            unsafe { SetForegroundWindow(window as HWND) };
+            // Between the two no window has the foreground, for 0.05 ms [observed: a trial with
+            // real windows], as the old run's or the cover's thread hears of it.
+            let end = std::time::Instant::now() + FOCUS_WAIT;
+            while front().0 == 0 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        front().1 == std::process::id()
+    }
+
     pub fn raise(window: isize) {
         // SAFETY: this run's own window, moved in the stack only, never activated.
         unsafe {
@@ -481,6 +540,10 @@ mod imp {
         Err("not made on this system".into())
     }
     pub fn close(_h: isize) {}
+    pub fn allow_focus(_pid: u32) {}
+    pub fn take_focus(_window: isize, _from: impl Fn(u32) -> bool) -> bool {
+        false
+    }
     pub fn raise(_window: isize) {}
     pub fn raise_hard(_window: isize) {}
     pub fn in_front(_cover: isize, _window: isize) -> bool {
@@ -488,5 +551,94 @@ mod imp {
     }
     pub fn drawn(_window: isize) -> bool {
         true
+    }
+}
+
+/// The focus across the change of program, with real windows and processes: this test program is
+/// the new run, a copy of it the old one. It shows windows for some seconds, so it runs only by
+/// hand (`-- --ignored the_focus_goes_from_the_old_run`).
+#[cfg(all(test, windows))]
+mod focus_tests {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow, WS_POPUP, WS_VISIBLE};
+
+    const OLD: &str = "NVF_COVER_TEST_OLD";
+    const NEW: &str = "NVF_COVER_TEST_NEW";
+    const TEST: &str = "handoff::cover::focus_tests::the_focus_goes_from_the_old_run_to_the_cover_to_the_new_window";
+
+    /// A plain window ("STATIC", a class every program has) in front, if Windows allows it.
+    fn window(w: i32) -> isize {
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let (class, title) = (wide("STATIC"), wide("NVForever test window"));
+        // SAFETY: the strings outlive the call.
+        unsafe { CreateWindowExW(0, class.as_ptr(), title.as_ptr(), WS_POPUP | WS_VISIBLE, 40, 40, w, 600, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null()) as isize }
+    }
+
+    fn front() -> u32 {
+        let mut pid = 0;
+        // SAFETY: `pid` outlives the call; no window leaves it 0.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+        pid
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < end, "not within 5 s: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn copy(role: &str, value: &str) -> std::process::Child {
+        Command::new(std::env::current_exe().unwrap()).args([TEST, "--exact", "--ignored", "--nocapture"]).env_remove(OLD).env(role, value).spawn().unwrap()
+    }
+
+    #[test]
+    #[ignore = "shows windows for some seconds"]
+    fn the_focus_goes_from_the_old_run_to_the_cover_to_the_new_window() {
+        let me = std::process::id();
+        if std::env::var_os(OLD).is_some() {
+            // The old run: in front, starts the new one and ends a moment after its cover is up.
+            let mine = window(900);
+            // SAFETY: this program's own window.
+            unsafe { SetForegroundWindow(mine as _) };
+            until("the old run in front", || front() == me);
+            let new = copy(NEW, &me.to_string());
+            super::allow_focus(new.id());
+            until("the cover has the focus", || front() == new.id());
+            std::process::exit(0);
+        }
+        if let Some(old) = std::env::var(NEW).ok().and_then(|p| p.parse::<u32>().ok()) {
+            println!("cover: {:?}", super::up_over(old, None));
+            assert!(super::take_focus(old), "the cover takes the focus");
+            // The old run ends; the GPU device and the first frames take a while.
+            std::thread::sleep(Duration::from_secs(2));
+            assert_eq!(front(), me, "still with this run after the old one ended");
+            let mine = window(900);
+            super::raise(mine);
+            super::pass_focus(mine);
+            // SAFETY: only asks.
+            assert_eq!(unsafe { GetForegroundWindow() } as isize, mine, "the game's own window has it");
+            super::down();
+            std::thread::sleep(Duration::from_millis(500));
+            // SAFETY: only asks.
+            assert_eq!(unsafe { GetForegroundWindow() } as isize, mine, "and keeps it when the cover goes");
+            std::fs::write(std::env::temp_dir().join("nvf-cover-focus-test.ok"), b"").unwrap();
+            return;
+        }
+        // The launcher's part: in front first, so its child may be.
+        let said = std::env::temp_dir().join("nvf-cover-focus-test.ok");
+        let _ = std::fs::remove_file(&said);
+        let launcher = window(1200);
+        // SAFETY: this program's own window.
+        unsafe { SetForegroundWindow(launcher as _) };
+        until("the test in front to begin with", || front() == me);
+        let mut old = copy(OLD, "1");
+        super::allow_focus(old.id());
+        assert!(old.wait().unwrap().success(), "the old run");
+        until("the new run says it kept the focus", || said.exists());
+        let _ = std::fs::remove_file(&said);
     }
 }

@@ -39,6 +39,9 @@ const BLADES: [&str; 7] = ["PLAY", "SETTINGS", "MODLIST", "MODS", "EXTRAS", "THE
 const COLUMNS: usize = 4;
 const NEWS: &str = "News";
 const BENCH: &str = "Benchmark results";
+/// The test rooms and the free camera. Not beside Play: a stray press on a controller started
+/// the free camera there, which looks like a frozen game [observed: 2026-12-26].
+const SCENES: &str = "Test scenes";
 
 /// Markdown made plain enough to read as it is.
 fn plain(s: &str) -> String {
@@ -94,7 +97,7 @@ enum Act {
     Url(String),
     Folder,
     GameFolder,
-    /// Opens a list inside Extras: [`NEWS`] or [`BENCH`].
+    /// Opens a list inside Extras: [`NEWS`], [`BENCH`] or [`SCENES`].
     OpenList(&'static str),
     Read(String, String),
     Desktop(Page),
@@ -255,11 +258,6 @@ impl App {
                 v.push(item("Main menu", "load or start a game", Act::Start(Start::MainMenu)));
                 v.push(item("New game", "straight into the opening", Act::Start(Start::NewGame)));
                 v.push(item("Co-op", "the main menu: then host or join", Act::Coop));
-                if let Some(s) = &self.newest {
-                    v.push(item("Test room (modded)", "your newest save, then the church if your mods have it", Act::Start(Start::TestRoom(s.path.clone()))));
-                    v.push(item("Test room (New Vegas)", "your newest save, then New Vegas's own room", Act::Start(Start::VegasRoom(s.path.clone()))));
-                }
-                v.push(item("Explorer", "free camera", Act::Start(Start::Explorer)));
                 v
             }
             "SETTINGS" => match &self.dash.tab {
@@ -315,6 +313,19 @@ impl App {
                 let now = std::time::SystemTime::now();
                 self.bench_results.iter().flatten().map(|(f, text)| item(f.suite.name(), crate::bench::age(now, f.when), Act::Read(f.suite.name().to_string(), plain(text)))).collect()
             }
+            "EXTRAS" if self.dash.tab.as_deref() == Some(SCENES) => {
+                let mut v = Vec::new();
+                if running {
+                    v.push(item("Running…", "the game is open", Act::Nothing));
+                    return v;
+                }
+                if let Some(s) = &self.newest {
+                    v.push(item("Test room (modded)", "your newest save, then the church if your mods have it", Act::Start(Start::TestRoom(s.path.clone()))));
+                    v.push(item("Test room (New Vegas)", "your newest save, then New Vegas's own room", Act::Start(Start::VegasRoom(s.path.clone()))));
+                }
+                v.push(item("Explorer", "a free camera, no player: W A S D and the right mouse button", Act::Start(Start::Explorer)));
+                v
+            }
             "EXTRAS" => {
                 let mut v = vec![item("Benchmark", "run the benchmark scenes", Act::Benchmark), item("NVForever folder", "settings, saves, logs", Act::Folder), item("Website", news::SITE, Act::Url(news::SITE.to_string())), item("GitHub", REPO, Act::Url(REPO.to_string()))];
                 if let Some(l) = &self.latest {
@@ -322,6 +333,7 @@ impl App {
                 }
                 v.push(item(NEWS, format!("{} posts", self.news.len()), Act::OpenList(NEWS)));
                 v.push(item(BENCH, "the newest runs", Act::OpenList(BENCH)));
+                v.push(item(SCENES, "test rooms and the free camera", Act::OpenList(SCENES)));
                 v.push(item("Game folder", "open it", Act::GameFolder));
                 v.push(item("Folders and programs", "the desktop Game folder page", Act::Desktop(Page::Game)));
                 v

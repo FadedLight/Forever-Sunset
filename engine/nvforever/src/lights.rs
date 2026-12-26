@@ -586,6 +586,23 @@ pub struct SessionLight {
     base_intensity: f32,
     /// Last visual preset `point_lights` multiplier written to `PointLight`/`SpotLight`.
     preset_scale: f32,
+    /// A bare fill light a script hung in the air ([`SessionLight::fills_only`]).
+    fill: bool,
+}
+
+impl SessionLight {
+    /// Whether this is a light a script created from a base without a model: nothing is
+    /// drawn where it stands, so it tints what is around it and is no lamp whose glow the
+    /// air could show (`crate::medium_air_local`). [observed: Megaton Lighting Overhaul's
+    /// script places 116 such lights in Megaton; each drew a ball of light in mid-air]
+    pub(crate) fn fills_only(&self) -> bool {
+        self.fill
+    }
+}
+
+/// [`SessionLight::fills_only`] of reference `r`, its base's model as given.
+fn is_fill(r: u32, model: Option<&str>) -> bool {
+    model.is_none() && fnv_sim::FormId(r).is_dynamic()
 }
 
 #[cfg(test)]
@@ -609,6 +626,7 @@ impl SessionLight {
             seen: None,
             base_intensity: lumens(1.0, crate::sky::light_unit()),
             preset_scale: 1.0,
+            fill: false,
         }
     }
 }
@@ -982,6 +1000,7 @@ pub fn spawn_light(
         seen: None,
         base_intensity: 0.0,
         preset_scale: 1.0,
+        fill: is_fill(placed.form_id, model),
     };
     let values = light_values(l, &instance);
     let shown = values.shown;
@@ -1055,6 +1074,13 @@ pub struct SpawnedLight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bare_lights_made_by_a_script_are_fill_lights() {
+        assert!(is_fill(0xFF00_0012, None));
+        assert!(!is_fill(0xFF00_0012, Some("clutter\\lamp.nif")), "a lamp a script placed is a lamp");
+        assert!(!is_fill(0x000B_1234, None), "a plugin's light stands beside its lamp");
+    }
 
     #[test]
     fn model_dimmer_modulates_point_and_spot_intensity() {

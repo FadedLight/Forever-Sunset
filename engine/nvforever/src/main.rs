@@ -3782,7 +3782,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.init_resource::<handoff::Handoff>().add_systems(Update, (handoff::leave, handoff::reveal.after(world::loading_gate), handoff::hold_restore.after(handoff::reveal)));
             handoff::add_end_now(&mut app);
             // A load's new run lowers the old window's cover (handoff/cover.rs).
-            app.add_systems(Last, handoff::lower_cover);
+            app.add_systems(Last, (handoff::lower_cover, handoff::log_focus));
         }
         if let Some(why) = load_failed {
             app.insert_resource(handoff::LoadFailed(why)).add_systems(Update, handoff::tell_load_failed);

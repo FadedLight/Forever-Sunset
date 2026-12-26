@@ -648,6 +648,8 @@ pub struct App {
     exe_in_game_folder: bool,
     /// The game started with Play, watched off the window's thread (src/watch.rs, #6520).
     child: Option<crate::watch::Watch>,
+    /// The window title last asked for (`ui`).
+    title_shown: String,
     // The Benchmark page (#5085, src/bench.rs).
     /// A press of Run while its runs go; `None` when no benchmark runs.
     bench: Option<BenchPress>,
@@ -1296,6 +1298,7 @@ impl App {
             exe: None,
             exe_in_game_folder: false,
             child: None,
+            title_shown: String::new(),
             bench: None,
             bench_mine: false,
             bench_preset: crate::bench::Preset::Vanilla,
@@ -1949,6 +1952,12 @@ impl App {
         if self.bench.is_some() {
             return;
         }
+        // Never a second game beside a running one: two of them fill the graphics memory
+        // [observed: 2026-12-26, a press that reached the launcher after a save was loaded].
+        if self.child.is_some() && self.running() {
+            self.message = Some(("The game is running already.".into(), true));
+            return;
+        }
         // Finishing an install writes the lists and plugins.txt: the game does not start between.
         if self.install_running() {
             self.message = Some(("An install is running. Play when it ends.".into(), true));
@@ -1988,7 +1997,7 @@ impl App {
         let repaint = ctx.clone();
         // Code Mods work beside an MO2 profile too (they live in NVForever's own home).
         let extra = [extra, self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default()].concat();
-        let started = launch::spawn(&exe, &start, &extra, &layers).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
+        let started = launch::spawn(&exe, &start, &extra, &layers).inspect(|c| crate::front::hand_over(c.id(), &exe)).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
         match started {
             Ok(w) => {
                 self.child = Some(w);
@@ -2375,7 +2384,13 @@ impl eframe::App for App {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
             _ => crate::fork::NAME.into(),
         };
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // Only a new title: egui draws again after every window command, so one sent each frame
+        // kept the launcher drawing for ever, a whole processor core behind the game (#6520's
+        // sleep below never came).
+        if self.title_shown != title {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title_shown = title;
+        }
         let ctx = &ui.ctx().clone();
         if std::mem::take(&mut self.full_at_start) {
             self.set_full(ctx, true);

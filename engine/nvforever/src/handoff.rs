@@ -768,6 +768,7 @@ pub fn leave(
             #[cfg(not(target_os = "android"))]
             match started {
                 Ok(child) => {
+                    cover::allow_focus(child.id());
                     info!("load: handing over to a new run with {}", r.as_ref().map_or("--menu".to_string(), |r| format!("--load {}", r.path.display())));
                     let settings = winit.clone();
                     *winit = WinitSettings { focused_mode: UpdateMode::reactive_low_power(WAIT_TICK), unfocused_mode: UpdateMode::reactive_low_power(WAIT_TICK) };
@@ -1141,7 +1142,11 @@ pub fn before_gpu(file: &Path, old: Option<OldWindow>) {
             }
             opened => {
                 // The old window's picture goes up first, so its going is never seen (`cover`).
-                let covered = cover::up_over(pid, old);
+                let covered = cover::up_over(pid, old).map(|at| {
+                    // ... and takes the focus with it, before the old run gives it up.
+                    let focus = if cover::take_focus(pid) { "with the focus" } else { "without the focus: another program has it" };
+                    format!("{at}; {focus}")
+                });
                 let started = Instant::now();
                 let handle = opened.ok();
                 let mut still_going = handle.is_some();
@@ -1261,6 +1266,17 @@ const COVER_FRAMES_UNDER: u32 = 3;
 /// [engineering choice: a window that never seems drawn never holds the cover for good].
 const COVER_MAX_SECS: f64 = 3.0;
 
+/// Logs when the game's window gets or loses the focus and whether it is minimized then, so a
+/// report says whether the keys reached the game: `window: the focus is lost (minimized)`.
+pub fn log_focus(mut events: MessageReader<bevy::window::WindowFocused>, windows: Query<(), With<PrimaryWindow>>, mut had: Local<Option<bool>>, _main_thread: NonSendMarker) {
+    let Some(e) = events.read().filter(|e| windows.contains(e.window)).last() else { return };
+    if had.replace(e.focused) == Some(e.focused) {
+        return;
+    }
+    let minimized = WINIT_WINDOWS.with_borrow(|ws| ws.get_window(e.window).and_then(|w| w.is_minimized())) == Some(true);
+    info!("window: the focus is {}{}", if e.focused { "here" } else { "lost" }, if minimized { " (minimized)" } else { "" });
+}
+
 /// The new run's side: the cover over the change of program ([`cover`]) goes once this
 /// run's window shows, has drawn its own screen for [`COVER_FRAMES_UNDER`] frames, has a
 /// picture in it ([`cover::drawn`]) and is in front ([`cover::in_front`]); at most
@@ -1279,10 +1295,11 @@ pub fn lower_cover(windows: Query<(&Window, &bevy::window::RawHandleWrapper), Wi
         wgpu::rwh::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
         _ => None,
     };
-    if since.is_none() {
-        if let Some(mine) = mine {
+    if let Some(mine) = mine {
+        if since.is_none() {
             cover::raise(mine);
         }
+        cover::pass_focus(mine);
     }
     let (frames, at) = since.get_or_insert((0, Instant::now()));
     *frames += 1;

@@ -14,6 +14,7 @@
 //! tonemapping.
 
 use crate::fly::FlyCam;
+use crate::lights::SessionLight;
 use crate::medium_air::AirGrid;
 use crate::medium_air_demand::{AirStrengthSetting, AirWanted};
 use crate::medium_air_grid::{AirCamera, AirGpuUniform, AirState, AirViewGpu, AIR_FORMAT, AIR_USAGES};
@@ -371,11 +372,11 @@ pub(crate) fn collect_air_local_lights(
     time: Option<Res<Time>>,
     cams: Query<(&GlobalTransform, Option<&AirCamera>), With<FlyCam>>,
     points: Query<
-        (&GlobalTransform, &PointLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>),
+        (&GlobalTransform, &PointLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>, Option<&SessionLight>),
         Without<crate::flashlight::PlayerFlashlight>,
     >,
     spots: Query<
-        (&GlobalTransform, &SpotLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>),
+        (&GlobalTransform, &SpotLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>, Option<&SessionLight>),
         Without<crate::flashlight::PlayerFlashlight>,
     >,
     mut wind_drift: Local<HazeDrift>,
@@ -402,16 +403,18 @@ pub(crate) fn collect_air_local_lights(
 
     let current = slots.as_deref().map_or(Slot::A, |s| s.current);
     let mut candidates: Vec<Candidate> = Vec::with_capacity(64);
-    for (tf, light, vis, layers) in &points {
-        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers, current) {
+    // A script's bare fill light has no lamp the air could glow around.
+    let lamp = |placed: Option<&SessionLight>| !placed.is_some_and(SessionLight::fills_only);
+    for (tf, light, vis, layers, placed) in &points {
+        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers, current) || !lamp(placed) {
             continue;
         }
         if let Some(c) = consider_light((cam_pos, cam_fwd), tf.translation(), light.color, light.intensity, light.range, None, light_unit, indoors) {
             candidates.push(c);
         }
     }
-    for (tf, light, vis, layers) in &spots {
-        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers, current) {
+    for (tf, light, vis, layers, placed) in &spots {
+        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers, current) || !lamp(placed) {
             continue;
         }
         let dir = tf.forward().as_vec3();

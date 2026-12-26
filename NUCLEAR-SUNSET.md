@@ -634,6 +634,9 @@ notes); **built** = compiles and its unit tests pass, not yet seen in a run.
 | 27 | Area queue support | — | `nvforever/src/lod.rs` log line | used by the queue tools |
 | 28 | Terrain seam lines | landscape layers multiplied by texture alpha (NS DXT5 textures carry other data there) | `nvforever/src/terrain.wesl`, `nvf-assets/src/nif_surface_bindings.wesl` | top-down screenshots (**verified**) |
 | 33, 35, 38 | Nuclear Sunset's NVR look (bloom, sharpening, volumetric fog, Cinema) | NVR's D3D9 shaders cannot run here | own code reading NVR's settings: `nvr_look.rs`, `height_fog.rs/.wesl`, `cinema.rs/.wesl`, `graphics.rs`, `post.rs` | log lines and screenshots; see notes 33/35/38 |
+| — | Balls of light in the air in Megaton at night | Megaton Lighting Overhaul's script places 116 lights without a lamp; Volumetric light drew a glow around each | such lights still light the walls and get no glow in the air (`lights.rs`, `medium_air_local.rs`) | count matches a play log; the picture not looked at yet |
+| — | The launcher stays over the game, uses a processor core, and can start a second game after a save is loaded | nothing handed the screen over; a window title sent every frame; a loaded save goes on in a new process | `nvf-launcher/src/front.rs`, `watch.rs`, `app.rs`, `nvforever/src/handoff.rs`, `handoff/cover.rs` | trials with real windows; not yet with the game |
+| — | A stray controller press in the launcher opens the free camera, which looks like a frozen game | the free camera and the test rooms stood beside Play on the controller screen | moved to Extras, Test scenes: `nvf-launcher/src/app/dash.rs` | launcher tests; not yet with a controller |
 
 ## Building
 
