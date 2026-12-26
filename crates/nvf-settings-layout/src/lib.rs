@@ -210,13 +210,12 @@ pub const SECTIONS: &[Section] = &[
     section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
     section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
     section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
-    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "hdr-output", "renderer", "borderless", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
+    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "borderless", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate", "adaptive-quality"]),
-    section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength", "ambient-light", "ambient-light-strength", "clarity-wide", "clarity-wide-strength", "depth-cues", "depth-cues-strength", "whole-rework-look", "pipboy-native-res"]),
+    section("Display", Some("Anti-Aliasing and Picture"), &["anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength", "ambient-light", "ambient-light-strength", "clarity-wide", "clarity-wide-strength", "depth-cues", "depth-cues-strength", "whole-rework-look", "pipboy-native-res"]),
     // The player's own colour grade (Nuclear Sunset fork; engine post.rs `ColourGrade`), each
     // neutral at its middle [design: Light 2026-12-06].
     section("Display", Some("Colour Grading"), &["colour-saturation", "colour-contrast", "colour-brightness", "colour-warmth"]),
-    section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction"]),
     section("Display", Some("Interface"), &["language", "menu-font", "box-background", "dialogue-subtitles", "general-subtitles", "subtitle-position", "dialogue-goodbye-hint", "UsePipBoy", "quantity-select-short-keys", SETTINGS_VIEW_KEY, "restart-prompt", "sneak-gauges", "caravan-tips", "location-load-screens", "ui-scale", "menu-scale"]),
     // The crosshair's own category (#6663): the switch first, the style right after it;
     // the look's lists, Own opacity with its Opacity right after it; what shows in each
@@ -379,10 +378,15 @@ pub const SECTIONS: &[Section] = &[
         ],
     ),
     section("Graphics", Some("Quality"), &["quality"]),
+    // One place for the renderer, HDR, upscaling, frame generation, latency and ray tracing
+    // (Nuclear Sunset fork) [design: Light 2026-12-25]. The keys are as before, so saved
+    // settings stay; rows that need another card are greyed with their reason, and FSR's,
+    // SGSR's and the bounce light's work without NVIDIA.
+    section("Graphics", Some("NVIDIA, Upscaling and DirectX 12"), &["renderer", "hdr-output", "upscaler", "upscaler-quality", "dlss-model", "fsr-library", "frame-generation", "frame-generation-frames", "latency-reduction", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "rt-character-shadows", "rt-clusters"]),
     // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
     // line) (#2843).
     section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "light-shadows"]),
-    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "cloud-height", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "interior-beams", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "rt-character-shadows", "rt-clusters", "tonemap-preset", "bloom", "bloom-strength", "grade", "glow", "eye-adaptation", "neon-glow"]),
+    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "cloud-height", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "interior-beams", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "tonemap-preset", "bloom", "bloom-strength", "grade", "glow", "eye-adaptation", "neon-glow"]),
     section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
     section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "texture-size", "texture-streaming", "anisotropic", "authored-materials", "authored-reflections", "screen-space-reflections", "screen-space-reflections-reach", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "terrain-parallax-depth", "terrain-parallax-contrast", "mesh-terrain-blend", "texture-size-limit", "gpu-memory", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
     // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only

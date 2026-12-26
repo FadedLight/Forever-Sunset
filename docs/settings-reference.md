@@ -579,26 +579,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Command-line switches: `--size`
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `hdr-output`: HDR output
-
-- On the page: On: the game is drawn for an HDR screen (Windows HDR on). Takes effect at once.
-  Calibrate... sets the screen's peak and the brightness.
-- In full: A choice list: Off, On, Calibrate.... On draws the game in HDR on a screen with Windows
-  HDR on; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
-  Calibrate... opens the calibration pictures for the screen's peak and the brightness.
-- More: docs/design/hdr-output.md
-- Registered in `engine/nvforever/src/hdr.rs`
-
-### `renderer`: Renderer
-
-- On the page: Vulkan: the default, with DLSS, frame generation and low latency. DirectX 12: for
-  Windows Auto HDR; those three are not there yet. Windows only. Takes effect at the next start.
-- In full: A choice list: Vulkan, DirectX 12. DirectX 12 sets `WGPU_BACKEND=dx12` for the next
-  start (a `WGPU_BACKEND` set by hand wins). DX12 compiles shaders with `dxcompiler.dll` beside
-  the program or in the working folder. Greyed on other systems.
-- More: docs/design/dx12-renderer.md
-- Registered in `engine/nvforever/src/renderer_choice.rs`
-
 ### `borderless`: Full screen
 
 - On the page: On: the game fills its monitor without a frame, at the full screen resolution
@@ -715,72 +695,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   benchmark run does not read this row.
 - Registered in `engine/nvforever/src/quality_governor.rs`
 
-## Display › Upscaling and Anti-Aliasing
-
-### `upscaler`: Upscaler
-
-- On the page: SGSR 2, FSR 3.1 and DLSS rebuild the world at display resolution; Bilinear
-  only stretches it, for weak GPUs. DLSS needs an RTX card.
-- In full: Reconstruct the world at display resolution with SGSR 2, FSR 3.1 or NVIDIA DLSS.
-  Off is the default. Upscaling replaces MSAA, FXAA, SMAA and TAA. Menus draw at display
-  resolution. SGSR 2 uses built-in WGSL compute shaders. FSR and DLSS require Vulkan.
-  Unsupported devices keep native rendering. DLSS needs an NVIDIA RTX
-  graphics card and NVIDIA's DLSS files in the dlss folder beside nvforever.exe (NVForever
-  ships none). With the files there when the game starts, every choice takes effect at once;
-  files put there later are found at the next start, so DLSS chosen until then reads DLSS
-  (restart) (loading a save starts the game again). Sharpening controls FSR and SGSR 2 sharpening.
-  Frame generation works with FSR 3.1 and DLSS according to its own requirements. MetalFX, listed
-  last, has Apple's MetalFX Temporal scaler rebuild the picture at FSR's render sizes; it needs
-  macOS and the Metal renderer and is held out of reach with that reason elsewhere. Sharpening then
-  runs as the separate pass it is without an upscaler. Bilinear, for GPUs too weak for the
-  others (integrated graphics), draws the world at the Upscaling mode's size and stretches it
-  to the window with a plain bilinear filter: no motion vectors, jitter or temporal pass, so it
-  runs on every GPU and costs almost nothing itself, but the picture is softer than the
-  others make it. Native AA draws at full size, nothing to stretch. Multisampling and TAA
-  step aside under it; FXAA, SMAA and Sharpening stay. Off is still the default.
-- Command-line switches: `--upscaler` (`off`, `fsr`, `dlss`, `sgsr2`, `bilinear`, `metalfx`), `--upscaler-quality`, `--fsr`
-- More: docs/dlss.md, docs/design/fsr-upscaling.md, docs/design/dlss-upscaling.md, docs/design/sgsr2-upscaling.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `upscaler-quality`: Upscaling mode
-
-- On the page: The share of the screen the world is drawn at; the upscaler rebuilds the
-  rest. Native AA: full size. Quality to Ultra Performance: ever faster.
-- In full: The share of the screen's width and height the world is drawn at; the upscaler
-  rebuilds the rest. Native AA: full resolution, anti-aliasing only (DLSS: DLAA). Quality:
-  the sharpest upscaled look, for 1440p and 4K. Balanced: more speed with little visible
-  loss. Performance: the highest frame rate, for 4K or heavy scenes. Ultra Performance: for
-  very high resolutions only. Takes effect at once. With Upscaler Off there is nothing to
-  set. With Bilinear the steps are FSR's sizes, stretched rather than rebuilt, and Native AA
-  draws at full size.
-- Command-line switches: `--upscaler-quality`, `--upscaler`, `--fsr`
-- More: docs/design/fsr-upscaling.md, docs/design/dlss-upscaling.md, docs/design/sgsr2-upscaling.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `dlss-model`: DLSS model
-
-- On the page: Which DLSS model rebuilds the picture (NVIDIA calls them presets). Default,
-  recommended: NVIDIA picks per mode. Only while DLSS draws.
-- In full: Which of NVIDIA's DLSS models rebuilds the picture (NVIDIA calls them presets).
-  Default (recommended): NVIDIA picks per mode: K for Native AA, Quality and Balanced, M for
-  Performance, L for Ultra Performance. K: transformer model, best detail, costs more. L:
-  sharper and steadier, less ghosting, costs the most. M: close to L in looks, closer to K
-  in speed. J: like K with a little less ghosting and more flicker. Takes effect at once.
-  Only while DLSS draws.
-- Command-line switches: `--dlss-model`
-- More: docs/dlss.md, docs/design/dlss-upscaling.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `fsr-library`: FSR library
-
-- On the page: What FSR upscales with: NVForever's built-in FSR 3.1, or a FidelityFX library
-  in the game's folder (for tools that replace the upscaler).
-- In full: What FSR upscales with: NVForever's built-in FSR 3.1, or a FidelityFX library in
-  the game's folder (amd_fidelityfx_loader_vk.dll or amd_fidelityfx_vk.dll; not part of
-  NVForever), which tools that replace the upscaler use. The choice names the library found;
-  with none there the built-in FSR runs.
-- More: docs/design/fsr-upscaling.md
-- Registered in `engine/nvforever/src/settings.rs`
+## Display › Anti-Aliasing and Picture
 
 ### `anti-aliasing`: Anti-aliasing
 
@@ -992,56 +907,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   reverse) at the same brightness. -100 to +100 in steps of 5, 0 (no change) by default;
   saved as a part of the range (0.5 is 0).
 - More: NUCLEAR-SUNSET.md (Colour grading)
-- Registered in `engine/nvforever/src/settings.rs`
-
-## Display › Frame Generation and Latency
-
-### `frame-generation`: Frame generation
-
-- On the page: Frames made between the real ones: smoother motion, input a little later. FSR
-  3.1 needs FSR 3.1 or DLSS upscaling; DLSS an RTX 40 or newer. Not in the original.
-- In full: Frames made between the real ones, so motion looks smoother; what you do reaches
-  the screen a little later. FSR 3.1: one frame between each two real frames; needs FSR 3.1 or
-  DLSS upscaling (any mode) and vertical sync or variable refresh, and real frames
-  are held to just under half the refresh rate. DLSS: NVIDIA DLSS Frame Generation, one to
-  three frames for each real frame (Generated frames, below); needs an upscaler (FSR 3.1 or
-  DLSS), Display sync Off or Variable refresh, an NVIDIA RTX 40 series or newer graphics
-  card, Windows' hardware-accelerated GPU scheduling and NVIDIA's frame generation files in
-  the dlss folder beside nvforever.exe; frames are generated only while the game's window is in front.
-  Latency reduction turns on with either. The HUD and menus are not generated; menus and
-  loading screens show real frames only. Best from 60 real frames a second. DLSS chosen while
-  the game runs starts at the next start; Off and FSR 3.1 take effect at once. Not in the
-  original.
-- In its place on the page while a DLSS choice waits (#9543): DLSS frame generation starts the
-  next time the game starts; no frames are generated until then.
-- Command-line switches: `--frame-generation`
-- More: docs/design/frame-generation.md, docs/design/dlss-frame-generation.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `frame-generation-frames`: Generated frames
-
-- On the page: How many frames DLSS frame generation makes per real frame: 2x one, 3x two,
-  4x three (3x and 4x on RTX 50 series). Not in the original.
-- In full: How many frames DLSS frame generation makes for each real frame: 2x one, 3x two,
-  4x three. More looks smoother and costs a little more latency and graphics memory; 3x and
-  4x only where the graphics card offers them (RTX 50 series). Takes effect at once. Only
-  with DLSS frame generation. Not in the original.
-- In its place on the page while the frame rate limit divided by the frames shown per real
-  frame is under 60 (#2731), e.g.: 4x at a limit of 144: 36 real frames a second, which can
-  feel choppy. Fewer generated frames, or a limit up to the display's refresh rate, give more.
-- More: docs/design/dlss-frame-generation.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `latency-reduction`: Latency reduction
-
-- On the page: The graphics driver keeps the game from preparing frames ahead (AMD Anti-Lag,
-  NVIDIA low latency), meant to show what you do sooner. Not in the original.
-- In full: The graphics driver keeps the game from preparing frames ahead of the graphics
-  card: AMD Anti-Lag on AMD cards (Windows: Adrenalin 24.9.1 or later; Linux: Mesa 26.3 or
-  later), NVIDIA low latency on NVIDIA cards whose Vulkan driver has it. It is meant to make
-  what you do reach the screen sooner; that has not been measured yet. The log says which of
-  the two this graphics card uses, or why neither. Not in the original.
-- Command-line switches: `--latency-reduction`
 - Registered in `engine/nvforever/src/settings.rs`
 
 ## Display › Interface
@@ -1908,6 +1773,257 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - More: docs/spec-notes/quality-presets.md
 - Registered in `engine/nvforever/src/quality.rs`
 
+## Graphics › NVIDIA, Upscaling and DirectX 12
+
+### `renderer`: Renderer
+
+- On the page: Vulkan: the default, with DLSS, frame generation and low latency. DirectX 12: for
+  Windows Auto HDR; those three are not there yet. Windows only. Takes effect at the next start.
+- In full: A choice list: Vulkan, DirectX 12. DirectX 12 sets `WGPU_BACKEND=dx12` for the next
+  start (a `WGPU_BACKEND` set by hand wins). DX12 compiles shaders with `dxcompiler.dll` beside
+  the program or in the working folder. Greyed on other systems.
+- More: docs/design/dx12-renderer.md
+- Registered in `engine/nvforever/src/renderer_choice.rs`
+
+### `hdr-output`: HDR output
+
+- On the page: On: the game is drawn for an HDR screen (Windows HDR on). Takes effect at once.
+  Calibrate... sets the screen's peak and the brightness.
+- In full: A choice list: Off, On, Calibrate.... On draws the game in HDR on a screen with Windows
+  HDR on; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
+  Calibrate... opens the calibration pictures for the screen's peak and the brightness.
+- More: docs/design/hdr-output.md
+- Registered in `engine/nvforever/src/hdr.rs`
+
+### `upscaler`: Upscaler
+
+- On the page: SGSR 2, FSR 3.1 and DLSS rebuild the world at display resolution; Bilinear
+  only stretches it, for weak GPUs. DLSS needs an RTX card.
+- In full: Reconstruct the world at display resolution with SGSR 2, FSR 3.1 or NVIDIA DLSS.
+  Off is the default. Upscaling replaces MSAA, FXAA, SMAA and TAA. Menus draw at display
+  resolution. SGSR 2 uses built-in WGSL compute shaders. FSR and DLSS require Vulkan.
+  Unsupported devices keep native rendering. DLSS needs an NVIDIA RTX
+  graphics card and NVIDIA's DLSS files in the dlss folder beside nvforever.exe (NVForever
+  ships none). With the files there when the game starts, every choice takes effect at once;
+  files put there later are found at the next start, so DLSS chosen until then reads DLSS
+  (restart) (loading a save starts the game again). Sharpening controls FSR and SGSR 2 sharpening.
+  Frame generation works with FSR 3.1 and DLSS according to its own requirements. MetalFX, listed
+  last, has Apple's MetalFX Temporal scaler rebuild the picture at FSR's render sizes; it needs
+  macOS and the Metal renderer and is held out of reach with that reason elsewhere. Sharpening then
+  runs as the separate pass it is without an upscaler. Bilinear, for GPUs too weak for the
+  others (integrated graphics), draws the world at the Upscaling mode's size and stretches it
+  to the window with a plain bilinear filter: no motion vectors, jitter or temporal pass, so it
+  runs on every GPU and costs almost nothing itself, but the picture is softer than the
+  others make it. Native AA draws at full size, nothing to stretch. Multisampling and TAA
+  step aside under it; FXAA, SMAA and Sharpening stay. Off is still the default.
+- Command-line switches: `--upscaler` (`off`, `fsr`, `dlss`, `sgsr2`, `bilinear`, `metalfx`), `--upscaler-quality`, `--fsr`
+- More: docs/dlss.md, docs/design/fsr-upscaling.md, docs/design/dlss-upscaling.md, docs/design/sgsr2-upscaling.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `upscaler-quality`: Upscaling mode
+
+- On the page: The share of the screen the world is drawn at; the upscaler rebuilds the
+  rest. Native AA: full size. Quality to Ultra Performance: ever faster.
+- In full: The share of the screen's width and height the world is drawn at; the upscaler
+  rebuilds the rest. Native AA: full resolution, anti-aliasing only (DLSS: DLAA). Quality:
+  the sharpest upscaled look, for 1440p and 4K. Balanced: more speed with little visible
+  loss. Performance: the highest frame rate, for 4K or heavy scenes. Ultra Performance: for
+  very high resolutions only. Takes effect at once. With Upscaler Off there is nothing to
+  set. With Bilinear the steps are FSR's sizes, stretched rather than rebuilt, and Native AA
+  draws at full size.
+- Command-line switches: `--upscaler-quality`, `--upscaler`, `--fsr`
+- More: docs/design/fsr-upscaling.md, docs/design/dlss-upscaling.md, docs/design/sgsr2-upscaling.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `dlss-model`: DLSS model
+
+- On the page: Which DLSS model rebuilds the picture (NVIDIA calls them presets). Default,
+  recommended: NVIDIA picks per mode. Only while DLSS draws.
+- In full: Which of NVIDIA's DLSS models rebuilds the picture (NVIDIA calls them presets).
+  Default (recommended): NVIDIA picks per mode: K for Native AA, Quality and Balanced, M for
+  Performance, L for Ultra Performance. K: transformer model, best detail, costs more. L:
+  sharper and steadier, less ghosting, costs the most. M: close to L in looks, closer to K
+  in speed. J: like K with a little less ghosting and more flicker. Takes effect at once.
+  Only while DLSS draws.
+- Command-line switches: `--dlss-model`
+- More: docs/dlss.md, docs/design/dlss-upscaling.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `fsr-library`: FSR library
+
+- On the page: What FSR upscales with: NVForever's built-in FSR 3.1, or a FidelityFX library
+  in the game's folder (for tools that replace the upscaler).
+- In full: What FSR upscales with: NVForever's built-in FSR 3.1, or a FidelityFX library in
+  the game's folder (amd_fidelityfx_loader_vk.dll or amd_fidelityfx_vk.dll; not part of
+  NVForever), which tools that replace the upscaler use. The choice names the library found;
+  with none there the built-in FSR runs.
+- More: docs/design/fsr-upscaling.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `frame-generation`: Frame generation
+
+- On the page: Frames made between the real ones: smoother motion, input a little later. FSR
+  3.1 needs FSR 3.1 or DLSS upscaling; DLSS an RTX 40 or newer. Not in the original.
+- In full: Frames made between the real ones, so motion looks smoother; what you do reaches
+  the screen a little later. FSR 3.1: one frame between each two real frames; needs FSR 3.1 or
+  DLSS upscaling (any mode) and vertical sync or variable refresh, and real frames
+  are held to just under half the refresh rate. DLSS: NVIDIA DLSS Frame Generation, one to
+  three frames for each real frame (Generated frames, below); needs an upscaler (FSR 3.1 or
+  DLSS), Display sync Off or Variable refresh, an NVIDIA RTX 40 series or newer graphics
+  card, Windows' hardware-accelerated GPU scheduling and NVIDIA's frame generation files in
+  the dlss folder beside nvforever.exe; frames are generated only while the game's window is in front.
+  Latency reduction turns on with either. The HUD and menus are not generated; menus and
+  loading screens show real frames only. Best from 60 real frames a second. DLSS chosen while
+  the game runs starts at the next start; Off and FSR 3.1 take effect at once. Not in the
+  original.
+- In its place on the page while a DLSS choice waits (#9543): DLSS frame generation starts the
+  next time the game starts; no frames are generated until then.
+- Command-line switches: `--frame-generation`
+- More: docs/design/frame-generation.md, docs/design/dlss-frame-generation.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `frame-generation-frames`: Generated frames
+
+- On the page: How many frames DLSS frame generation makes per real frame: 2x one, 3x two,
+  4x three (3x and 4x on RTX 50 series). Not in the original.
+- In full: How many frames DLSS frame generation makes for each real frame: 2x one, 3x two,
+  4x three. More looks smoother and costs a little more latency and graphics memory; 3x and
+  4x only where the graphics card offers them (RTX 50 series). Takes effect at once. Only
+  with DLSS frame generation. Not in the original.
+- In its place on the page while the frame rate limit divided by the frames shown per real
+  frame is under 60 (#2731), e.g.: 4x at a limit of 144: 36 real frames a second, which can
+  feel choppy. Fewer generated frames, or a limit up to the display's refresh rate, give more.
+- More: docs/design/dlss-frame-generation.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `latency-reduction`: Latency reduction
+
+- On the page: The graphics driver keeps the game from preparing frames ahead (AMD Anti-Lag,
+  NVIDIA low latency), meant to show what you do sooner. Not in the original.
+- In full: The graphics driver keeps the game from preparing frames ahead of the graphics
+  card: AMD Anti-Lag on AMD cards (Windows: Adrenalin 24.9.1 or later; Linux: Mesa 26.3 or
+  later), NVIDIA low latency on NVIDIA cards whose Vulkan driver has it. It is meant to make
+  what you do reach the screen sooner; that has not been measured yet. The log says which of
+  the two this graphics card uses, or why neither. Not in the original.
+- Command-line switches: `--latency-reduction`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `rt-bounce-light`: Ray-traced bounce light
+
+- On the page: On: light bounces around rooms; outdoors only with its own row on (not with
+  Physical lighting yet). Needs ray tracing. Takes effect at the next start.
+- In full: Lamp and Pip-Boy light bounce around rooms. Indoors, each room's bounce light is
+  solved on the GPU by ray tracing under its loading screen (the screen waits for it up to 1.5
+  s, else the visit keeps the stock light), and a lamp switched, moved or recoloured, or the
+  Pip-Boy light, lights the room again in play. Outdoors, with Bounce light outdoors on, a
+  grid around the camera measures how much of the sky each spot sees and takes the sky's light
+  away where it is hidden (alleys, porches, under roofs); not under Physical lighting yet.
+  Needs a GPU and driver with ray queries (on one without them the four rows say so from the
+  first start, #8342); short of a limit, the run
+  keeps the stock light and the row says the reason for the rest of the run (nothing is saved
+  of it): while on it can still be turned off, and once off it is greyed, so it cannot be
+  turned on again on that GPU (the same for the other three rows). On AMD integrated graphics
+  under Windows the four rows say `Off on this graphics driver (known crash)` from the first
+  start (#8069); their note, in place of the row's own, names `rt-ignore-known-crash=1`, a
+  `[Settings]` key of the file alone (no row), which admits that adapter anyway at the
+  player's own risk (the game may crash). The launcher cannot tell an integrated AMD card from
+  a discrete one, so on its settings page the four rows carry a line naming that rule and the
+  key where it may apply: a Windows build not under Wine or Proton, the key not on, and the card
+  the game will use AMD's (the one chosen on the GPU row, or under Auto every listed card AMD's);
+  the rows are not greyed, and the line also shows for a discrete AMD card that is the only one
+  (#8367, `nvf_settings_layout::known_crash`). Under Physical lighting it acts with Reflections on
+  authored materials on or off, and leaves a pack's reflections as they are; with them on, in
+  a view with the reflection cube a NIF surface that is not an authored material gets no
+  indirect light under Physical lighting, hence no bounce either. Read at the start. Off by
+  default and in every preset; the original has no bounce light.
+- Command-line switches: `--graphics-only` (`rt-bounce-light`)
+- More: docs/design/rtgi-entry.md, docs/design/rtgi-live.md, docs/design/rtgi-volume.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-bounce-light-outdoors`: Bounce light outdoors
+
+- On the page: On: alleys, porches and spots under roofs get less of the sky's light. Not
+  with Physical lighting yet. Takes effect at the next start.
+- In full: The exterior part of Ray-traced bounce light, opt-in: off by default and in every
+  preset, and turning Ray-traced bounce light on leaves it off until it is turned on here
+  (owner decision 2026-12-11 on #4992); off, the bounce light acts indoors only. Greyed while
+  Ray-traced bounce light is off, while Physical lighting is on (its light loop keeps the sky's own light
+  outdoors, so the grid is not run there), and with the reason when the device refused it, or
+  refused Ray-traced bounce light, in this run (while off: an On row can still be turned off);
+  on a device with no ray queries, from the first start. Read at the start.
+- Command-line switches: `--graphics-only` (`rt-bounce-light-outdoors` turns it on, with
+  `rt-bounce-light`; the older `no-rt-bounce-light-outdoors` is still taken and changes nothing)
+- More: docs/design/rtgi-volume.md "The exterior window"
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-bounce-look`: Bounce light look
+
+- On the page: Softer and Pronounced deepen the shade under ledges; with Physical lighting
+  they make the bounce stronger instead. Takes effect at the next start.
+- In full: Faithful (the default) is the bounce light as first tuned and keeps each room's
+  balance. Softer and Pronounced let sheltered surfaces lose more of the cell's ambient light,
+  keep the bounced light's
+  hue, and add short ray-traced contact shadows under overhangs (the counter's lip, shelves),
+  traced at half resolution; Pronounced traces five rays where Softer traces three, and
+  makes the Pip-Boy light's bounce 40% stronger. The contact rays use the same traced scene
+  as Ray-traced lamp shadows, which they build without casting lamp shadows unless that row
+  is on too. Under Physical lighting the look sets how strong the bounce light is and nothing
+  else: Faithful adds the single bounce as solved, Softer twice it (about what further
+  bounces would add in rooms of middling colour), Pronounced four times it; no contact
+  shadows, and the Pip-Boy light's bounce scales with the rest. Greyed while Ray-traced
+  bounce light is off. Read at the start.
+- A list kept in the INI by name (`Faithful`, `Softer`, `Pronounced`).
+- Command-line switches: `--graphics-only` (`rt-bounce-look-softer`,
+  `rt-bounce-look-pronounced`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-lamp-shadows`: Ray-traced lamp shadows (experimental)
+
+- On the page: On: up to four lamps in view cast sharp shadows indoors, traced on the GPU.
+  Actors cast them only with the row below. Takes effect at the next start. Not in the
+  original.
+- In full: The four lamps that light the view most each trace a hard shadow ray a pixel at
+  half resolution, against the room with its doors and moved objects where they are now;
+  ALCS draws no maps for those lamps. Actors cast these shadows only with
+  Ray-traced character shadows. Needs
+  Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
+  off, while Physical lighting is on (it does not act there yet), and with the reason when
+  the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
+  can still be turned off); on a device with no ray queries, from the first start. Read at
+  the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-character-shadows`: Ray-traced character shadows (experimental)
+
+- On the page: On: people and creatures cast the ray-traced lamp shadows too. Costs graphics
+  time with many of them near a lamp. Takes effect at the next start. Not in the original.
+- In full: The people and creatures within reach of the lamps that Ray-traced lamp shadows
+  traces are posed again on the GPU each frame they move and block those lamps' rays, the
+  player's own body included; hair and other cut-out parts block light as if they were solid,
+  see-through parts not at all. At most 200,000 triangles of them, the nearest first. Needs
+  Ray-traced lamp shadows and what that row needs, and is greyed as it is. Read at the start.
+  Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-character-shadows`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-clusters`: Ray tracing clusters, NVIDIA (experimental)
+
+- On the page: On: NVIDIA's newer way of ray tracing moving things, for the shadows of the row above. Same picture, less graphics time. Takes effect at the next start. Not in the original.
+- In full: The people and creatures of Ray-traced character shadows are cut into clusters of 64
+  triangles and built through the Vulkan extension `VK_NV_cluster_acceleration_structure`, the
+  released form of what Microsoft previews for DirectX 12. Measured alone on an RTX 4060 Ti:
+  200,000 moving triangles in 0.25 ms instead of 0.60 ms, 8,000 in 0.10 ms instead of 0.22 ms.
+  Needs Ray-traced character shadows and what that row needs, and an NVIDIA GPU whose driver
+  has the extension; greyed otherwise. Whatever cannot be built this way is built the usual
+  way. Read at the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-clusters`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
 ## Graphics › Shadows
 
 ### `sun-shadows`: Sun shadows
@@ -2283,122 +2399,6 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   bounces. Switches at once. Off by default and in every preset.
 - Command-line switches: `--graphics-only`
 - More: docs/design/graphics-enhanced.md §3.27
-
-### `rt-bounce-light`: Ray-traced bounce light
-
-- On the page: On: light bounces around rooms; outdoors only with its own row on (not with
-  Physical lighting yet). Needs ray tracing. Takes effect at the next start.
-- In full: Lamp and Pip-Boy light bounce around rooms. Indoors, each room's bounce light is
-  solved on the GPU by ray tracing under its loading screen (the screen waits for it up to 1.5
-  s, else the visit keeps the stock light), and a lamp switched, moved or recoloured, or the
-  Pip-Boy light, lights the room again in play. Outdoors, with Bounce light outdoors on, a
-  grid around the camera measures how much of the sky each spot sees and takes the sky's light
-  away where it is hidden (alleys, porches, under roofs); not under Physical lighting yet.
-  Needs a GPU and driver with ray queries (on one without them the four rows say so from the
-  first start, #8342); short of a limit, the run
-  keeps the stock light and the row says the reason for the rest of the run (nothing is saved
-  of it): while on it can still be turned off, and once off it is greyed, so it cannot be
-  turned on again on that GPU (the same for the other three rows). On AMD integrated graphics
-  under Windows the four rows say `Off on this graphics driver (known crash)` from the first
-  start (#8069); their note, in place of the row's own, names `rt-ignore-known-crash=1`, a
-  `[Settings]` key of the file alone (no row), which admits that adapter anyway at the
-  player's own risk (the game may crash). The launcher cannot tell an integrated AMD card from
-  a discrete one, so on its settings page the four rows carry a line naming that rule and the
-  key where it may apply: a Windows build not under Wine or Proton, the key not on, and the card
-  the game will use AMD's (the one chosen on the GPU row, or under Auto every listed card AMD's);
-  the rows are not greyed, and the line also shows for a discrete AMD card that is the only one
-  (#8367, `nvf_settings_layout::known_crash`). Under Physical lighting it acts with Reflections on
-  authored materials on or off, and leaves a pack's reflections as they are; with them on, in
-  a view with the reflection cube a NIF surface that is not an authored material gets no
-  indirect light under Physical lighting, hence no bounce either. Read at the start. Off by
-  default and in every preset; the original has no bounce light.
-- Command-line switches: `--graphics-only` (`rt-bounce-light`)
-- More: docs/design/rtgi-entry.md, docs/design/rtgi-live.md, docs/design/rtgi-volume.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-bounce-light-outdoors`: Bounce light outdoors
-
-- On the page: On: alleys, porches and spots under roofs get less of the sky's light. Not
-  with Physical lighting yet. Takes effect at the next start.
-- In full: The exterior part of Ray-traced bounce light, opt-in: off by default and in every
-  preset, and turning Ray-traced bounce light on leaves it off until it is turned on here
-  (owner decision 2026-12-11 on #4992); off, the bounce light acts indoors only. Greyed while
-  Ray-traced bounce light is off, while Physical lighting is on (its light loop keeps the sky's own light
-  outdoors, so the grid is not run there), and with the reason when the device refused it, or
-  refused Ray-traced bounce light, in this run (while off: an On row can still be turned off);
-  on a device with no ray queries, from the first start. Read at the start.
-- Command-line switches: `--graphics-only` (`rt-bounce-light-outdoors` turns it on, with
-  `rt-bounce-light`; the older `no-rt-bounce-light-outdoors` is still taken and changes nothing)
-- More: docs/design/rtgi-volume.md "The exterior window"
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-bounce-look`: Bounce light look
-
-- On the page: Softer and Pronounced deepen the shade under ledges; with Physical lighting
-  they make the bounce stronger instead. Takes effect at the next start.
-- In full: Faithful (the default) is the bounce light as first tuned and keeps each room's
-  balance. Softer and Pronounced let sheltered surfaces lose more of the cell's ambient light,
-  keep the bounced light's
-  hue, and add short ray-traced contact shadows under overhangs (the counter's lip, shelves),
-  traced at half resolution; Pronounced traces five rays where Softer traces three, and
-  makes the Pip-Boy light's bounce 40% stronger. The contact rays use the same traced scene
-  as Ray-traced lamp shadows, which they build without casting lamp shadows unless that row
-  is on too. Under Physical lighting the look sets how strong the bounce light is and nothing
-  else: Faithful adds the single bounce as solved, Softer twice it (about what further
-  bounces would add in rooms of middling colour), Pronounced four times it; no contact
-  shadows, and the Pip-Boy light's bounce scales with the rest. Greyed while Ray-traced
-  bounce light is off. Read at the start.
-- A list kept in the INI by name (`Faithful`, `Softer`, `Pronounced`).
-- Command-line switches: `--graphics-only` (`rt-bounce-look-softer`,
-  `rt-bounce-look-pronounced`)
-- More: docs/design/rt-shadows.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-lamp-shadows`: Ray-traced lamp shadows (experimental)
-
-- On the page: On: up to four lamps in view cast sharp shadows indoors, traced on the GPU.
-  Actors cast them only with the row below. Takes effect at the next start. Not in the
-  original.
-- In full: The four lamps that light the view most each trace a hard shadow ray a pixel at
-  half resolution, against the room with its doors and moved objects where they are now;
-  ALCS draws no maps for those lamps. Actors cast these shadows only with
-  Ray-traced character shadows. Needs
-  Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
-  off, while Physical lighting is on (it does not act there yet), and with the reason when
-  the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
-  can still be turned off); on a device with no ray queries, from the first start. Read at
-  the start. Off by default and in every preset.
-- Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
-- More: docs/design/rt-shadows.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-character-shadows`: Ray-traced character shadows (experimental)
-
-- On the page: On: people and creatures cast the ray-traced lamp shadows too. Costs graphics
-  time with many of them near a lamp. Takes effect at the next start. Not in the original.
-- In full: The people and creatures within reach of the lamps that Ray-traced lamp shadows
-  traces are posed again on the GPU each frame they move and block those lamps' rays, the
-  player's own body included; hair and other cut-out parts block light as if they were solid,
-  see-through parts not at all. At most 200,000 triangles of them, the nearest first. Needs
-  Ray-traced lamp shadows and what that row needs, and is greyed as it is. Read at the start.
-  Off by default and in every preset.
-- Command-line switches: `--graphics-only` (`rt-character-shadows`)
-- More: docs/design/rt-shadows.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-clusters`: Ray tracing clusters, NVIDIA (experimental)
-
-- On the page: On: NVIDIA's newer way of ray tracing moving things, for the shadows of the row above. Same picture, less graphics time. Takes effect at the next start. Not in the original.
-- In full: The people and creatures of Ray-traced character shadows are cut into clusters of 64
-  triangles and built through the Vulkan extension `VK_NV_cluster_acceleration_structure`, the
-  released form of what Microsoft previews for DirectX 12. Measured alone on an RTX 4060 Ti:
-  200,000 moving triangles in 0.25 ms instead of 0.60 ms, 8,000 in 0.10 ms instead of 0.22 ms.
-  Needs Ray-traced character shadows and what that row needs, and an NVIDIA GPU whose driver
-  has the extension; greyed otherwise. Whatever cannot be built this way is built the usual
-  way. Read at the start. Off by default and in every preset.
-- Command-line switches: `--graphics-only` (`rt-clusters`)
-- More: docs/design/rt-shadows.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
 
 ### `tonemap-preset`: Tonemapping preset
 

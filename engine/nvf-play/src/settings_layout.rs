@@ -1014,7 +1014,7 @@ mod shared_table_tests {
         assert!(needs("flashlight-beam-width").iter().any(|r| r.parent == "flashlight-type" && r.choices == ["Spot"]), "a point light has no cone");
         assert_eq!(at("menu-pause"), "Gameplay > Dialogue");
         assert_eq!(at("hud-red"), "Display > Colours");
-        assert_eq!(at("upscaler"), "Display > Upscaling and Anti-Aliasing");
+        assert_eq!(at("upscaler"), "Graphics > NVIDIA, Upscaling and DirectX 12");
         assert_eq!(at("sky-clock"), "Debug", "[owner 2026-12-23, #9746]");
         assert_eq!(at("aim-down-sights"), "Controls > Combat");
         assert_eq!(at("field-of-view"), "Display > Screen");
@@ -1465,7 +1465,7 @@ mod android_profile_tests {
         let at = |k: &str| l.placement_of(list.iter().position(|s| s.key == k).unwrap()).unwrap().path();
         assert_eq!(at("menu-pause"), "Gameplay > Dialogue");
         assert_eq!(at("hud-red"), "Display > Colours");
-        assert_eq!(at("upscaler"), "Display > Upscaling and Anti-Aliasing");
+        assert_eq!(at("upscaler"), "Graphics > NVIDIA, Upscaling and DirectX 12");
         assert_eq!(at("sky-clock"), "Debug", "[owner 2026-12-23, #9746]");
         assert_eq!(at("aim-down-sights"), "Controls > Combat");
         assert_eq!(at("field-of-view"), "Display > Screen");

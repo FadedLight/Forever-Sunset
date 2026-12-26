@@ -110,12 +110,8 @@ pub(crate) const DISPLAY_HEADINGS: &[(&str, Option<&str>)] = &[
         "Frame Rate",
         Some("a benchmark paces its own frames, uncapped, and runs none of the play mode's physics"),
     ),
-    ("Upscaling and Anti-Aliasing", None),
+    ("Anti-Aliasing and Picture", None),
     ("Colour Grading", Some("they recolour the finished picture in the post pass the look rows above already sweep")),
-    (
-        "Frame Generation and Latency",
-        Some("every benchmark draws without generated frames, and latency reduction changes when input shows, which a sweep does not measure"),
-    ),
     ("Interface", Some("the game's interface, which a benchmark does not draw")),
     ("Crosshair", Some("the game's interface, which a benchmark does not draw")),
     ("Colours", Some("the game's interface, which a benchmark does not draw")),
@@ -134,6 +130,9 @@ pub(crate) const SWEEP_ABSENT: &[(&str, &str)] = &[
     ("quality", "it sets other rows"),
     ("decal-limit", "decals come from shots and blasts, and a benchmark fires none"),
     ("actor-distance", "a sweep's scenes draw no actors"),
+    ("frame-generation", "every benchmark draws without generated frames"),
+    ("frame-generation-frames", "every benchmark draws without generated frames"),
+    ("latency-reduction", "it changes when input shows, which a sweep does not measure"),
 ];
 
 /// Rows that act only on what loads after the change, so a process that switches them
@@ -840,7 +839,7 @@ pub(crate) fn run(args: &crate::Args, line: &[String]) -> Result<(), String> {
     let unknown = unknown_rows(nvf_play::settings_layout::SECTIONS, &args.benchmark_sweep_rows);
     if !unknown.is_empty() {
         return Err(format!(
-            "--benchmark-sweep-rows: {} is no row the sweep takes (the Graphics tab and Display's Upscaling and Anti-Aliasing rows, by their settings keys)",
+            "--benchmark-sweep-rows: {} is no row the sweep takes (the Graphics tab and Display's Anti-Aliasing and Picture rows, by their settings keys)",
             unknown.join(", ")
         ));
     }
@@ -967,7 +966,7 @@ mod tests {
         static GRAPHICS: [&str; 9] = ["quality", "t-switch", "t-list", "t-slider", "t-greyed", "t-window", "t-restart", "t-child", "t-missing"];
         let sections = vec![
             section("Display", Some("Screen"), &["t-display"]),
-            section("Display", Some("Upscaling and Anti-Aliasing"), &["t-upscale"]),
+            section("Display", Some("Anti-Aliasing and Picture"), &["t-upscale"]),
             section("Display", Some("Something New"), &["t-new"]),
             section("Gameplay", Some("Game"), &["t-gameplay"]),
             section("Graphics", Some("Test"), &GRAPHICS),

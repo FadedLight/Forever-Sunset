@@ -516,8 +516,8 @@ there still is read: with `NVFOREVER_HOME` set the CPU placement row
 ([Stored settings](#stored-settings)), and without `--data` the game folder.
 
 [design] What is swept: every row of the Graphics tab, and of the Display tab only the
-Upscaling and Anti-Aliasing heading (`nvf_settings_layout::SECTIONS`; the upscaler and
-anti-aliasing rows register in the Graphics group, but the page shows them there), in the
+Anti-Aliasing and Picture heading (`nvf_settings_layout::SECTIONS`; its
+rows register in the Graphics group, but the page shows them there), in the
 page's order. A row added to the Graphics tab is swept by default, with no change to the
 sweep and no test failing; it is left out only by adding it to a table below. Each row's own
 values:
@@ -596,7 +596,7 @@ baseline's, is listed as `the upscaler asked for does not draw: ...` and not ran
 | Display: Screen | The window is the benchmark's own (`--size`) |
 | Display: Frame Rate | A benchmark paces its own frames, uncapped, and runs none of the play mode's physics |
 | Display: Colour Grading | They recolour the finished picture in the post pass the look rows already sweep |
-| Display: Frame Generation and Latency | No generated frames; latency reduction changes when input shows, which a sweep does not measure |
+| Graphics: frame generation and latency rows | No generated frames; latency reduction changes when input shows, which a sweep does not measure |
 | Display: Interface, Colours | What a benchmark does not draw |
 | Display: Performance Overlay | Its rows are not registered in a benchmark: the overlay stays as `--benchmark-overlay` sets it (drawn by default) in every measurement |
 

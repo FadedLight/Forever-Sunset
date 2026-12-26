@@ -70,7 +70,7 @@ window. Add `--console` to show one: `"Play Nuclear Sunset.cmd" --console`, or p
 `Documents\My Games\NVForever\logs\`.
 
 **The rework look** (Clarity, Local contrast, Bump detail and Depth cues, with Ambient light as
-an optional extra) is off by default: Settings > Display > Upscaling and Anti-Aliasing >
+an optional extra) is off by default: Settings > Display > Anti-Aliasing and Picture >
 **Whole rework look** turns the four on together and leaves Ambient light as you set it; each
 has its own strength slider. **Colour grading** (Settings > Display > Colour Grading) adds your
 own Saturation, Contrast, Brightness and Warmth, all neutral until you move them.

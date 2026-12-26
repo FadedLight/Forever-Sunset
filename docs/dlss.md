@@ -195,7 +195,7 @@ Streamline's Reflex (`sl.reflex.dll`) rather than its own calls; without them it
 
 ## Turning it on
 
-In the pause menu, **Settings > Display** (Upscaling and Anti-Aliasing), set **Upscaler** to
+In the pause menu, **Settings > Graphics** (NVIDIA, Upscaling and DirectX 12), set **Upscaler** to
 **DLSS**, and
 **Upscaling mode** to Native AA (DLSS at full resolution, also called DLAA), Quality,
 Balanced, Performance or Ultra Performance. Each mode shows the share of the screen's width and

@@ -6,7 +6,7 @@
 //! sampling, `COPY_DST` on the surface where the device offers it), so the window shows the
 //! pixels the render target holds.
 //!
-//! The settings row Deferred present (Display › Frame Generation and Latency) switches it,
+//! The settings row Deferred present (Debug) switches it,
 //! off by default [design: the owner, 2026-12-06: an experimental row, so the frame of input
 //! delay is the player's choice]; the render app reads the row every frame, so it switches
 //! live. The test aid `NVF_TEST_DEFERRED_PRESENT=1`/`=0` wins over the row, so A/B runs differ
