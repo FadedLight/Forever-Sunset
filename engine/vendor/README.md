@@ -130,6 +130,11 @@ Windows.Gaming.Input, which gets nothing or a stale D-pad from it once Steam or 
 has switched it to its extended report ([spec notes](../../docs/spec-notes/dualshock4-input.md));
 the stale copy beside the engine's own reading held menu keys down.
 
+Seventh change (phantom pads), in `src/gamepad.rs` (`outside_range`, marked `NVForever fix`):
+a raw axis value more than half a range past its own axis's range is dropped, where upstream
+clamps it to a stick held fully over. Measured against the axis's own range, because
+Windows.Gaming.Input gives an Xbox pad's sticks and triggers in the whole of an i32.
+
 The crate ships no licence files of its own; its `Cargo.toml` names Apache-2.0/MIT. The
 bundled `SDL_GameControllerDB` keeps its LICENSE. `Cargo.lock` and `Cargo.toml.orig` from
 the archive are left out.

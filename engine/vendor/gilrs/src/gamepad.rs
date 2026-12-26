@@ -352,15 +352,19 @@ impl Gilrs {
                         RawEventType::AxisValueChanged(val, nec) => {
                             // NVForever fix (2026-12-11): phantom/virtual pads (the endless
                             // Pip-Boy menu scroll with Light's PS4 pad, with or without
-                            // DS4Windows) emit raw axis integers far outside any physical
-                            // range - e.g. -8454143. `axis_value` below normalizes and
-                            // clamps them to -1.0, so Bevy sees the stick held fully over
-                            // forever, and a d-pad reported as an axis latches a button at
-                            // 1.0 the same way. Drop the event before normalization; the
-                            // pad's axes keep their last sane value (0.0 if never sane).
-                            // Real hardware axes are 8-bit or 16-bit, so |raw| <= 65536
-                            // always; 100000 leaves margin for scaled backends.
-                            if val > 100_000 || val < -100_000 {
+                            // DS4Windows) emit raw axis integers far outside their range -
+                            // e.g. -8454143. `axis_value` below normalizes and clamps them
+                            // to -1.0, so Bevy sees the stick held fully over forever, and
+                            // a d-pad reported as an axis latches a button at 1.0 the same
+                            // way. Drop the event before normalization; the pad's axes keep
+                            // their last sane value (0.0 if never sane). The range is the
+                            // axis's own: Windows.Gaming.Input gives an Xbox pad's sticks
+                            // and triggers in the whole of an i32, so a fixed limit dropped
+                            // every push of them (Light's 8BitDo, 2026-12-25).
+                            //
+                            // Let's trust at least our backend code
+                            let axis_info = *self.gamepad(id).inner.axis_info(nec).unwrap();
+                            if outside_range(&axis_info, val) {
                                 // Warned once per pad id (a held stick sends many events).
                                 static AXIS_WARNED: std::sync::atomic::AtomicU64 =
                                     std::sync::atomic::AtomicU64::new(0);
@@ -379,8 +383,6 @@ impl Gilrs {
                                 return self.next_event_priv(is_blocking, blocking_timeout);
                             }
 
-                            // Let's trust at least our backend code
-                            let axis_info = *self.gamepad(id).inner.axis_info(nec).unwrap();
                             let nec = Code(nec);
 
                             match self.gamepad(id).axis_or_btn_name(nec) {
@@ -1305,6 +1307,14 @@ impl Display for GamepadId {
     }
 }
 
+/// Whether a raw value lies far outside the range its axis has (NVForever): past it by more than
+/// half its width. A little over is a worn stick and is clamped.
+fn outside_range(info: &AxisInfo, val: i32) -> bool {
+    let (min, max, val) = (i64::from(info.min), i64::from(info.max), i64::from(val));
+    let over = (max - min) / 2;
+    val < min - over || val > max + over
+}
+
 fn axis_value(info: &AxisInfo, val: i32, axis: Axis) -> f32 {
     let mut range = info.max as f32 - info.min as f32;
     let mut val = val as f32 - info.min as f32;
@@ -1394,6 +1404,22 @@ mod tests {
         };
         let axis = Axis::LeftStickY;
         assert_eq!(0., axis_value(&info, 127, axis));
+    }
+
+    #[test]
+    fn only_values_outside_the_axis_own_range_are_garbage() {
+        let of = |min, max| AxisInfo { min, max, deadzone: None };
+        let (short, whole, trigger) = (of(-32768, 32767), of(i32::MIN, i32::MAX), of(0, i32::MAX));
+        // A phantom pad on 16-bit axes; the ends and a little past them are the stick.
+        assert!(outside_range(&short, -8_454_143) && outside_range(&short, i32::MAX));
+        assert!(!outside_range(&short, -32768) && !outside_range(&short, 32768));
+        // An Xbox pad by Windows.Gaming.Input: raw values from the log of the dead look stick.
+        for v in [-33_522_176, 1_006_615_550, i32::MAX, i32::MIN + 1, 0] {
+            assert!(!outside_range(&whole, v), "{v}");
+        }
+        assert_eq!(1.0, axis_value(&whole, i32::MAX, Axis::RightStickX));
+        assert!((axis_value(&whole, 1_006_615_550, Axis::RightStickX) - 0.46875).abs() < 1e-3);
+        assert!(!outside_range(&trigger, i32::MAX) && !outside_range(&trigger, 0));
     }
 
     #[test]
