@@ -1083,11 +1083,9 @@ fn present_mode(window: &ExtractedWindow, caps: &wgpu::SurfaceCapabilities) -> w
             wgpu::PresentMode::Mailbox,
             wgpu::PresentMode::Fifo,
         ][..],
-        wgpu::PresentMode::Mailbox => &[
-            wgpu::PresentMode::Mailbox,
-            wgpu::PresentMode::Immediate,
-            wgpu::PresentMode::Fifo,
-        ][..],
+        // NVForever: without mailbox, FIFO rather than upstream's immediate: Newest frame
+        // (nvforever `frame_pace.rs`) promises no tearing.
+        wgpu::PresentMode::Mailbox => &[wgpu::PresentMode::Mailbox, wgpu::PresentMode::Fifo][..],
         // Always end in FIFO to make sure it's always supported
         x => &[x, wgpu::PresentMode::Fifo][..],
     };

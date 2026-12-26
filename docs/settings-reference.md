@@ -645,9 +645,13 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `display-sync`: Display sync
 
-- On the page: Vertical sync: frames wait for the display (no tearing). Variable refresh:
-  for a G-Sync or FreeSync screen. Off: frames show at once (may tear).
-- In full: Vertical sync: each frame waits for the display's refresh (no tearing). Variable
+- On the page: Vertical sync: frames wait for the screen. Strict: a late frame waits too
+  (never tears). Newest frame: no tearing, less lag. Variable refresh: for G-Sync or
+  FreeSync. Off: may tear.
+- In full: Vertical sync: each frame waits for the display's refresh; one that comes late is
+  shown at once and can tear. Strict vertical sync: a late frame waits for the next refresh
+  too, so nothing tears. Newest frame: at each refresh the newest finished frame, with no queue
+  of finished ones; frames the screen has no time for are drawn for nothing. Variable
   refresh: for a G-Sync or FreeSync screen, vertical sync with the frame rate held a few
   frames under the screen's refresh rate, so frames are shown as soon as they are drawn
   without tearing; with DLSS frame generation, vertical sync is off and the limit is kept

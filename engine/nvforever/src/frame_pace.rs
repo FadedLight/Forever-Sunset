@@ -99,6 +99,12 @@ pub enum DisplaySync {
     /// Each frame waits for the refresh.
     #[default]
     Vsync,
+    /// As [`DisplaySync::Vsync`], but a frame that comes late waits for the next refresh too, so
+    /// none tears (plain FIFO; Vertical sync's relaxed FIFO shows a late frame at once).
+    Strict,
+    /// At each refresh the newest finished frame, older ones dropped (mailbox): no tearing and no
+    /// queue of finished frames.
+    Newest,
     /// Vsync, and the frame rate capped below the refresh rate for a G-Sync / FreeSync
     /// screen ([`vrr_cap`]).
     Variable,
@@ -106,13 +112,15 @@ pub enum DisplaySync {
 
 impl DisplaySync {
     /// The settings page's choices, in order.
-    pub const ALL: [DisplaySync; 3] = [DisplaySync::Off, DisplaySync::Vsync, DisplaySync::Variable];
+    pub const ALL: [DisplaySync; 5] = [DisplaySync::Off, DisplaySync::Vsync, DisplaySync::Strict, DisplaySync::Newest, DisplaySync::Variable];
 
     /// The name the page shows.
     pub fn name(self) -> &'static str {
         match self {
             DisplaySync::Off => "Off",
             DisplaySync::Vsync => "Vertical sync",
+            DisplaySync::Strict => "Strict vertical sync",
+            DisplaySync::Newest => "Newest frame",
             DisplaySync::Variable => "Variable refresh",
         }
     }
@@ -122,6 +130,8 @@ impl DisplaySync {
         match self {
             DisplaySync::Off => "off",
             DisplaySync::Vsync => "vsync",
+            DisplaySync::Strict => "strict",
+            DisplaySync::Newest => "newest",
             DisplaySync::Variable => "variable",
         }
     }
@@ -140,7 +150,12 @@ impl DisplaySync {
 
     /// Whether frames wait for the refresh.
     pub fn vsync(self) -> bool {
-        self != DisplaySync::Off
+        !matches!(self, DisplaySync::Off | DisplaySync::Newest)
+    }
+
+    /// Whether DLSS Frame Generation, which needs vsync off on Vulkan, is dimmed with it.
+    pub fn bars_dlssg(self) -> bool {
+        matches!(self, DisplaySync::Vsync | DisplaySync::Strict)
     }
 }
 
@@ -162,9 +177,20 @@ impl FramePace {
     /// screens are run with; docs/spec-notes/display-sync.md].
     pub fn presents_vsync(&self, dlssg: bool) -> bool {
         match self.sync {
-            DisplaySync::Off => false,
-            DisplaySync::Vsync => true,
+            DisplaySync::Off | DisplaySync::Newest => false,
+            DisplaySync::Vsync | DisplaySync::Strict => true,
             DisplaySync::Variable => !dlssg,
+        }
+    }
+
+    /// The present mode asked for. Newest frame gives way to vsync off for DLSS-G, which
+    /// presents by itself whatever is asked (docs/spec-notes/display-sync.md).
+    fn present_mode(&self, dlssg: bool) -> PresentMode {
+        match self.sync {
+            DisplaySync::Strict => PresentMode::Fifo,
+            DisplaySync::Newest if !dlssg => PresentMode::Mailbox,
+            _ if self.presents_vsync(dlssg) => PresentMode::AutoVsync,
+            _ => PresentMode::AutoNoVsync,
         }
     }
 }
@@ -400,7 +426,7 @@ pub fn effective_cap(cap: u32, vrr: u32) -> u32 {
 pub fn own_cap(pace: &FramePace, refresh: &Refresh, fsr_fg_cap: u32) -> u32 {
     let refresh_hz = refresh.millihertz.map(|m| (m + 500) / 1000);
     let page = match (pace.sync, refresh_hz) {
-        (DisplaySync::Vsync, Some(hz)) if pace.cap >= hz => 0,
+        (DisplaySync::Vsync | DisplaySync::Strict, Some(hz)) if pace.cap >= hz => 0,
         _ => pace.cap,
     };
     let shown = effective_cap(page, refresh.vrr_cap);
@@ -510,7 +536,7 @@ fn apply_vsync(pace: Res<FramePace>, dlssg: Option<Res<crate::frame_gen::DlssgRe
     let dlssg = dlssg.is_some_and(|r| r.on);
     let dlssg_was = std::mem::replace(&mut state.dlssg, dlssg);
     let vsync = pace.presents_vsync(dlssg);
-    let mode = if vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+    let mode = pace.present_mode(dlssg);
     let Ok(mut w) = windows.single_mut() else { return };
     let change = w.present_mode != mode;
     let exclusive = matches!(w.mode, WindowMode::Fullscreen(..));
@@ -518,7 +544,13 @@ fn apply_vsync(pace: Res<FramePace>, dlssg: Option<Res<crate::frame_gen::DlssgRe
     let was = state.step;
     let (step, action) = present_step(was, change, exclusive, in_place);
     state.step = step;
-    let why = if pace.sync == DisplaySync::Variable && dlssg { " (variable refresh with DLSS Frame Generation: its frames held under the refresh rate by the cap)" } else { "" };
+    let why = if pace.sync == DisplaySync::Variable && dlssg { " (variable refresh with DLSS Frame Generation: its frames held under the refresh rate by the cap)" } else {
+        match mode {
+            PresentMode::Fifo => " (strict: a late frame waits too)",
+            PresentMode::Mailbox => " (newest frame at each refresh)",
+            _ => "",
+        }
+    };
     let on_off = if vsync { "on" } else { "off" };
     match (was, step) {
         (PresentStep::Idle | PresentStep::Refused, PresentStep::Leaving { .. }) => info!("frame pace: vsync {on_off} asked in exclusive full screen: borderless full screen while the present mode changes, then exclusive again (#7875)"),
@@ -903,6 +935,8 @@ mod tests {
         // Vertical sync: a cap at or above the refresh rate is vsync's to keep.
         assert_eq!(own_cap(&pace(DisplaySync::Vsync, 144), &at(143_998, 0), 0), 0, "144 on a 144 Hz screen: vsync alone");
         assert_eq!(own_cap(&pace(DisplaySync::Vsync, 60), &at(59_940, 0), 0), 0, "60 on 59.94 Hz: vsync alone");
+        assert_eq!(own_cap(&pace(DisplaySync::Strict, 60), &at(59_940, 0), 0), 0, "strict: the same");
+        assert_eq!(own_cap(&pace(DisplaySync::Newest, 60), &at(59_940, 0), 0), 60, "newest frame never waits: the cap holds");
         assert_eq!(own_cap(&pace(DisplaySync::Vsync, 144), &at(160_000, 0), 0), 144, "under the refresh rate the cap holds");
         assert_eq!(own_cap(&pace(DisplaySync::Vsync, 144), &Refresh::default(), 0), 144, "refresh rate not known: the cap holds");
         // Off and variable refresh keep the cap; variable refresh's own is the lower.
@@ -937,6 +971,23 @@ mod tests {
         assert_eq!(DisplaySync::parse("off"), Some(DisplaySync::Off));
         assert_eq!(DisplaySync::parse("VARIABLE REFRESH"), Some(DisplaySync::Variable));
         assert_eq!(DisplaySync::parse("maybe"), None);
+    }
+
+    /// Strict never asks for relaxed FIFO, Newest frame asks for mailbox, except while DLSS-G
+    /// presents; only the two that wait for the refresh dim DLSS-G.
+    #[test]
+    fn strict_and_newest_frame_ask_for_their_own_present_modes() {
+        let mode = |sync, dlssg| FramePace { sync, cap: 0 }.present_mode(dlssg);
+        assert_eq!(mode(DisplaySync::Strict, false), PresentMode::Fifo);
+        assert_eq!(mode(DisplaySync::Newest, false), PresentMode::Mailbox);
+        assert_eq!(mode(DisplaySync::Newest, true), PresentMode::AutoNoVsync);
+        assert_eq!(mode(DisplaySync::Vsync, false), PresentMode::AutoVsync);
+        assert_eq!(mode(DisplaySync::Off, false), PresentMode::AutoNoVsync);
+        assert_eq!(DisplaySync::ALL.map(DisplaySync::bars_dlssg), [false, true, true, false, false]);
+        assert_eq!(DisplaySync::ALL.map(DisplaySync::vsync), [false, true, true, false, true]);
+        for d in DisplaySync::ALL {
+            assert_eq!((DisplaySync::parse(d.stored()), DisplaySync::parse(d.name())), (Some(d), Some(d)));
+        }
     }
 
     #[test]

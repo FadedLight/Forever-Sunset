@@ -219,9 +219,25 @@ fn chosen_dlss(world: &World) -> bool {
     world.get_resource::<FrameGeneration>().is_some_and(|f| f.kind == FrameGenKind::Dlss)
 }
 
-/// The Frame generation row's note now: [`DLSSG_WAITS_NOTE`] while it is true.
+/// The row's note while FSR's frame generation runs on a screen of 75 Hz or less.
+pub(crate) const SLOW_SCREEN_NOTE: &str = "This screen's refresh rate holds the game itself under 40 frames a second with FSR (about 30 at 60 Hz): smoother to watch, but more input lag. Off answers faster.";
+
+/// Whether FSR's frame generation holds the real frames under 40 a second on this screen.
+fn slow_screen(refresh: Option<u32>) -> bool {
+    (1..40).contains(&real_frame_cap(refresh))
+}
+
+/// The Frame generation row's note now: [`DLSSG_WAITS_NOTE`] or [`SLOW_SCREEN_NOTE`] while it is
+/// true.
 pub(crate) fn note_now(world: &World) -> Option<String> {
-    dlssg_waits(world).then(|| fnv_util::words::tr(DLSSG_WAITS_NOTE).to_string())
+    let note = if dlssg_waits(world) {
+        DLSSG_WAITS_NOTE
+    } else if usable(world) && slow_screen(world.get_resource::<crate::frame_pace::Refresh>().and_then(|r| r.millihertz)) {
+        SLOW_SCREEN_NOTE
+    } else {
+        return None;
+    };
+    Some(fnv_util::words::tr(note).to_string())
 }
 
 /// Why the row's DLSS choice cannot run now, in the settings page's words: the loader's reason
@@ -244,7 +260,7 @@ pub fn dlss_unavailable_reason(world: &World) -> Option<&'static str> {
         // with status eOk yet presented one frame per real frame [observed: RTX 4060 Ti, driver
         // 621.47, 2026-12-12, "430 real frames, 430 presented"].
         Some("Needs HDR10")
-    } else if world.resource::<crate::frame_pace::FramePace>().sync == crate::frame_pace::DisplaySync::Vsync {
+    } else if world.resource::<crate::frame_pace::FramePace>().sync.bars_dlssg() {
         Some("Needs vsync off")
     } else {
         None
@@ -273,7 +289,7 @@ fn dlssg_upscaler_reason(world: &World) -> Option<&'static str> {
 fn dlssg_bar(world: &World) -> DlssgBar {
     match dlss_unavailable_reason(world) {
         None => DlssgBar::None,
-        Some(why) if dlssg_upscaler_reason(world) == Some(why) && world.resource::<crate::frame_pace::FramePace>().sync != crate::frame_pace::DisplaySync::Vsync => DlssgBar::Upscaler,
+        Some(why) if dlssg_upscaler_reason(world) == Some(why) && !world.resource::<crate::frame_pace::FramePace>().sync.bars_dlssg() => DlssgBar::Upscaler,
         Some(_) => DlssgBar::Other,
     }
 }
@@ -1714,7 +1730,8 @@ mod tests {
         assert!(!waits(true, || true, false, true), "the aid loads it at once");
         assert!(!waits(true, || false, false, false), "it cannot run: the row gives that reason");
         assert!(!waits(false, || true, false, false), "not chosen");
-        assert!(DLSSG_WAITS_NOTE.chars().count() <= 200);
+        assert!(DLSSG_WAITS_NOTE.chars().count() <= 200 && SLOW_SCREEN_NOTE.chars().count() <= 200);
+        assert_eq!([Some(60_000), Some(75_000), Some(120_000), None].map(slow_screen), [true, true, false, false]);
     }
 
     #[test]

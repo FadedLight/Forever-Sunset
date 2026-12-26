@@ -940,7 +940,7 @@ fn register_display(app: &mut App) {
             key: "display-sync",
             group: GROUP_PICTURE,
             label: "Display sync",
-            note: "Vertical sync: frames wait for the display (no tearing). Variable refresh: for a G-Sync or FreeSync screen. Off: frames show at once (may tear).",
+            note: "Vertical sync: frames wait for the screen. Strict: a late frame waits too (never tears). Newest frame: no tearing, less lag. Variable refresh: for G-Sync or FreeSync. Off: may tear.",
             switches: "",
             get: |_| false,
             set: |_, _| {},

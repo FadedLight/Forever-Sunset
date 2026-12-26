@@ -15,6 +15,11 @@ choice. Code: `engine/nvforever/src/frame_pace.rs`, the settings row in
   the surface offers it, else FIFO [documented: bevy_render 0.20 `view/window/mod.rs`
   `present_mode`; wgpu-types 30 `PresentMode::AutoVsync`]. Off is `AutoNoVsync` (Immediate,
   else Mailbox, else FIFO) [documented: same].
+- **Strict vertical sync** (`strict`) asks for plain FIFO: a late frame waits for the next
+  refresh, where relaxed FIFO shows it at once and tears [documented: Vulkan spec,
+  `VkPresentModeKHR`]. **Newest frame** (`newest`) asks for mailbox, FIFO where there is none
+  [design]. Both opt-in; their lag and frame times are not measured yet, and mailbox did badly
+  as a default once (below).
 - **Variable refresh** keeps vsync on and caps the frame rate below the refresh rate:
   refresh − refresh²/3600, at least 3 below, never under 30 (60 Hz → 57, 144 Hz → 138,
   240 Hz → 224) [design]. The r − r²/3600 rule is one in wide use for VRR caps (it gives

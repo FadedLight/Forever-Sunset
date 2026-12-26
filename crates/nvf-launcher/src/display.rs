@@ -28,7 +28,7 @@ pub struct Monitor {
 
 /// Display sync, as `DisplaySync::name` / `stored` have it (frame_pace.rs).
 pub fn sync_choices() -> Vec<Choice> {
-    vec![choice("Off", "off"), choice("Vertical sync", "vsync"), choice("Variable refresh", "variable")]
+    vec![choice("Off", "off"), choice("Vertical sync", "vsync"), choice("Strict vertical sync", "strict"), choice("Newest frame", "newest"), choice("Variable refresh", "variable")]
 }
 
 /// The frame rate limits (frame_pace.rs `CAPS`; 0 is Off).
