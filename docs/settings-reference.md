@@ -1910,6 +1910,21 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - Command-line switches: `--latency-reduction`
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `frame-warp`: Frame warp (experimental)
+
+- On the page: Turns each finished picture to your newest look, so looking around shows
+  sooner. The picture is a little softer. Not with frame generation. Not in the original.
+- In full: While the graphics card draws one frame, the game already reads the mouse or stick
+  for the next. This turns the finished picture to that newest direction just before the HUD
+  goes on, so looking around can reach the screen up to a frame sooner. Walking, shooting and
+  things that move are not sooner. The game draws a slightly wider view and shows its middle, so
+  the edges stay real while you turn; the same pixels then cover more, so the picture is about
+  6 % less sharp each way. A frame limit well below what the computer can do takes the gain
+  away. Greyed with frame generation, off in split screen. The gain has not been measured yet.
+  Off by default. Not in the original.
+- More: docs/design/frame-warp.md
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `rt-bounce-light`: Ray-traced bounce light
 
 - On the page: On: light bounces around rooms; outdoors only with its own row on (not with

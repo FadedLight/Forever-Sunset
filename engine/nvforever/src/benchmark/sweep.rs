@@ -133,6 +133,7 @@ pub(crate) const SWEEP_ABSENT: &[(&str, &str)] = &[
     ("frame-generation", "every benchmark draws without generated frames"),
     ("frame-generation-frames", "every benchmark draws without generated frames"),
     ("latency-reduction", "it changes when input shows, which a sweep does not measure"),
+    ("frame-warp", "it changes when input shows, which a sweep does not measure"),
 ];
 
 /// Rows that act only on what loads after the change, so a process that switches them

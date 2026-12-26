@@ -595,10 +595,12 @@ name = "简体中文"
 "The frame rate row's last figure, over 10 seconds: 1% low (the mean of the slowest hundredth of frames) or the slowest frame." = "设置帧率计数行的末项，统计最近 10 秒。可显示最慢 1% 帧的平均耗时，或最慢一帧的耗时。"
 "How far from you the sun casts shadows, as a part of the farthest shadow distance; 0%: none." = "设置阳光阴影的覆盖距离，占最大阴影距离的比例。0% 表示关闭阴影。"
 "FSR library" = "FSR 库"
+"Frame warp (experimental)" = "帧扭曲(实验性)"
 "What FSR upscales with: NVForever's built-in FSR 3.1, or a FidelityFX library in the game's folder (for tools that replace the upscaler)." = "选择用于 FSR 超分辨率的组件。可使用 NVForever 内置的 FSR 3.1，也可使用游戏文件夹中的 FidelityFX 库，供替换超分辨率组件的工具使用。"
 "Multisampling 2x, 4x or 8x (dearer each step; 2x, 8x where supported) or FXAA, SMAA or TAA after. Shown with Upscaler Off or Bilinear (FXAA, SMAA)." = "设置抗锯齿方式。可用 2x、4x 或 8x 多重采样（倍率越高开销越大；2x 和 8x 仅在支持时可用），也可在渲染后用 FXAA、SMAA 或 TAA 处理。超分辨率关闭或选择双线性时显示此项（双线性下仅 FXAA、SMAA 生效）。"
 "Latency reduction" = "降低输入延迟"
 "The graphics driver keeps the game from preparing frames ahead (AMD Anti-Lag, NVIDIA low latency), meant to show what you do sooner. Not in the original." = "显卡驱动会限制游戏提前准备帧，尽早显示输入后的画面。对应 AMD Anti-Lag 或 NVIDIA 低延迟模式。此功能为 NVForever 新增。"
+"Turns each finished picture to your newest look, so looking around shows sooner. The picture is a little softer. Not with frame generation. Not in the original." = "将每个完成的画面转向你最新的视线方向，使转动视角更早显示。画面会略微柔和。不能与帧生成同时使用。原版没有此功能。"
 
 # Additional settings, choices and availability messages.
 "HUD" = "HUD 界面"

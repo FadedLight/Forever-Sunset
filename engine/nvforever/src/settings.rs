@@ -1797,6 +1797,21 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         },
     );
     nvf_play::settings::set_disabled_status(app, "latency-reduction", |w| (!crate::anti_lag::available(w)).then_some("Not on this GPU"));
+    // Frame warp (frame_warp.rs), off by default; greyed with frame generation
+    // (nvf-settings-layout `NEEDS_CHOICE`).
+    add_setting(
+        app,
+        Setting {
+            key: crate::frame_warp::KEY,
+            group: GROUP_GRAPHICS,
+            label: "Frame warp (experimental)",
+            note: crate::frame_warp::NOTE,
+            switches: "",
+            get: |w| w.get_resource::<crate::frame_warp::FrameWarp>().is_some_and(|row| row.on),
+            set: |w, on| w.get_resource_or_init::<crate::frame_warp::FrameWarp>().on = on,
+            slider: None,
+        },
+    );
     // Sharp Pip-Boy screen (#6619, upscaler/pipboy_native.rs), off by default [design: the
     // issue asks for an option]; greyed with no upscaler (nvf-settings-layout `NEEDS`).
     add_setting(

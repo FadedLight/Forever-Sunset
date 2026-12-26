@@ -182,6 +182,7 @@ mod dlss;
 mod dlss_download;
 mod nv_low_latency;
 mod frame_pace;
+mod frame_warp;
 mod frame_parts;
 mod menu_pace;
 mod frame_telemetry;

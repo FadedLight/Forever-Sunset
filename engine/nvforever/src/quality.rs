@@ -403,7 +403,7 @@ thread_local! {
 
 /// The Graphics rows no tier sets, each with its reason [design: #6473]. The Quality row
 /// itself is not a row it sets.
-pub const LEFT_OUT: [(&str, &str); 18] = [
+pub const LEFT_OUT: [(&str, &str); 19] = [
     ("renderer", "read once at the start: which graphics interface draws, not a cost"),
     ("hdr-output", "the screen's own"),
     ("upscaler", "the player's own choice (#1966's question)"),
@@ -413,6 +413,7 @@ pub const LEFT_OUT: [(&str, &str); 18] = [
     ("frame-generation", "the player's own choice: smoother to see, more input lag"),
     ("frame-generation-frames", "the player's own choice, with Frame generation"),
     ("latency-reduction", "input lag, not a cost of the picture"),
+    ("frame-warp", "input lag against sharpness: the player's own choice"),
     ("rt-bounce-look", "a look of the bounce light, not a cost"),
     ("tonemap-preset", "a look (tonemapping and grading), not a cost"),
     ("grade", "a look (the image space's grade, Off for comparisons), not a cost"),

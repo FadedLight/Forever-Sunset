@@ -382,7 +382,7 @@ pub const SECTIONS: &[Section] = &[
     // (Nuclear Sunset fork) [design: Light 2026-12-25]. The keys are as before, so saved
     // settings stay; rows that need another card are greyed with their reason, and FSR's,
     // SGSR's and the bounce light's work without NVIDIA.
-    section("Graphics", Some("NVIDIA, Upscaling and DirectX 12"), &["renderer", "hdr-output", "upscaler", "upscaler-quality", "dlss-model", "fsr-library", "frame-generation", "frame-generation-frames", "latency-reduction", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "rt-character-shadows", "rt-clusters"]),
+    section("Graphics", Some("NVIDIA, Upscaling and DirectX 12"), &["renderer", "hdr-output", "upscaler", "upscaler-quality", "dlss-model", "fsr-library", "frame-generation", "frame-generation-frames", "latency-reduction", "frame-warp", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "rt-character-shadows", "rt-clusters"]),
     // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
     // line) (#2843).
     section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "light-shadows"]),
@@ -1496,6 +1496,8 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // deferred_present.rs keeps both off whatever the row says. "Off" here is the parent's
     // state that keeps the row usable: the row greys with either mode on.
     ("deferred-present", "frame-generation", &["Off"], "Not with frame generation."),
+    // Generated pictures come from motion that would not match a turned one (engine frame_warp.rs).
+    ("frame-warp", "frame-generation", &["Off"], "Not with frame generation."),
     // Only an upscaler that keeps a history is told what moved (engine motion_check.rs).
     ("motion-check", "upscaler", &["FSR 3.1", "DLSS", "SGSR 2", "MetalFX"], "Needs DLSS, FSR 3.1 or SGSR 2."),
     ("deferred-present", "latency-reduction", &["Off"], "Not with Latency reduction."),
