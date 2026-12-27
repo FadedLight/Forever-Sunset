@@ -160,6 +160,7 @@ impl Watch {
         }
         let (tx, rx) = channel();
         std::thread::Builder::new().name("nvf-launcher-game-watch".into()).spawn(move || {
+            #[cfg_attr(not(all(windows, feature = "desktop")), allow(unused_mut))]
             let mut status = child.wait().map_err(|e| e.to_string());
             // A loaded save goes on in a new process, the old one's child: that is the game
             // still running, not its end. The launcher took it for the end and a second game
