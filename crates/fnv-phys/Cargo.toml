@@ -11,7 +11,9 @@ fnv-esm = { path = "../fnv-esm" }
 fnv-world = { path = "../fnv-world" }
 # Pinned exactly: traces are compared bit for bit, and rapier may change results between
 # patch releases.
-rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }
+rapier3d = { version = "=0.36.1", features = ["enhanced-determinism", "parallel"] }
+# The physics' own worker threads (`workers`); rapier's `parallel` needs it already.
+rayon = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

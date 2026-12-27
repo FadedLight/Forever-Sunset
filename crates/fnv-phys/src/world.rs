@@ -465,6 +465,8 @@ pub struct RefreshStats {
 pub struct PhysWorld {
     pub params: PhysParams,
     pub(crate) w: PhysicsWorld,
+    /// The threads its steps run on; after `w`, which uses them.
+    workers: crate::workers::Workers,
     /// Metres per game unit (rapier's internal length unit).
     pub(crate) k: f32,
     terrain: BTreeMap<(i32, i32), ColliderHandle>,
@@ -568,6 +570,8 @@ impl PhysWorld {
     pub fn new(params: PhysParams) -> PhysWorld {
         let k = 1.0 / params.units_per_metre;
         let mut w = PhysicsWorld::new();
+        let workers = crate::workers::Workers::new();
+        w.set_thread_pool(workers.pool());
         w.gravity = Vector::new(0.0, 0.0, -params.gravity * k);
         w.integration_parameters.dt = params.dt;
         // Contacts are kept out to the prediction distance beyond the colliders' contact
@@ -598,6 +602,7 @@ impl PhysWorld {
         PhysWorld {
             params,
             w,
+            workers,
             k,
             terrain: BTreeMap::new(),
             terrain_friction: ColliderBuilder::default_friction(),
@@ -2136,18 +2141,30 @@ impl PhysWorld {
         self.w.islands.active_bodies().filter(|&h| self.w.bodies.get(h).is_some_and(|b| b.is_dynamic())).count()
     }
 
+    /// Step this world on `n` threads (`crate::workers`): for tests and measurements, the
+    /// results are the same.
+    pub fn set_step_threads(&mut self, n: usize) {
+        self.workers = crate::workers::Workers::of(n.max(1));
+        self.w.set_thread_pool(self.workers.pool());
+    }
+
     /// A full copy of the world (bodies, colliders, contacts, islands, broad phase and the
     /// tables here). Stepping the copy gives bit-identical results to stepping the
     /// original [observed: test `snapshot_continues_identically`]; characters keep their
     /// handles, so a cloned [`crate::Character`] drives the copy.
     pub fn snapshot(&self) -> PhysWorld {
         let w = &self.w;
+        let workers = crate::workers::Workers::new();
         PhysWorld {
             params: self.params,
             w: PhysicsWorld {
                 gravity: w.gravity,
                 integration_parameters: w.integration_parameters,
-                physics_pipeline: PhysicsPipeline::new(),
+                physics_pipeline: {
+                    let mut p = PhysicsPipeline::new();
+                    p.set_thread_pool(workers.pool());
+                    p
+                },
                 collision_pipeline: CollisionPipeline::new(),
                 islands: w.islands.clone(),
                 broad_phase: w.broad_phase.clone(),
@@ -2159,6 +2176,7 @@ impl PhysWorld {
                 soft_bodies: w.soft_bodies.clone(),
                 ccd_solver: CCDSolver::new(),
             },
+            workers,
             k: self.k,
             terrain: self.terrain.clone(),
             terrain_friction: self.terrain_friction,

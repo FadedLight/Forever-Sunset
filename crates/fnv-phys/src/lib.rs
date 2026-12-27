@@ -57,6 +57,7 @@ mod tapered_cylinder;
 pub mod terrain;
 pub mod vehicles;
 pub mod water;
+mod workers;
 pub mod world;
 
 pub use actors::{HitVolume, PartCapsule};
