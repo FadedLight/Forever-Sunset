@@ -2,7 +2,8 @@
 
 The pause menu's settings page (`engine/nvf-play/src/pause.rs`) shows every registered
 setting (`engine/nvf-play/src/settings.rs`) and the controls of
-`engine/nvf-play/src/bindings.rs`. Since #1953 it shows them in nine tabs (seven until NVF Features, 2026-11-15; Co-op, 2026-12-23) with headings,
+`engine/nvf-play/src/bindings.rs`. Since #1953 it shows them in tabs with headings (eleven, and Code Mods when there are any, since the
+Nuclear Sunset fork regrouped them on 2026-12-26; Overview, before them, leads to them),
 from a table that only says where each row is drawn. This note is the page's model; the
 code's module notes say the same at their own level.
 
@@ -10,6 +11,13 @@ On a normal Android launcher start, borderless and one MSAA sample are platform
 defaults, not command-line overrides of settings rows. The defaults carry across
 in-app restarts. Explicit row switches still prevent exporting `settings-menu.json`,
 as does a reduced registry when a full export from the same build already exists.
+
+## The first page: Overview (Nuclear Sunset fork, 2026-12-26)
+
+The page opens on Overview: the ten rows used most (`settings_view::START_ROWS`; they also stand
+in their own tabs) and, below, eleven named places (`START_PAGES`), each with a line saying what is
+there. Choosing one opens its tab at its heading. Tab and F1 (LB and RB) go through Overview as through
+the tabs. The page left last is kept in `[UI] SettingsPage`; a new key, so everybody sees Overview once.
 
 ## 0. Adding or changing a row: the rules (the menu overhaul, 2026-11-15)
 
@@ -25,7 +33,8 @@ one is broken. Read §1–§4 for how the page works.
    category (heading) and its position. A row the table does not name falls to its group's
    tab with no heading (and a Tweaks row to the group Other); the layout tests list every
    row there is (`KNOWN`), so a new row fails them until it is placed.
-2. **Tabs**: Gameplay, Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug.
+2. **Tabs**: Gameplay, Camera, Display, Graphics, Interface, Audio, Controls, Co-op, NVF Features, Tweaks,
+   Debug (Nuclear Sunset fork, 2026-12-26: Camera and Interface are new, and Graphics is in ten headings).
    Which one [design: owner 2026-12-23, #9746]: a row a player would change for looks, comfort
    or speed stands on the tab of what it changes. A row that only makes the game look broken
    when it is off (lip sync, head tracking) stands on Debug, which the launcher does not show.
@@ -34,9 +43,11 @@ one is broken. Read §1–§4 for how the page works.
    It lists player-wide asset limits, Legacy glTF import and shader limits before the package rows.
    Its package-driven rows use `config.toml` and `codemods.ini` (§5 and §8.9 of
    [code-mods.md](code-mods.md)), outside the game-wide settings registry and export.
-   Display holds the screen, the frame rate, upscaling, anti-aliasing, frame generation and
-   latency; Graphics holds what the picture shows (shadows, lighting and effects, water,
-   detail and distance). No Graphics row or preset touches a Display row.
+   Camera holds third person, the first-person body and aiming. Display holds the screen, the
+   frame rate, anti-aliasing and colour grading; Graphics holds the preset, upscaling with
+   DirectX 12, and what the picture shows (shadows, light, sky and fog, ground, materials, water,
+   view distance, textures). Interface holds language, menus, HUD, crosshair, colours and the
+   performance overlay. No Graphics row or preset touches a Display row.
 3. **NVF Features** holds only what the owner named (`NVF_FEATURES_KEYS`: Advanced Movement,
    Grass Fires, Quick Loot, Light Campfires: owner 2026-11-28, #4885; Poker tables and Pip-Boy glance:
    owner 2026-11-27, the glance's two sizes and NPC diagonal movement: owner 2026-12-23, #9746;
@@ -81,7 +92,7 @@ one is broken. Read §1–§4 for how the page works.
    new row needs nothing for them. Simple is the single list beside the pause column;
    Advanced lays the rows in columns beside the pause column (in its place) with the rail in
    a row of framed buttons across the top, the rows spaced a little apart, their list boxes and
-   meters narrower so the names keep their room (two smaller lines before a name is cut). The Settings View row (Display › Interface) picks the view the page opens in; the View button,
+   meters narrower so the names keep their room (two smaller lines before a name is cut). The Settings View row (Interface › Menus and HUD) picks the view the page opens in; the View button,
    at the top right apart from the tabs in the same place in both views (owner 2026-12-14),
    or F2 switches. The launcher's page is not changed by it.
 9. **Categories** are open by default and stay as the player leaves them (`[UI]
@@ -127,8 +138,8 @@ say [design: #5086] (benchmark-mode.md, "Overlay").
 
 **Since the menu overhaul (2026-11-15)** the table is `SECTIONS` (`crates/nvf-settings-layout`
 since 2026-11-16, shared with the launcher) and the
-tables below are its earlier state, kept for #1953's history. Nine tabs: **Gameplay,
-Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug**, each a run of categories
+tables below are its earlier state, kept for #1953's history. Eleven tabs: **Gameplay, Camera,
+Display, Graphics, Interface, Audio, Controls, Co-op, NVF Features, Tweaks, Debug**, each a run of categories
 in the owner's order (`dev` plan of 2026-11-15; `docs/settings-reference.md` lists every row
 in it). What a category is on the page
 (the tidy-up of 2026-12-23, #9746, moved rows between tabs and made Co-op and Gameplay's Rules;
@@ -230,8 +241,8 @@ The default-off `menu-list-virtualization` row is included in `KNOWN` and shown 
 Beyond the #1953
 table above, added rows include #1966's `quality`, the overhaul's `menu-font` (#1966's `enhanced` is gone),
 #2014's nine `fps-counter-*` rows, #2242's `fps-counter-upscaling`, #5092's `fps-counter-version` (after it, not greyed: the text overlay follows it too), #2317's
-`frame-generation-frames`, #2550's `terrain-height-blend`, #2662's `grass-fire`, #2551's `terrain-anti-tiling`, #3322's `terrain-parallax` and #7342's `terrain-parallax-depth` (right after it, greyed while it is off or greyed) and #7403's `terrain-parallax-contrast` (right after the depth, greyed as it is), #2688's `sound-cover`, the casino screens' `poker-tables` (NVF Features › Gameplay, after `sprint`: the owner's word, 2026-11-27) and `caravan-tips` (Display › Interface, after `sneak-gauges`), #2670's `cloud-shadows`, #2671's `terrain-shadows`, `light-shadows` (ALC shadows, once Lamp shadows, Graphics › Shadows after `terrain-shadows`; light_shadows.rs), #2910's `gore-shake`, #2149's `smooth-terrain` and `terrain-wireframe`, the Advanced Movement rows, #2843's `shadow-resolution` (under Graphics › Shadows after `shadow-filter`), #2661's `mesh-terrain-blend` (Graphics › Detail and Distance, after the terrain rows), the six `quick-loot` rows (#2933, NVF Features › Quick Loot), the heat haze prototype's `heat-haze` (Graphics › Lighting and Effects, after `light-shafts`), #2675's `desert-haze` (after `heat-haze`), #3000's `sprint` (NVF Features › Gameplay), #2993's `aerial-perspective` (after `desert-haze`), #2995's `night-sky-detail` (after `aerial-perspective`), #3032's `volumetric-clouds`, `volumetric-light` and `volumetric-light-strength` (Graphics › Lighting and Effects), #3016's `tree-distance`, #2981's
-`authored-materials` and `authored-reflections` (Graphics › Detail and Distance, the second
+`frame-generation-frames`, #2550's `terrain-height-blend`, #2662's `grass-fire`, #2551's `terrain-anti-tiling`, #3322's `terrain-parallax` and #7342's `terrain-parallax-depth` (right after it, greyed while it is off or greyed) and #7403's `terrain-parallax-contrast` (right after the depth, greyed as it is), #2688's `sound-cover`, the casino screens' `poker-tables` (NVF Features › Gameplay, after `sprint`: the owner's word, 2026-11-27) and `caravan-tips` (Interface › Menus and HUD, after `sneak-gauges`), #2670's `cloud-shadows`, #2671's `terrain-shadows`, `light-shadows` (ALC shadows, once Lamp shadows, Graphics › Shadows after `terrain-shadows`; light_shadows.rs), #2910's `gore-shake`, #2149's `smooth-terrain` and `terrain-wireframe`, the Advanced Movement rows, #2843's `shadow-resolution` (under Graphics › Shadows after `shadow-filter`), #2661's `mesh-terrain-blend` (Graphics › NVIDIA, Upscaling and DirectX 12, after the terrain rows), the six `quick-loot` rows (#2933, NVF Features › Quick Loot), the heat haze prototype's `heat-haze` (Graphics › NVIDIA, Upscaling and DirectX 12, after `light-shafts`), #2675's `desert-haze` (after `heat-haze`), #3000's `sprint` (NVF Features › Gameplay), #2993's `aerial-perspective` (after `desert-haze`), #2995's `night-sky-detail` (after `aerial-perspective`), #3032's `volumetric-clouds`, `volumetric-light` and `volumetric-light-strength` (Graphics › NVIDIA, Upscaling and DirectX 12), #3016's `tree-distance`, #2981's
+`authored-materials` and `authored-reflections` (Graphics › Metal, Skin and Materials, the second
 right after the first; the second a list since #6035), #6151's `screen-space-reflections` (right after
 `authored-reflections`, experimental, off in every preset, read at the next start; its
 `screen-space-reflections-reach` right after it; `water-reflections` relabelled Water reflections,
@@ -242,7 +253,7 @@ row), #3569's `difficulty-player-damage`, `difficulty-npc-damage` and `difficult
 rows (Tweaks › Quality of Life › Flashlight), #3348's `hdr-output` (Display › Screen,
 after `resolution`: a list, so before the switch `borderless`), #3783's `occlusion-culling`
 (Detail and Distance, after `mesh-terrain-blend`; read at the next start), #3776's
-`decal-limit` (Graphics › Detail and Distance, after `smooth-terrain`), #3780's
+`decal-limit` (Graphics › Ground and Sand, after `smooth-terrain`), #3780's
 `texture-size` (Detail and Distance, before `anisotropic`; read at the next start),
 `texture-streaming` (right after `texture-size`; a switch, read at the next start, on by
 default since #8266; not a benchmark's), #3843's
@@ -255,8 +266,8 @@ Every preset starts with bounce light, outdoors, lamp shadows, character shadows
 Outdoors is opt-in: turning the bounce light on leaves it off until the player turns it on (owner
 decision 2026-12-11 on #4992).
 The last five rows are greyed while the bounce light is off, character shadows while the lamp
-shadows are off, and clusters while the character shadows are, or on a GPU without them. The outdoors row and both shadow rows
-also require Physical lighting to be `Off`. Under Physical lighting the look sets the bounce gain.
+shadows are off, and clusters while the character shadows are, or on a GPU without them. The outdoors row
+also requires Physical lighting to be `Off`. Under Physical lighting the look sets the bounce gain.
 If the device refuses a feature, its row explains why for the rest of the run. A switch that is on
 can still be turned off. Once off, it is greyed. On AMD integrated graphics under Windows all six
 ray-traced rows say `Off on this graphics driver (known crash)` from the first start, on or off
@@ -305,7 +316,7 @@ registrations nor `resolve_layout`'s interface change for it.
 ### Android mobile organization
 
 [design] Android uses the same dynamic settings page, adding **Mobile** after Controls.
-Desktop keeps its nine tabs and existing placements. This changes presentation only:
+Desktop keeps its eleven tabs and existing placements. This changes presentation only:
 the settings retain their registration order, keys, callbacks, saved values and defaults.
 Missing optional rows and empty headings stay omitted. Search, Changed,
 keyboard/controller navigation and row identity use the existing page implementation.
@@ -679,7 +690,7 @@ page where it was left this run: the same tab (or the Changed list), the same ch
 and first line (`pause::open_settings`, `PauseView::last`). Left from the search, it opens
 on what the search came from; the search's text is not kept. A remembered row no longer
 listed gives way to the tab's first row. Continue and a save's load start NVForever again,
-so the **tab** is also kept in `NVForever.ini` as `[UI] SettingsTab=<tab>` (its English
+so the **tab** is also kept in `NVForever.ini` as `[UI] SettingsPage=<tab>` (its English
 name, beside the other UI switch, `[UI] TileMenus`), written when the tab shown changes
 and read at start (`pause::SettingsTabStore`); the first opening of a run is on that tab,
 an unknown or missing name on the first tab. As every INI line here, an unattended run
@@ -712,7 +723,7 @@ pointer onto the middle of what was drawn for `search` or `search-field` (both t
 Wait menu's aid). The existing aids keep their grammar and their log lines. The new lines:
 
 ```text
-settings layout: tabs Gameplay, Display, Audio, Controls, Graphics, Co-op, NVF Features, Tweaks, Debug
+settings layout: tabs Gameplay, Camera, Display, Graphics, Interface, Audio, Controls, Co-op, NVF Features, Tweaks, Debug
 settings layout: menu-pause -> Gameplay > Dialogue
 settings layout: 87 row(s) in 7 tab(s), 0 not in the table
 pause menu: tab Display; selected resolution
@@ -738,8 +749,8 @@ pause menu: changed defaults; keys difficulty,crosshair-style,god-mode
 controls: padbind:Jump, rumble back to the game's
 pause menu: the pointer on heading-down
 pause menu: settings open on Debug; selected god-mode
-settings page: [UI] SettingsTab=Graphics kept in <home>/NVForever.ini
-settings page: [UI] SettingsTab=Graphics read from <home>/NVForever.ini
+settings page: [UI] SettingsPage=Graphics kept in <home>/NVForever.ini
+settings page: [UI] SettingsPage=Graphics read from <home>/NVForever.ini
 pause menu: hover Debug
 pause menu: inspect: hovered Debug
 ```
@@ -778,7 +789,7 @@ units wide and a two-line note at 16:9 may take three or four).
 
 [design: #5091] A row read once when the game starts (`settings::set_applies_at_start`;
 its note says "next start" or "restart") changes nothing in the running game. With the
-Display › Interface row **Offer a restart after changes** on (`restart-prompt`, off by
+Interface › Menus and HUD row **Offer a restart after changes** on (`restart-prompt`, off by
 default), leaving the page after changing such a row asks once, over the pause menu's
 column or the main menu, in a form over the menu (`FormOver`):
 

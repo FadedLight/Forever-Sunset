@@ -1,6 +1,6 @@
 //! The ray-traced lighting rows (#3009) [design]: the player's switches for what was, until now,
 //! behind developer aids alone, an engineering choice of NVForever's, not the original game's.
-//! Six rows under Graphics > Lighting and Effects, **off in every preset** (the maintainer's
+//! Six rows under Graphics > NVIDIA, Upscaling and DirectX 12, **off in every preset** (the maintainer's
 //! defaults do not change), each read once at the start like Physical lighting
 //! (`settings::physical_pbr_asked`): the command line's (`--graphics-only`), then the INI's
 //! stored row ([`decide`]).

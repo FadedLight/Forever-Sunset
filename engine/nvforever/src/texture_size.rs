@@ -90,7 +90,7 @@ fn take(w: &mut World, text: &str) -> bool {
     true
 }
 
-/// Registers the Texture size row (Graphics › Detail and Distance; nvf-settings-layout places
+/// Registers the Texture size row (Graphics › Textures and Memory; nvf-settings-layout places
 /// it). Its value before the INI is read is the default (Full, or the test aid's): what
 /// Defaults puts back. The INI's saved value replaces it at PostStartup.
 pub fn add_row(app: &mut App, group: &'static str) {

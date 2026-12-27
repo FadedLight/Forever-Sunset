@@ -53,9 +53,9 @@
 //! to <new>`, `pause menu: rename refused: <why>`, `pause menu: rename cancelled`.
 //!
 //! **The settings page** (#1953; docs/design/settings-page.md) lists the rows of
-//! [`crate::settings`] and the controls of `crate::bindings` in nine standard tabs, the original's
-//! four categories first: Gameplay, Display, Audio, Controls, then Graphics, NVF Features,
-//! Tweaks and Debug. Code Mods follows Debug when packages are discovered
+//! [`crate::settings`] and the controls of `crate::bindings` in eleven standard tabs, after a
+//! first page, Overview, with the rows used most and a way to each part of the others
+//! (Nuclear Sunset fork). Code Mods follows Debug when packages are discovered
 //! (`crate::settings_layout` says each row's tab and category; a row it does
 //! not name stays under the group it registered with) [design: #1953, the menu overhaul].
 //! Left of the column, from the rows' top, the rail lists Changed and the tabs; the search's
@@ -74,10 +74,10 @@
 //! **Where it opens** [design: #1953, the fork owner's request 2026-11-09]: Settings opens
 //! the page where it was left this run, its tab (or the Changed list), chosen row and first
 //! line ([`open_settings`]; left from the search, on what the search came from). The tab is
-//! kept across runs too, as `[UI] SettingsTab=<tab>` of `NVForever.ini`, written when it
+//! kept across runs too, as `[UI] SettingsPage=<tab>` of `NVForever.ini`, written when it
 //! changes and read at start ([`SettingsTabStore`]; an unknown name opens the first tab;
 //! an unattended run in the player's home neither reads nor writes it). Log `pause menu:
-//! settings open on <tab>; selected <row>`, `settings page: [UI] SettingsTab=<tab> kept in
+//! settings open on <tab>; selected <row>`, `settings page: [UI] SettingsPage=<tab> kept in
 //! <ini>` / `read from <ini>`. A rail line under the pointer is drawn bright with the
 //! highlight box's line round it, unfilled, and the focus sound plays once as the pointer
 //! comes onto it (`pause menu: hover <line>`); the keys' line keeps its filled box.
@@ -1378,6 +1378,8 @@ const HEADING_NOTE: &str = "Enter or a click opens or closes this category; Left
 const GROUP_NOTE: &str = "Which group of tweaks the list shows: Enter or a click opens the groups, Left and Right step. The search finds every tweak.";
 /// The Tweaks tab's Category row's label [design: owner 2026-11-15].
 const GROUP_ROW: &str = "Category";
+/// What a line of the settings' first page that leads to another page says at its value.
+const OPEN_PAGE: &str = "Open";
 /// A control's value while it waits for its new key.
 const WAITING: &str = "Press a key...";
 /// The same with a controller.
@@ -1953,7 +1955,7 @@ fn is_meter(settings: &Settings, id: RowId) -> bool {
     match id {
         RowId::Setting(i) => settings.list().get(i).is_some_and(|s| s.slider.is_some()),
         RowId::Control(c) => steps_a_number(c),
-        RowId::Heading(_) | RowId::Group | RowId::Package(_) => false,
+        RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => false,
     }
 }
 
@@ -3118,6 +3120,7 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
         RowId::Setting(i) => list.get(i).map(|s| on_page(s.label)),
         RowId::Control(c) => Some(on_page(control_line(d, c).0)),
         RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+        RowId::Page(i) => crate::settings_view::START_PAGES.get(i).map(|p| tr(p.name).to_string()),
     });
     let note = match cut_name.filter(|name| f.entry.font.width(name) > tile_room) {
         Some(name) => format!("{name}: {note}"),
@@ -3262,7 +3265,7 @@ fn heading_words(p: crate::settings_layout::Placement, crumbs: bool) -> String {
 /// What a list with no rows says: a tab, the search, the Changed list.
 fn empty_words(scope: SettingsScope) -> &'static str {
     match scope {
-        SettingsScope::Tab(_) => NO_ROWS,
+        SettingsScope::Tab(_) | SettingsScope::Start => NO_ROWS,
         SettingsScope::Search => NO_RESULTS,
         SettingsScope::Changed => NO_CHANGED,
     }
@@ -3430,6 +3433,16 @@ fn row_body(r: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[S
             name_line(r, &on_page(GROUP_ROW), &parts, color(Shade::Bright));
             list_row(r, look, &parts, id, group, (group, false), d.dropdown.is_some_and(|o| o.row == GROUP_LIST), true);
         }
+        // A line of the first page: its page's name; on a tile, whose name stands over it, the
+        // word for going there.
+        RowId::Page(i) => {
+            let Some(page) = crate::settings_view::START_PAGES.get(i) else { return };
+            let word = tr(OPEN_PAGE);
+            let parts = parts(ValueKind::Centred(width(word)));
+            name_line(r, tr(page.name), &parts, color(Shade::Bright));
+            let word = fit_text(width, word, parts.text_room());
+            sm_text(r, &f.entry, &word, parts.text_x(width(&word)), BASE + 2.0, color(Shade::Bright));
+        }
         RowId::Heading(_) | RowId::Package(_) => {}
     }
 }
@@ -3479,6 +3492,10 @@ fn tile_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
             (on_page(s.label), d.disabled.get(i).copied().flatten().is_some(), s.slider.is_some())
         }
         RowId::Control(c) => (on_page(control_line(d, c).0), d.control_greyed(c).is_some(), steps_a_number(c)),
+        RowId::Page(i) => {
+            let Some(page) = crate::settings_view::START_PAGES.get(i) else { return };
+            (tr(page.name).into(), false, false)
+        }
         RowId::Heading(_) | RowId::Group | RowId::Package(_) => return,
     };
     let adjusting = d.adjusting == Some(id);
@@ -3544,6 +3561,7 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
         RowId::Package(i) => return d.code_mods.as_ref().and_then(|(panel, rows)| rows.get(i).map(|r| panel.note(r))).unwrap_or_default(),
         RowId::Heading(_) => return tr(HEADING_NOTE).to_string(),
         RowId::Group => return tr(GROUP_NOTE).to_string(),
+        RowId::Page(i) => return crate::settings_view::START_PAGES.get(i).map_or_else(String::new, |p| tr(p.note).to_string()),
     };
     // On a tile Left and Right move on until Enter or A [design: the tiled page].
     let tiled = d.tiles > 1;
@@ -3654,14 +3672,38 @@ fn rail_row(root: &mut ChildSpawnerCommands, f: &Faces, d: &Drawn, lb: ListBox, 
         let title = widths(&f.title);
         if total(&title) <= room { (&f.title, title) } else { (&f.small, widths(&f.small)) }
     };
+    // More pages than fit even so: the ones round the page listed (or the one the keys are
+    // on), so its button is always there; the keys reach the others.
+    let at = lines.iter().position(|r| d.focus == SettingsFocus::Rail(*r)).or_else(|| lines.iter().position(|r| RailItem::of(d.scope) == Some(*r))).unwrap_or(0);
+    let shown = rail_window(&w, room, at);
+    let (lines, w) = (&lines[shown.clone()], &w[shown]);
     // The buttons widened alike to fill that span.
-    let spare = ((room - total(&w)) / w.len().max(1) as f32).max(0.0);
+    let spare = ((room - total(w)) / w.len().max(1) as f32).max(0.0);
     let mut x = lb.left;
-    for (item, w) in lines.iter().zip(w.into_iter().map(|w| w + spare)) {
+    for (item, w) in lines.iter().zip(w.iter().map(|w| w + spare)) {
         let hovered = d.rail_hover == Some(*item);
         let state = RowButton { shown: RailItem::of(d.scope) == Some(*item), hovered, focused: d.focus == SettingsFocus::Rail(*item) };
         row_button(root, face, rail_label(*item), from_middle(x, RAIL_ROW_TOP, w, ITEM), w, state, PauseButton::Rail(*item), glyphs);
         x += w + RAIL_ROW_GAP;
+    }
+}
+
+/// The buttons of [`rail_row`] drawn in `room`, of all their `widths`: every one that fits,
+/// button `at` always among them, those after it before those ahead of it.
+fn rail_window(widths: &[f32], room: f32, at: usize) -> std::ops::Range<usize> {
+    if widths.is_empty() {
+        return 0..0;
+    }
+    let at = at.min(widths.len() - 1);
+    let (mut first, mut end, mut used) = (at, at + 1, widths[at]);
+    loop {
+        let before = first.checked_sub(1).filter(|k| used + RAIL_ROW_GAP + widths[*k] <= room);
+        let after = Some(end).filter(|k| *k < widths.len() && used + RAIL_ROW_GAP + widths[*k] <= room);
+        match (before, after) {
+            (_, Some(k)) => (end, used) = (k + 1, used + RAIL_ROW_GAP + widths[k]),
+            (Some(k), None) => (first, used) = (k, used + RAIL_ROW_GAP + widths[k]),
+            (None, None) => return first..end,
+        }
     }
 }
 
@@ -4699,6 +4741,14 @@ fn track_first(w: Window, rows: usize, y: f32, last: usize, cols: usize, per: us
     }
 }
 
+/// The page a line of the settings' first page goes to on `action`.
+fn start_page_of(id: RowId, action: RowAction) -> Option<&'static crate::settings_view::StartPage> {
+    match (id, action) {
+        (RowId::Page(i), RowAction::Activate | RowAction::Step(1)) => crate::settings_view::START_PAGES.get(i),
+        _ => None,
+    }
+}
+
 /// Whether row `id` takes A and D as Left and Right (a slider, a list; a switch takes the
 /// arrows only, as before).
 fn takes_letters(settings: &Settings, id: RowId) -> bool {
@@ -4706,7 +4756,7 @@ fn takes_letters(settings: &Settings, id: RowId) -> bool {
         RowId::Setting(i) => settings.choices(i).is_some() || settings.list().get(i).is_some_and(|s| s.slider.is_some()),
         RowId::Control(c) => matches!(c, ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow),
         RowId::Group => true,
-        RowId::Heading(_) | RowId::Package(_) => false,
+        RowId::Heading(_) | RowId::Package(_) | RowId::Page(_) => false,
     }
 }
 
@@ -4936,7 +4986,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
         // the menu overhaul, owner 2026-11-15].
         RowId::Heading(p) => {
             // On the search and the Changed list a place, for this run only.
-            let crumb = !matches!(view.scope, SettingsScope::Tab(_));
+            let crumb = !matches!(view.scope, SettingsScope::Tab(_) | SettingsScope::Start);
             let now = if crumb { view.folding.crumb_open(&p) } else { view.folding.is_open(&p) };
             let open = match action {
                 Activate => !now,
@@ -4960,6 +5010,8 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
             Step(s) => fx.group_step = Some(s),
             Clear => {}
         },
+        // Taken before this ([`start_page_of`]): it changes what is listed.
+        RowId::Page(_) => {}
     }
 }
 
@@ -5056,14 +5108,14 @@ fn changed_defaults(view: &PauseView, list: &[Setting], commands: &mut Commands)
         .iter()
         .filter_map(|id| match id {
             RowId::Setting(i) => Some(*i),
-            RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+            RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => None,
         })
         .collect();
     let controls: Vec<ControlRow> = ids
         .iter()
         .filter_map(|id| match id {
             RowId::Control(c) => Some(*c),
-            RowId::Setting(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+            RowId::Setting(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => None,
         })
         .collect();
     commands.queue(move |world: &mut World| {
@@ -5110,11 +5162,11 @@ fn open_search(view: &mut PauseView, selected: Option<RowId>) {
 
 /// The settings page opened from the column (or the main menu, a script): where it was
 /// left this run, its row and first line ([`PauseView::last`]); the first time, on the tab
-/// the INI keeps (`kept`, [`SettingsTabStore`]) or the first tab [design: #1953, the fork
+/// the INI keeps (`kept`, [`SettingsTabStore`]) or the first page [design: #1953, the fork
 /// owner's request 2026-11-09]. A remembered row no longer listed gives way to the tab's
 /// first row (`crate::settings_view::normalize`).
 fn open_settings(page: &mut Page, view: &mut PauseView, kept: Option<&'static str>) {
-    let (scope, selected, scroll) = view.last.unwrap_or((kept.map_or_else(SettingsScope::default, SettingsScope::Tab), None, 0));
+    let (scope, selected, scroll) = view.last.unwrap_or((kept.map_or(SettingsScope::Start, SettingsScope::Tab), None, 0));
     show_scope(page, view, scope);
     view.scroll = scroll;
     // The window as it was left: its row counts as followed, so it is not pulled back up
@@ -5135,7 +5187,7 @@ fn remember(view: &mut PauseView, selected: Option<RowId>) {
 /// The INI section and key the settings page's tab is kept under, beside the other UI
 /// switches (`[UI] TileMenus`, `crate::tiles::vanilla`) [design: #1953].
 pub const TAB_SECTION: &str = crate::tiles::vanilla::SECTION;
-pub const TAB_KEY: &str = "SettingsTab";
+pub const TAB_KEY: &str = "SettingsPage";
 /// The categories opened or closed against their default ([`Folding::to_ini`]) and the
 /// Tweaks tab's group shown, beside the tab [design: the menu overhaul, owner 2026-11-15:
 /// "collapsing stays however the user left it"].
@@ -5146,7 +5198,7 @@ pub const GROUP_KEY: &str = "SettingsTweaksCategory";
 pub const STYLE_KEY: &str = "SettingsLayout";
 
 /// The settings page's tab kept across runs (Continue and a save's load start NVForever
-/// again): read once at start from `[UI] SettingsTab=` of the INI the settings page uses
+/// again): read once at start from `[UI] SettingsPage=` of the INI the settings page uses
 /// (`crate::settings::SettingsFile`: an unattended run in the player's own home reads and
 /// writes none), written when the tab shown changes, by its English name; an unknown or
 /// missing name opens the first tab [design: #1953].
@@ -5517,7 +5569,7 @@ fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entr
     // (translated), or the empty list's.
     let mut words: Vec<String> = rail.iter().filter(|r| !matches!(r, RailItem::Defaults | RailItem::Back)).map(|r| rail_label(*r).to_string()).collect();
     words.push(format!("{}: {}", tr(SEARCH), view.search.query));
-    let crumbs = !matches!(view.scope, SettingsScope::Tab(_));
+    let crumbs = !matches!(view.scope, SettingsScope::Tab(_) | SettingsScope::Start);
     words.extend(entries.iter().filter_map(|e| match e {
         ViewEntry::Heading(p) | ViewEntry::Crumb(p) => Some(heading_words(*p, crumbs)),
         ViewEntry::Row(_) | ViewEntry::Gap => None,
@@ -5874,6 +5926,12 @@ fn choose(
             view.focus = SettingsFocus::Rows;
             view.scroll = 0;
             *page = Page::Settings { selected: None };
+            continue;
+        }
+        if item == "start" {
+            // `start`: the first page.
+            show_scope(&mut page, &mut view, SettingsScope::Start);
+            log_tab = true;
             continue;
         }
         if item == "changed" {
@@ -6648,12 +6706,13 @@ fn choose(
             let tabs = layout.tab_names();
             // The tab `step` from what is listed, round the ends (from a search or the
             // Changed list: the first or the last).
-            let tab_from = |scope: SettingsScope, step: i32| -> &'static str {
-                let n = tabs.len() as i32;
-                match tabs.iter().position(|t| SettingsScope::Tab(t) == scope) {
-                    Some(at) => tabs[(at as i32 + step).rem_euclid(n) as usize],
-                    None if step < 0 => tabs[tabs.len() - 1],
-                    None => tabs[0],
+            let tab_from = |scope: SettingsScope, step: i32| -> SettingsScope {
+                // The first page is before the first tab.
+                let pages: Vec<SettingsScope> = std::iter::once(SettingsScope::Start).chain(tabs.iter().map(|t| SettingsScope::Tab(t))).collect();
+                match pages.iter().position(|p| *p == scope) {
+                    Some(at) => pages[(at as i32 + step).rem_euclid(pages.len() as i32) as usize],
+                    None if step < 0 => pages[pages.len() - 1],
+                    None => pages[0],
                 }
             };
             let mut sel = *selected;
@@ -6829,8 +6888,8 @@ fn choose(
                     view.focus = SettingsFocus::Rows;
                     heading = Some(step);
                 }
-                _ if pressed.just(KeyCode::Tab) && !pressed.shift() => to_scope = Some(SettingsScope::Tab(tab_from(view.scope, 1))),
-                _ if pressed.just(KeyCode::Tab) || pressed.just(KeyCode::F1) => to_scope = Some(SettingsScope::Tab(tab_from(view.scope, -1))),
+                _ if pressed.just(KeyCode::Tab) && !pressed.shift() => to_scope = Some(tab_from(view.scope, 1)),
+                _ if pressed.just(KeyCode::Tab) || pressed.just(KeyCode::F1) => to_scope = Some(tab_from(view.scope, -1)),
                 // The Simple and Advanced views (#7674): F2, as the View button.
                 _ if pressed.just(KeyCode::F2) => rail_take = Some(RailItem::View(view.simple())),
                 _ if pressed.just(KeyCode::F6) => {
@@ -6922,6 +6981,7 @@ fn choose(
             } }
             match rail_take {
                 Some(RailItem::Tab(t)) => to_scope = Some(SettingsScope::Tab(t)),
+                Some(RailItem::Start) => to_scope = Some(SettingsScope::Start),
                 Some(RailItem::Changed) => to_scope = Some(SettingsScope::Changed),
                 Some(RailItem::View(simple)) => {
                     view.advanced_view = simple;
@@ -6941,6 +7001,12 @@ fn choose(
                 Some(RailItem::Back) => leave = true,
                 None => {}
             }
+            // A line of the first page: Enter, a click or Right goes to its page, on its category.
+            let page_heading = row_act.and_then(|(id, a)| start_page_of(id, a));
+            if let Some(p) = page_heading {
+                row_act = None;
+                to_scope = Some(SettingsScope::Tab(p.tab));
+            }
             if !leave {
                 if let Some(scope) = to_scope {
                     let on_rail = matches!(view.focus, SettingsFocus::Rail(_));
@@ -6951,7 +7017,7 @@ fn choose(
                         close_search(&mut view);
                     }
                     view.scope = scope;
-                    sel = None;
+                    sel = page_heading.and_then(|p| p.target()).map(RowId::Heading);
                     rows = sv::project(layout, list, scope, &vis, &view.found, &view.folding);
                     // On the rail the keys stay there, on the tab's line; a tab taken with
                     // rows to choose gives them to the rows (a click, Enter on the rail).
@@ -7374,6 +7440,7 @@ fn choose(
         remember(&mut view, selected);
         let tab = match view.last {
             Some((SettingsScope::Tab(t), ..)) => Some(t),
+            Some((SettingsScope::Start, ..)) => Some(crate::settings_view::START),
             _ => None,
         };
         if let (Some(t), Some(store)) = (tab, tab_store.as_mut()) {
@@ -7386,7 +7453,7 @@ fn choose(
             info!("pause menu: settings open on {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
         }
         if log_tab {
-            let what = if matches!(view.scope, SettingsScope::Tab(_)) { "tab" } else { "list" };
+            let what = if matches!(view.scope, SettingsScope::Tab(_) | SettingsScope::Start) { "tab" } else { "list" };
             info!("pause menu: {what} {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
         }
         if let Some(k) = log_select {
@@ -7749,7 +7816,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         let ids = match view.scope {
             SettingsScope::Search => &view.found.search[..],
             SettingsScope::Changed => &view.found.changed[..],
-            SettingsScope::Tab(_) => &[][..],
+            SettingsScope::Tab(_) | SettingsScope::Start => &[][..],
         };
         let places = if ids.is_empty() { Vec::new() } else { crate::settings_view::place_counts(layout, &list, ids, &vis) };
         let headings = lines
@@ -7805,7 +7872,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         let ids = match view.scope {
             SettingsScope::Search => view.found.search.as_slice(),
             SettingsScope::Changed => view.found.changed.as_slice(),
-            SettingsScope::Tab(_) => &[],
+            SettingsScope::Tab(_) | SettingsScope::Start => &[],
         };
         let vis = Visibility::of_world(world);
         crate::settings_view::stands_for(&list, ids, &vis).into_iter().map(|(by, rows)| (by, rows.into_iter().map(|r| stand_in_name(&list, r)).collect())).collect()
@@ -7927,6 +7994,7 @@ fn stand_in_name(list: &[Setting], id: RowId) -> String {
         RowId::Heading(p) => tr(p.heading.unwrap_or(p.tab)).to_string(),
         RowId::Package(_) => tr("Code Mods").to_string(),
         RowId::Group => tr(GROUP_ROW).to_string(),
+        RowId::Page(i) => crate::settings_view::START_PAGES.get(i).map_or_else(String::new, |p| tr(p.name).to_string()),
     }
 }
 
@@ -9167,7 +9235,7 @@ mod tests {
             .into_iter()
             .filter(|tab| *tab != codemod_settings::TAB)
             .map(RailItem::Tab);
-        assert_eq!(rail, [RailItem::View(true), RailItem::Changed].into_iter().chain(standard_tabs).collect::<Vec<_>>());
+        assert_eq!(rail, [RailItem::View(true), RailItem::Start, RailItem::Changed].into_iter().chain(standard_tabs).collect::<Vec<_>>());
         // The search's box over the rows, on a tab, with nothing typed.
         assert!(buttons.contains(&PauseButton::SearchField));
         assert_eq!(world.resource::<PauseView>().drawn.as_ref().unwrap().search, Some((String::new(), false)));
@@ -9204,6 +9272,54 @@ mod tests {
         assert_eq!(rail.first(), Some(&RailItem::View(false)), "{rail:?}");
         assert!(rail.contains(&RailItem::Tab("Debug")), "{rail:?}");
         assert_eq!(rows_drawn, [RowId::Setting(0), RowId::Setting(1)], "Advanced lists every row");
+    }
+
+    #[test]
+    fn the_row_of_pages_always_holds_the_one_listed() {
+        let w = [100.0; 6];
+        assert_eq!(rail_window(&w, 1000.0, 3), 0..6, "all fit");
+        let three = 300.0 + 2.0 * RAIL_ROW_GAP;
+        assert_eq!(rail_window(&w, three, 0), 0..3);
+        assert_eq!(rail_window(&w, three, 2), 2..5);
+        assert_eq!(rail_window(&w, three, 5), 3..6);
+        assert_eq!(rail_window(&w, 10.0, 4), 4..5, "one at least");
+        assert_eq!(rail_window(&[], 10.0, 0), 0..0);
+    }
+
+    /// The first page: opened when no page is kept, its rows those a run has, and a line of it
+    /// goes to its page on its category (Nuclear Sunset fork, Light 2026-12-27).
+    #[test]
+    fn the_first_page_lists_the_usual_rows_and_leads_to_the_others() {
+        use crate::settings_view::{START_PAGES, START_ROWS};
+        let rows = [("difficulty", "Gameplay"), ("quality", "Graphics"), ("ground-detail", "Graphics"), ("god-mode", "Debug")];
+        let mut app = search_app(&rows, "", SettingsFocus::Rows);
+        *app.world_mut().resource_mut::<Page>() = Page::Main;
+        app.insert_resource(PauseView::default());
+        app.world_mut().resource_mut::<PauseAid>().actions = vec![(0.0, "settings".into())];
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Start);
+        let list = app.world().resource::<Settings>().list().to_vec();
+        let layout = crate::settings_layout::resolve_layout(&list);
+        let listed = crate::settings_view::project(&layout, &list, SettingsScope::Start, &Default::default(), &Default::default(), &Default::default());
+        let ids: Vec<RowId> = listed.iter().filter_map(|e| if let ViewEntry::Row(id) = e { Some(*id) } else { None }).collect();
+        assert_eq!(ids[0], RowId::Setting(1), "Quality first, then as START_ROWS has them: {ids:?}");
+        assert!(ids.contains(&RowId::Setting(0)) && !ids.contains(&RowId::Setting(3)), "{ids:?}");
+        let to = START_PAGES.iter().position(|p| p.name == "World Detail").unwrap();
+        assert!(ids.contains(&RowId::Page(to)));
+        *app.world_mut().resource_mut::<Page>() = Page::Settings { selected: Some(RowId::Page(to)) };
+        app.world_mut().resource_mut::<PauseAid>().actions = vec![(0.0, "pick".into())];
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab("Graphics"));
+        let Page::Settings { selected: Some(RowId::Heading(p)) } = *app.world().resource::<Page>() else { panic!("on the category") };
+        assert_eq!(p.path(), "Graphics > Ground and Sand");
+        // Every row and page named is one the shared table has.
+        for key in START_ROWS {
+            assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.keys.contains(key)), "{key}");
+        }
+        for p in START_PAGES {
+            assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.placement.tab == p.tab && (p.heading.is_none() || s.placement.heading == p.heading)), "{}", p.name);
+            assert!(p.note.chars().count() <= 200, "{}", p.name);
+        }
     }
 
     /// The View switch is a button of its own at the top right, in the same place and the
@@ -9299,7 +9415,7 @@ mod tests {
         *app.world_mut().resource_mut::<Page>() = Page::Settings { selected: Some(RowId::Setting(3)) };
         app.update();
         assert_eq!(*app.world().resource::<Page>(), Page::Settings { selected: Some(RowId::Setting(2)) });
-        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab("Display"));
+        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab("Interface"));
         // Custom chosen: the sliders show, the choice stays on the colour, red is listed.
         app.world_mut().insert_resource(crate::ui_colour::CustomColours([true, false]));
         app.update();
@@ -9966,13 +10082,13 @@ mod tests {
         open_settings(&mut page, &mut view, None);
         assert_eq!((page, view.scope, view.scroll), (Page::Settings { selected: Some(RowId::Setting(1)) }, SettingsScope::Tab("Audio"), 0));
         assert_eq!(view.search, SearchState::default());
-        // The first time in a run: the INI's tab, else the first.
+        // The first time in a run: the INI's tab, else the first page.
         let mut fresh = PauseView::default();
         open_settings(&mut page, &mut fresh, Some("Graphics"));
         assert_eq!((page, fresh.scope), (Page::Settings { selected: None }, SettingsScope::Tab("Graphics")));
         let mut fresh = PauseView::default();
         open_settings(&mut page, &mut fresh, None);
-        assert_eq!(fresh.scope, SettingsScope::default());
+        assert_eq!(fresh.scope, SettingsScope::Start);
     }
 
     #[test]
@@ -10029,7 +10145,7 @@ mod tests {
         let mut store = SettingsTabStore { path: Some(path.clone()), tab: None, folding: None };
         store.keep("Graphics");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("grass=0") && text.contains("[UI]") && text.contains("SettingsTab=Graphics"), "{text}");
+        assert!(text.contains("grass=0") && text.contains("[UI]") && text.contains("SettingsPage=Graphics"), "{text}");
         // Read back at the next start.
         let mut app = App::new();
         app.insert_resource(crate::settings::SettingsFile(Some(path.clone()))).init_resource::<SettingsTabStore>();
@@ -10042,13 +10158,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // The settings page opens on the kept tab; an unknown name on the first.
         let rows = [("difficulty", "Gameplay"), ("grade", "Display"), ("god-mode", "Debug")];
-        for (kept, shown) in [("Graphics", "Graphics"), ("Nope", "Gameplay")] {
+        for (kept, shown) in [("Graphics", SettingsScope::Tab("Graphics")), ("Overview", SettingsScope::Start), ("Nope", SettingsScope::Start)] {
             let mut app = search_app(&rows, "", SettingsFocus::Rows);
             *app.world_mut().resource_mut::<Page>() = Page::Main;
             app.insert_resource(PauseView::default()).insert_resource(SettingsTabStore { path: None, tab: Some(kept.into()), folding: None });
             app.world_mut().resource_mut::<PauseAid>().actions = vec![(0.0, "settings".into())];
             app.update();
-            assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab(shown), "{kept}");
+            assert_eq!(app.world().resource::<PauseView>().scope, shown, "{kept}");
         }
     }
 

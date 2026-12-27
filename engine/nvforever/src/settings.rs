@@ -543,7 +543,7 @@ fn register_third_motion(app: &mut App) {
     ] {
         add_setting(app, Setting::slider(key, GROUP_PICTURE, label, note, slider));
     }
-    // The Detached camera's lean into starts, stops and turns: in Gameplay › Camera after
+    // The Detached camera's lean into starts, stops and turns: in Camera › Third Person after
     // `detached-camera-idles`, greyed while `detached-camera` is off
     // (`nvf_settings_layout::NEEDS`), on by default; kept with the body motion it is drawn
     // with, but needing none of its rows [design: owner 2026-12-08, #6536].
@@ -1249,11 +1249,11 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
 const BENCHMARK_ELSEWHERE: &[&str] = &[DEFERRED_PRESENT_KEY];
 
 /// Whether a benchmark run with stored settings reads the row `key` (any case): a row the
-/// settings page shows on its Graphics or Display tab (`nvf_play::settings_layout::SECTIONS`)
+/// settings page shows on its Graphics, Display or Interface tab (`nvf_play::settings_layout::SECTIONS`)
 /// and not one of [`BENCHMARK_ABSENT`], or one of [`BENCHMARK_ELSEWHERE`].
 pub(crate) fn benchmark_reads(key: &str) -> bool {
     let tab = nvf_play::settings_layout::SECTIONS.iter().find(|s| s.keys.iter().any(|k| k.eq_ignore_ascii_case(key))).map(|s| s.placement.tab);
-    BENCHMARK_ELSEWHERE.iter().any(|k| k.eq_ignore_ascii_case(key)) || matches!(tab, Some("Graphics" | "Display")) && !BENCHMARK_ABSENT.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+    BENCHMARK_ELSEWHERE.iter().any(|k| k.eq_ignore_ascii_case(key)) || matches!(tab, Some("Graphics" | "Display" | "Interface")) && !BENCHMARK_ABSENT.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
 }
 
 /// How many of the rows a benchmark run reads ([`benchmark_rows_only`]'s lines) `text` holds:
@@ -6003,7 +6003,7 @@ mod benchmark_tests {
         app.world().resource::<Settings>().list().iter().map(|s| s.key).collect()
     }
 
-    /// Every row of the Graphics and Display tabs is read by a benchmark with stored settings
+    /// Every row of the Graphics, Display and Interface tabs is read by a benchmark with stored settings
     /// or left out for a reason; the rows it registers are those it reads, none of the play
     /// mode's, and every one of them reads its state from the explorer's resources.
     #[test]
@@ -6011,9 +6011,9 @@ mod benchmark_tests {
         let _offer_probe = crate::dlss_download::TestOfferProbe::new(Some(false));
         let app = explorer_app();
         let registered = keys(&app);
-        let tabs: Vec<&str> = nvf_play::settings_layout::SECTIONS.iter().filter(|s| matches!(s.placement.tab, "Graphics" | "Display")).flat_map(|s| s.keys.iter().copied()).collect();
+        let tabs: Vec<&str> = nvf_play::settings_layout::SECTIONS.iter().filter(|s| matches!(s.placement.tab, "Graphics" | "Display" | "Interface")).flat_map(|s| s.keys.iter().copied()).collect();
         for (key, why) in BENCHMARK_ABSENT {
-            assert!(tabs.contains(key), "{key}: left out, but on neither tab");
+            assert!(tabs.contains(key), "{key}: left out, but on none of these tabs");
             assert!(!why.is_empty() && !registered.contains(key), "{key}: left out, but registered");
         }
         for key in &tabs {

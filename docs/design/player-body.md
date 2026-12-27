@@ -124,7 +124,7 @@ point].
   circling angles, the shoulder offset fading to the centre as it turns away from
   behind; from first person the view shows the third-person body meanwhile. Let go, it
   swings back behind (time constant 0.15 s) and first person returns.
-- Detached, 360-degree movement (the settings page's Gameplay › Camera switch "Detached
+- Detached, 360-degree movement (the settings page's Camera › Third Person switch "Detached
   third-person camera", off by default; the owner 2026-10-27, and 2026-12-07, #6536, the
   rows under it): in third person the mouse turns the camera, kept at its shoulder offset,
   and not the player; moving, the player turns to the pushed way as the camera sees it and
@@ -168,7 +168,7 @@ point].
   `ThirdMotionSettings::accel_lean`). The log
   says `detached camera lean: …` while it shows (debug) and `detached camera lean summary:
   …, in all N degrees` (the most whole lean) at exit [design: not in the original; the maximums from the owner's request, #6536].
-- Holstered spot (the settings page's Gameplay › Camera switch "Holstered camera spot",
+- Holstered spot (the settings page's Camera › Third Person switch "Holstered camera spot",
   off by default; the owner 2026-12-07, #6536): in third person with the weapon away the
   camera sits at a shoulder offset of its own (Holstered camera sideways and height, 0
   and −10 by default: straight behind), with it drawn at the shoulder above. Drawing or
@@ -186,7 +186,7 @@ point].
   the point on its line, still land under it. The log says `camera: shoulder eased to
   aiming`, `… to holstered` or `… to drawn` when the camera arrives [design: not in the
   original; `control::wanted_spot`, `control::ease_spot`; values chosen from screenshots].
-- Vanity camera on a key (the settings page's Gameplay › Camera switch "Vanity camera on a
+- Vanity camera on a key (the settings page's Camera › Third Person switch "Vanity camera on a
   key", off by default, and the three sliders under it; the owner 2026-12-07, #6536): in third
   person a double tap of the Vanity Camera key (Controls › Actions; Z by default, Grab's key,
   `bindings::KeyTaps`) circles the camera as Toggle POV held does, without turning the
@@ -898,7 +898,7 @@ tuned by eye]:
   whole bob gone in the air the view rose 2.6 units over a running jump, sank back for
   half a second after it and dipped a second time at the first footfall). The arms' own bob
   (§1.4a) comes on top. A switch registered in the settings page's Display group and
-  shown under NVF Features › Advanced movement (Gameplay › Camera until 2026-11-13, then
+  shown under NVF Features › Advanced movement (Camera › Third Person until 2026-11-13, then
   Gameplay › Advanced Inertia until 2026-11-15; `head-bob`,
   `--head-bob` / `--no-head-bob`; settings-page.md), off by default since 2026-11-16.
 - Head inertia (owner's playtest of 2026-11-13: "we should add inertia to it"): the

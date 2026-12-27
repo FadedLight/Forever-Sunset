@@ -3380,7 +3380,7 @@ fn pick_initial_classic_part(v: &mut VatsMode, target: ClassicTarget, auto_head:
 }
 
 /// The line the classic style takes its targets along on entering (and the holstered
-/// entry's check for one): with the detached camera (Gameplay › Camera, #6510) the camera's
+/// entry's check for one): with the detached camera (Camera › Third Person, #6510) the camera's
 /// view line, where the crosshair is, since the body turns to the way it moves and can
 /// face away from what the screen shows; otherwise the player's own look, which the
 /// camera follows [design: #7889].

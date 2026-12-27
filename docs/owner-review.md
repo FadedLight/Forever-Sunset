@@ -246,7 +246,7 @@ the bullet and note the ruling in the spec it links to.
   limit ([sprint.rs](../engine/nvf-play/src/sprint.rs), "What stops it").
 
 - **The closer aiming camera and how fast the camera moves between spots (#6799).**
-  [design, #6799] Gameplay › Camera's `aim-shoulder-camera` (the third-person camera
+  [design, #6799] Camera › Third Person's `aim-shoulder-camera` (the third-person camera
   coming in over the shoulder while you aim) is a choice to make: ship it on or off?
   And the camera's move between its spots (behind you, over the shoulder, the aiming
   spot) now takes about 2 frames, close to a cut; about 0.4 s would glide instead, but

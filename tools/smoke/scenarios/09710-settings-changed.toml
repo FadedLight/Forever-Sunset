@@ -17,7 +17,7 @@ order = [[
   { text = "pause menu: list Changed; selected difficulty", label = "the Changed list opens on its first row" },
   { text = "pause menu: changed 3 row(s); keys difficulty,crosshair-style,god-mode", label = "exactly the three rows set, in the page's order" },
   "pause menu: inspect: Changed, keys on the rows, selected difficulty, lines 1-8 of 8",
-  { text = "pause menu: inspect: shown [Gameplay > Game], difficulty, , [Display > Crosshair], crosshair-style, , [Debug], god-mode", label = "each under where it lives, an empty line between places (crosshair-style under Display > Crosshair since #6663)" },
+  { text = "pause menu: inspect: shown [Gameplay > Game], difficulty, , [Interface > Crosshair], crosshair-style, , [Debug], god-mode", label = "each under where it lives, an empty line between places (crosshair-style under Interface > Crosshair since #6663)" },
   { text = "pause menu: changed defaults; keys difficulty,crosshair-style,god-mode", label = "Defaults on the list puts back those rows" },
   "settings: difficulty Normal",
   "settings: crosshair-style Cross",

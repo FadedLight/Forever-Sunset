@@ -419,7 +419,7 @@ pub fn texture_env_decides(said: Option<&str>) -> bool {
     said.is_some_and(|s| !s.trim().is_empty())
 }
 
-/// The settings page's Texture size limit row (Graphics › Detail and Distance) [design: owner
+/// The settings page's Texture size limit row (Graphics › Textures and Memory) [design: owner
 /// 2026-11-20, "make it more human friendly to work on these games, add more settings and stuff
 /// in-game"; the cap above was reachable only through [`TEXTURE_CAP_ENV`]]: the same cap, chosen
 /// in the game and kept in `NVForever.ini` `[Settings]` like every row (as its choice's name,
@@ -498,7 +498,7 @@ fn take_texture_limit(world: &mut World, limit: TextureLimit) {
     info!("memory budget: texture size limit {}: textures loaded from now on {size}; the automatic step down is {}", limit.name(), if auto { "on" } else { "off" });
 }
 
-/// The settings page's Graphics memory row (Graphics › Detail and Distance) [design: owner
+/// The settings page's Graphics memory row (Graphics › Textures and Memory) [design: owner
 /// 2026-11-27, budgets that fit the card and "later plans include 8 GB card support"]: the
 /// most of the GPU budget the game plans for. Auto takes the budget the driver gives
 /// (`VK_EXT_memory_budget`, module notes); a size takes the lower of it and that size, as

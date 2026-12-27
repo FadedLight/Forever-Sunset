@@ -32,7 +32,7 @@
 //!   On a controller, Toggle POV held with the right stick pushed forward or back zooms it
 //!   instead, on to first person at the near end, and letting go switches nothing
 //!   ([`stick_zoom`]; docs/design/controller.md, #8014).
-//! - Detached camera (the settings page's Gameplay › Camera switch, off by default): 360-degree
+//! - Detached camera (the settings page's Camera › Third Person switch, off by default): 360-degree
 //!   movement in third person. The mouse turns the camera around the player, not the player,
 //!   and the player turns to run the way they are pushed, seen from the camera, playing the
 //!   forward clips ([`detach_camera`]) [design: the owner 2026-10-27, "360 movement in third
@@ -863,7 +863,7 @@ impl BodyView {
     }
 }
 
-/// The holstered camera spot (the settings page's Gameplay › Camera rows, off by default):
+/// The holstered camera spot (the settings page's Camera › Third Person rows, off by default):
 /// on, in third person with the weapon away the camera sits at `spot` instead of the drawn
 /// shoulder, moving between the two ([`ease_spot`]) as the weapon is drawn and put away
 /// [design: owner 2026-12-07, #6536; not in the original].
@@ -880,7 +880,7 @@ impl Default for HolsteredCamera {
     }
 }
 
-/// The aiming camera spot (the settings page's Gameplay › Camera rows): on, in third person
+/// The aiming camera spot (the settings page's Camera › Third Person rows): on, in third person
 /// with a gun drawn and the aim (Block) held, the camera comes in to `spot`, `distance` behind
 /// (no farther than the wheel's distance), close behind the right shoulder, and goes back as
 /// the aim is let go ([`ease_spot`]) [design: owner 2026-12-08, #6536, off by
@@ -1031,7 +1031,7 @@ type ControlContext<'w, 's> = (
 type AimContext<'w, 's> = (Option<Res<'w, AimMode>>, (Option<Res<'w, crate::combat::Combat>>, Local<'s, Option<fnv_sim::FormId>>));
 
 /// Aim down sights: held, as the original, or toggled by a press (the settings page's
-/// Gameplay › Camera row, `aim-down-sights`) [design: #5952, a player's request].
+/// Camera › Third Person row, `aim-down-sights`) [design: #5952, a player's request].
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AimMode {
     #[default]
@@ -1428,7 +1428,7 @@ pub fn orbit_shoulder(shoulder: [f32; 2], yaw: f32) -> [f32; 2] {
     [shoulder[0] * k, shoulder[1]]
 }
 
-/// The detached camera's rows (Gameplay › Camera; module notes): the switch, and how the body
+/// The detached camera's rows (Camera › Third Person; module notes): the switch, and how the body
 /// turns under it [design: the owner 2026-10-27; 2026-12-07, #6536, the rows of the 360-degree
 /// movement it gives]. Not in the original.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -1867,7 +1867,7 @@ fn pick_aim_mode(w: &mut World, name: &str) -> bool {
     }
 }
 
-/// Aim down sights' row (Gameplay › Camera, a list: Hold or Toggle) [design: #5952].
+/// Aim down sights' row (Camera › Third Person, a list: Hold or Toggle) [design: #5952].
 pub(crate) fn add_aim_mode(app: &mut App) {
     use crate::settings::{add_choice_list, ChoiceList, Setting};
     app.init_resource::<AimMode>();

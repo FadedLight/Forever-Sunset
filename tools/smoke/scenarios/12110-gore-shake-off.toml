@@ -1,6 +1,6 @@
 [[scenario]]
 name = "gore-shake-off"
-source = "owner 2026-11-17: a limb blown apart sets off its body part's own blast (FalloutNV.esm DefaultBodyPartData explodable explosion 0x0001540D), which #1892's explosion shake took for a real explosion: a shake on critical kills. The Gore Shake setting (Gameplay > Camera) is off by default, so that blast leaves the view still (engine/nvf-play/src/shake.rs)"
+source = "owner 2026-11-17: a limb blown apart sets off its body part's own blast (FalloutNV.esm DefaultBodyPartData explodable explosion 0x0001540D), which #1892's explosion shake took for a real explosion: a shake on critical kills. The Gore Shake setting (Camera > First Person and Aiming) is off by default, so that blast leaves the view still (engine/nvf-play/src/shake.rs)"
 note = "as dismember-chet's first hit: the sniper rifle's 500 on Chet's head explodes it a few hundred units from the player, inside the reach a blast is felt; nothing turns the setting on"
 areas = ["combat"]
 paths = ["engine/nvf-play/src/shake.rs", "engine/nvforever/src/dismember.rs"]

@@ -863,7 +863,7 @@ one 432 ms frame, actors drawn 1.4 s against 0.8 s. Still not measured on an idl
 machine, or with a real 2 GB card, which pages rather than pressing.
 
 Texture streaming, a first version (nvforever `texture_streaming.rs`) [design]: the Graphics
-row Texture streaming (Detail and Distance, after Texture size) is on by default (the owner,
+row Texture streaming (Textures and Memory, after Texture size) is on by default (the owner,
 2026-12-15, #8266; off by default from #7502 until then; a saved `0` stays); turning it off
 or on applies at the next start, as for Texture size. The test aid `NVF_TEXTURE_STREAMING`
 (`1` on, `0` off) wins over the row for a run; the start's line `texture streaming:

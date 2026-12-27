@@ -271,7 +271,7 @@ pub const TABLE: [(&str, Entry); 62] = [
     // Off in both looks; Quality +1.7 ms (GTX 1050) [observed].
     // Slice 2: Off at Low, Medium and Steam Deck.
     ("light-shadows", effect(FREE)),
-    // Lighting and Effects.
+    // Shadows, light and sky.
     // Quality in Enhanced; Quality +5.1 ms and Performance +4.0 ms (GTX 1050), Performance
     // +2.4 ms GPU (780M) [observed].
     // Slice 2: Performance at most at Low and Steam Deck in Enhanced.
@@ -330,7 +330,7 @@ pub const TABLE: [(&str, Entry); 62] = [
     ("water-reflections", effect(FREE)),
     ("water-mirror", Entry::Files),
     ("water-effects", effect(FREE)),
-    // Detail and Distance.
+    // Ground, distance and textures.
     // On in both looks (the original's picture): Off saved 2.0 ms GPU (780M) [observed], but
     // the world then ends at the loaded cells; no tier turns it off.
     ("distant-lod", Entry::AtMost(FREE)),

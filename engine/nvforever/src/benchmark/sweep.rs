@@ -112,13 +112,6 @@ pub(crate) const DISPLAY_HEADINGS: &[(&str, Option<&str>)] = &[
     ),
     ("Anti-Aliasing and Picture", None),
     ("Colour Grading", Some("they recolour the finished picture in the post pass the look rows above already sweep")),
-    ("Interface", Some("the game's interface, which a benchmark does not draw")),
-    ("Crosshair", Some("the game's interface, which a benchmark does not draw")),
-    ("Colours", Some("the game's interface, which a benchmark does not draw")),
-    (
-        "Performance Overlay",
-        Some("its rows are not registered in a benchmark: the overlay stays as --benchmark-overlay sets it (drawn by default) in every measurement"),
-    ),
 ];
 
 /// Why a Display heading the table above does not name is left out.

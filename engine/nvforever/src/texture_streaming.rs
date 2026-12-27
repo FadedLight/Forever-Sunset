@@ -283,7 +283,7 @@ pub fn wanted(read_ini: bool, benchmark: bool) -> (bool, Source) {
 #[derive(Resource, Default)]
 pub struct TextureStreamingRow(pub bool);
 
-/// Registers the Texture streaming row (Graphics › Detail and Distance; nvf-settings-layout
+/// Registers the Texture streaming row (Graphics › Textures and Memory; nvf-settings-layout
 /// places it after Texture size). [design: an On/Off switch, as Occlusion culling, the other
 /// row of that category read once at the start; the launcher keeps it as `1` or `0`] Its value
 /// before the INI is read is the default (on, or the test aid's): what Defaults puts back.

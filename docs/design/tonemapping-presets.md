@@ -317,7 +317,7 @@ film_grain = 0.03
 - Keys and tables this build does not read are ignored with one warning per load naming
   them (the values, above).
 
-The active preset is the settings row `tonemap-preset` (Graphics › Lighting and Effects),
+The active preset is the settings row `tonemap-preset` (Graphics › Light and Glow),
 kept in `NVForever.ini` by its name, so the look comes back after a restart. A name no
 longer on disk falls back to Default.
 

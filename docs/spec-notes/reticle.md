@@ -188,7 +188,7 @@ and unverified native/persistence limits. Other action labels retain their own r
   crosshair mod's menu the owner showed as the list of options wanted; built in NVForever's
   own words and code, nothing of the mod's read] The Display tab's Crosshair category holds
   Dynamic crosshair, Crosshair style and the rows of `engine/nvf-play/src/reticle/look.rs`
-  (docs/settings-reference.md, Display › Crosshair). `look::shown` decides what the plain
+  (docs/settings-reference.md, Interface › Crosshair). `look::shown` decides what the plain
   crosshair is from the situation; `look::piece_rect` lays the drawn pieces out.
 - [design] Crosshair style: Cross (§7, the default), Dot (a round dot in the middle, sized
   by Size), Cross and dot (the bars and a dot as wide as a bar), Circle, Arrows (§6).

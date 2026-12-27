@@ -52,8 +52,10 @@ pub struct Section {
     pub keys: &'static [&'static str],
 }
 
-/// The tabs, in the order the page lists them [design: #1953; the overhaul].
-pub const TAB_ORDER: [&str; 10] = ["Gameplay", "Display", "Audio", "Controls", "Graphics", COOP_TAB, NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
+/// The tabs, in the order the page lists them [design: #1953; the overhaul; Nuclear Sunset
+/// fork, Light 2026-12-27: options easier to find, so the camera and the interface have tabs
+/// of their own and Graphics stands beside Display].
+pub const TAB_ORDER: [&str; 12] = ["Gameplay", CAMERA_TAB, "Display", "Graphics", INTERFACE_TAB, "Audio", "Controls", COOP_TAB, NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
 /// Code-mod developer mode's rows of `codemods.ini`, section `[CodeMods]`, written by the
 /// launcher and read by the game (#8186). Their `_` keeps them apart from mod IDs, which
 /// are `[a-z0-9-]` [design].
@@ -63,6 +65,10 @@ pub mod codemod_dev;
 pub const CONTROLS_TAB: &str = "Controls";
 /// What only a co-op game uses, a tab of its own [design: owner 2026-12-23, #9746].
 pub const COOP_TAB: &str = "Co-op";
+/// How the view stands and moves, in first and third person (Nuclear Sunset fork).
+pub const CAMERA_TAB: &str = "Camera";
+/// Language, subtitles, menus, HUD, crosshair and the performance overlay (Nuclear Sunset fork).
+pub const INTERFACE_TAB: &str = "Interface";
 /// The tab #1892's tweaks register under.
 pub const TWEAKS_TAB: &str = "Tweaks";
 /// NVForever's own features the owner names [design: owner 2026-11-15].
@@ -80,7 +86,7 @@ pub const fn group_section(subgroup: &'static str, heading: &'static str, keys: 
 }
 
 pub const MOBILE_TAB: &str = "Mobile";
-pub const MOBILE_TAB_ORDER: [&str; 11] = ["Gameplay", "Display", "Audio", "Controls", MOBILE_TAB, "Graphics", COOP_TAB, NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
+pub const MOBILE_TAB_ORDER: [&str; 13] = ["Gameplay", CAMERA_TAB, "Display", "Graphics", INTERFACE_TAB, "Audio", "Controls", MOBILE_TAB, COOP_TAB, NVF_FEATURES_TAB, TWEAKS_TAB, "Debug", "Code Mods"];
 
 /// Additional controller rows registered by the port.
 pub const ANDROID_CONTROLLER_KEYS: [&str; 4] = [
@@ -91,9 +97,9 @@ pub const ANDROID_CONTROLLER_KEYS: [&str; 4] = [
 // Android adds only its own rows; the shared Main table stays authoritative.
 // A matching category appends these keys after its shared rows.
 pub const ANDROID_SECTIONS: &[Section] = &[
-    section("Gameplay", Some("Camera"), &["touch-pipboy-size-v1", "touch-pipboy-tab-swipes"]),
+    section(INTERFACE_TAB, Some("Menus and HUD"), &["touch-pipboy-size-v1", "touch-pipboy-tab-swipes"]),
     section("Gameplay", Some("Dialogue"), &["touch-dialogue", "dialogue-choice-text-size", "dialogue-subtitle-text-size", "dialogue-touch-choice", "dialogue-speaker-side", "dialogue-device-side-v1", "dialogue-theme-v1", "dialogue-background-opacity-v1", "dialogue-background-tint-v1", "dialogue-frame-opacity-v1", "dialogue-hints-v1"]),
-    section("Display", Some("Interface"), &["hud-scale-v2", "hud-health-size-v1", "hud-action-points-size-v1", "hud-compass-size-v1", "settings-menu-scale-v1", "barter-menu-size-v1", "repair-menu-size-v1", "workbench-menu-size-v1"]),
+    section(INTERFACE_TAB, Some("Menus and HUD"), &["hud-scale-v2", "hud-health-size-v1", "hud-action-points-size-v1", "hud-compass-size-v1", "settings-menu-scale-v1", "barter-menu-size-v1", "repair-menu-size-v1", "workbench-menu-size-v1"]),
     section("Gameplay", Some("Inventory menus"), &["touch-barter-v1", "touch-maintenance-v1", "touch-terminal-v1", "touch-companion-v1"]),
     section("Controls", Some("Touch"), &["touch-layout-editor-v1", "touch-practice-v1", "touch-hotbar", "touch-hotbar-slots", "touch-hotbar-size", "touch-hotbar-tray", "touch-tray-editor-v1", "touch-bottom-swipe-target-v1", "touch-pipboy-swipe-v1", "touch-pipboy-distance-v1", "touch-pipboy-dismiss-left", "touch-pipboy-dismiss-right", "touch-pipboy-dismiss-side-v2", "touch-pipboy-dismiss-travel-v1", "touch-pipboy-close-button", "touch-pipboy-button-graphics", "touch-pipboy-model-wheel", "touch-direct-pipboy-v1", "touch-world-activation-v1", "touch-icon-family", "adaptive-touch-actions", "lockpick-touch", "lockpick-touch-size", "lockpick-touch-hints", "touch-gyro-v1", "touch-gyro-sensitivity-v1", "touch-gyro-ads-v1", "touch-gyro-toggle-v1", "touch-gyro-ads-only-v1", "touch-gyro-recenter-v1", "touch-gyro-invert-x-v1", "touch-gyro-invert-y-v1", "touch-analog-movement-v1", "touch-fire-drag-look-v1", "touch-auto-move-lock-v1", "touch-vats-double-tap-v1", "touch-vats-targeting-v1"]),
     section(CONTROLS_TAB, Some("Controller"), &ANDROID_CONTROLLER_KEYS),
@@ -199,6 +205,9 @@ pub const SECTIONS: &[Section] = &[
     section("Gameplay", Some("Rules"), &["reload-slows", "sound-cover", "npc-weapon-mods", "enable-big-guns", "localized-dt-dr", "sneak-bounding-box", "bed-lie-down"]),
     // "V.A.T.S." as the data spells it (MESG `HelpVATS`).
     section("Gameplay", Some("V.A.T.S."), &["vats-style", "vats-slowdown", "kill-camera"]),
+    section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
+    section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
+    section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
     // The detached camera's 360-degree movement rows right after its switch: the list, the
     // switches, then the sliders [owner 2026-12-07, #6536].
     // The holstered camera spot after the detached camera, its two sliders right after it;
@@ -206,22 +215,37 @@ pub const SECTIONS: &[Section] = &[
     // 2026-12-08, #6536].
     // The vanity camera on a key after the holstered camera spot, its three sliders right
     // after it [owner 2026-12-07, #6536].
-    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "first-person-body", "weapon-lower", "gore-shake"]),
-    section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
-    section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
-    section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
+    section(CAMERA_TAB, Some("Third Person"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance"]),
+    section(CAMERA_TAB, Some("First Person and Aiming"), &["first-person-body", "true-iron-sights", "weapon-lower", "gore-shake"]),
     section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "borderless", "pause-unfocused", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate", "adaptive-quality"]),
     section("Display", Some("Anti-Aliasing and Picture"), &["anti-aliasing", "sharpen", "sharpen-strength", "clarity", "clarity-strength", "local-contrast", "local-contrast-strength", "bump-detail", "bump-detail-strength", "ambient-light", "ambient-light-strength", "clarity-wide", "clarity-wide-strength", "depth-cues", "depth-cues-strength", "whole-rework-look", "pipboy-native-res"]),
     // The player's own colour grade (Nuclear Sunset fork; engine post.rs `ColourGrade`), each
     // neutral at its middle [design: Light 2026-12-06].
     section("Display", Some("Colour Grading"), &["colour-saturation", "colour-contrast", "colour-brightness", "colour-warmth"]),
-    section("Display", Some("Interface"), &["language", "menu-font", "box-background", "dialogue-subtitles", "general-subtitles", "subtitle-position", "dialogue-goodbye-hint", "UsePipBoy", "quantity-select-short-keys", SETTINGS_VIEW_KEY, "restart-prompt", "sneak-gauges", "caravan-tips", "location-load-screens", "ui-scale", "menu-scale"]),
+    section("Graphics", Some("Quality"), &["quality"]),
+    // One place for the renderer, HDR, upscaling, frame generation, latency and ray tracing
+    // (Nuclear Sunset fork) [design: Light 2026-12-25]. The keys are as before, so saved
+    // settings stay; rows that need another card are greyed with their reason, and FSR's,
+    // SGSR's and the bounce light's work without NVIDIA.
+    section("Graphics", Some("NVIDIA, Upscaling and DirectX 12"), &["renderer", "hdr-output", "upscaler", "upscaler-quality", "dlss-model", "fsr-library", "frame-generation", "frame-generation-frames", "latency-reduction", "frame-warp", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "rt-character-shadows", "rt-clusters"]),
+    // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
+    // line) (#2843).
+    section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "soft-sun-shadows", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "light-shadows"]),
+    section("Graphics", Some("Light and Glow"), &["ambient-occlusion", "ssgi", "interior-beams", "glow", "neon-glow", "bloom", "bloom-strength", "eye-adaptation", "tonemap-preset", "grade"]),
+    section("Graphics", Some("Sky, Fog and Weather"), &["volumetric-clouds", "cloud-height", "night-sky-detail", "light-shafts", "volumetric-light", "volumetric-light-strength", "aerial-perspective", "desert-haze", "heat-haze"]),
+    section("Graphics", Some("Ground and Sand"), &["ground-detail", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "terrain-parallax-depth", "terrain-parallax-contrast", "mesh-terrain-blend", "smooth-terrain", "decal-limit"]),
+    section("Graphics", Some("Metal, Skin and Materials"), &["physical-pbr", "metal-rust", "subsurface-scattering", "rim-light", "authored-materials", "authored-reflections", "screen-space-reflections", "screen-space-reflections-reach"]),
+    section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
+    section("Graphics", Some("View Distance"), &["distant-lod", "full-detail", "distant-objects", "object-distance", "actor-distance", "item-distance", "grass", "grass-distance", "tree-distance", "distant-lights", "occlusion-culling"]),
+    section("Graphics", Some("Textures and Memory"), &["texture-size", "texture-streaming", "anisotropic", "texture-size-limit", "gpu-memory"]),
+    section(INTERFACE_TAB, Some("Language and Subtitles"), &["language", "dialogue-subtitles", "general-subtitles", "subtitle-position", "dialogue-goodbye-hint"]),
+    section(INTERFACE_TAB, Some("Menus and HUD"), &["ui-scale", "menu-scale", "menu-font", "box-background", "UsePipBoy", "quantity-select-short-keys", SETTINGS_VIEW_KEY, "restart-prompt", "sneak-gauges", "caravan-tips", "location-load-screens"]),
     // The crosshair's own category (#6663): the switch first, the style right after it;
     // the look's lists, Own opacity with its Opacity right after it; what shows in each
     // situation; how the spread moves it; then the switches.
     section(
-        "Display",
+        INTERFACE_TAB,
         Some("Crosshair"),
         &[
             "dynamic-crosshair",
@@ -248,9 +272,9 @@ pub const SECTIONS: &[Section] = &[
             "crosshair-aim-no-sights",
         ],
     ),
-    section("Display", Some("Colours"), &["hud-colour", "hud-red", "hud-green", "hud-blue", "pipboy-colour", "pipboy-red", "pipboy-green", "pipboy-blue"]),
+    section(INTERFACE_TAB, Some("Colours"), &["hud-colour", "hud-red", "hud-green", "hud-blue", "pipboy-colour", "pipboy-red", "pipboy-green", "pipboy-blue"]),
     section(
-        "Display",
+        INTERFACE_TAB,
         Some("Performance Overlay"),
         &[
             "fps-counter",
@@ -313,7 +337,7 @@ pub const SECTIONS: &[Section] = &[
             "controls:bind:Rest",
             "controls:bind:Toggle POV",
             "controls:padbind:Orbit Camera",
-            // NVForever's own, greyed while its Gameplay › Camera switch is off (#6536).
+            // NVForever's own, greyed while its Camera › Third Person switch is off (#6536).
             "controls:bind:Vanity Camera",
             "controls:bind:QuickSave",
             "controls:bind:QuickLoad",
@@ -377,18 +401,6 @@ pub const SECTIONS: &[Section] = &[
             "controls:bind:Screenshot",
         ],
     ),
-    section("Graphics", Some("Quality"), &["quality"]),
-    // One place for the renderer, HDR, upscaling, frame generation, latency and ray tracing
-    // (Nuclear Sunset fork) [design: Light 2026-12-25]. The keys are as before, so saved
-    // settings stay; rows that need another card are greyed with their reason, and FSR's,
-    // SGSR's and the bounce light's work without NVIDIA.
-    section("Graphics", Some("NVIDIA, Upscaling and DirectX 12"), &["renderer", "hdr-output", "upscaler", "upscaler-quality", "dlss-model", "fsr-library", "frame-generation", "frame-generation-frames", "latency-reduction", "frame-warp", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "rt-character-shadows", "rt-clusters"]),
-    // Shadow resolution sizes the flashlight's maps too, so it needs no Sun shadows (no NEEDS
-    // line) (#2843).
-    section("Graphics", Some("Shadows"), &["sun-shadows", "shadow-filter", "soft-sun-shadows", "shadow-resolution", "shadow-distance", "fine-shadows", "no-interior-sun-shadows", "cloud-shadows", "terrain-shadows", "light-shadows"]),
-    section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "cloud-height", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "interior-beams", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "rim-light", "ssgi", "tonemap-preset", "bloom", "bloom-strength", "grade", "glow", "eye-adaptation", "neon-glow"]),
-    section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
-    section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "texture-size", "texture-streaming", "anisotropic", "metal-rust", "authored-materials", "authored-reflections", "screen-space-reflections", "screen-space-reflections-reach", "terrain-height-blend", "terrain-anti-tiling", "ground-detail", "terrain-parallax", "terrain-parallax-depth", "terrain-parallax-contrast", "mesh-terrain-blend", "texture-size-limit", "gpu-memory", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
     // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only
     // a co-op game uses: the name tags (their switch first, its two distances right after),
     // the voice rows, then who can skip scenes (#6009: the host's choice applies to its

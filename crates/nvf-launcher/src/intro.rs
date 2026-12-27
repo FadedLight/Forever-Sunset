@@ -93,7 +93,7 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: "Settings, in two places",
             body: vec![
-                "SETTINGS here shows the game's own Gameplay, Display, Audio, Graphics, Co-op, Tweaks and Code Mods tabs, so you can change them before you play.",
+                "SETTINGS here shows the game's own Gameplay, Camera, Display, Graphics, Interface, Audio, Co-op, Tweaks and Code Mods tabs, so you can change them before you play.",
                 "In the game, press Esc and choose Settings for every tab, Controls and NVF Features among them. Both write the same NVForever.ini.",
                 "The launcher's own options (news, closing when the game starts, the program to start) are on the GAME FOLDER page.",
             ],

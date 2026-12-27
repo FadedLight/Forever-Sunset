@@ -21,7 +21,7 @@
 //! explodable part 0x0001540D, radius 55 [observed: `fnvtool combat form`]), which within
 //! [`crate::rumble::EXPLOSION_FELT`] shook the view on gory kills, felt as a shake on
 //! critical hits [observed: the owner, 2026-11-17]. It shakes the
-//! view only with the Gore Shake setting (Gameplay › Camera) on, off by default [design:
+//! view only with the Gore Shake setting (Camera › First Person and Aiming) on, off by default [design:
 //! the owner, 2026-11-17]; real explosions shake it either way.
 //!
 //! Its reach is short: only a kill close to the player (melee, point-blank) shakes the

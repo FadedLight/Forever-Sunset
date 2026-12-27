@@ -29,7 +29,7 @@ Graphics, the launcher on High performance [design].
   notes). The last list is kept in the home's cache folder (`launcher-news.json`) for offline
   starts. "Fetch news" (`[Launcher] News=0/1`) turns every request off.
 - **Settings**: the game's own menu, never a copy that can drift [design: owner 2026-11-16]:
-  the game's tabs **Gameplay, Display, Audio, Graphics, Co-op and Tweaks** (`src/catalog.rs`
+  the game's tabs **Gameplay, Camera, Display, Graphics, Interface, Audio, Co-op and Tweaks** (`src/catalog.rs`
   `LAUNCHER_TABS`; Controls, NVF Features and Debug are set in the game only (Audio is shown on this fork, Light 2026-12-05), owner
   2026-11-16), with the same categories and rows in the same order, the Tweaks tab's
   groups too (as "Group › Category" headings). The game writes its page beside the INI at every start
