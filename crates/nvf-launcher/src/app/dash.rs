@@ -386,7 +386,7 @@ impl App {
             }
             Act::Benchmark => {
                 if !running {
-                    self.start_benchmark();
+                    self.start_benchmark(None);
                 }
             }
             Act::Url(u) => launch::open_url(&u),

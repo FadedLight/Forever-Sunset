@@ -669,6 +669,8 @@ pub struct App {
     bench_said: Option<(String, bool)>,
     /// "Send the result" ticked (off at each start of the launcher; shown only with reports on).
     bench_upload: bool,
+    /// The war show's Ray tracing box, for its next start only.
+    bench_war_rays: bool,
     /// The engine's `benchmark upload: …` line of each run of this session, by its folder,
     /// for the result card.
     bench_uploads: HashMap<PathBuf, String>,
@@ -1307,6 +1309,7 @@ impl App {
             bench_results: None,
             bench_said: None,
             bench_upload: false,
+            bench_war_rays: false,
             bench_uploads: HashMap::new(),
             shot: std::env::var_os("NVF_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
             shot_wait: 0,
@@ -2075,8 +2078,9 @@ impl App {
     /// Run: the New Vegas scenes, then the TTW scenes when TTW is on in the load order, with
     /// the page's look for both. The launcher stays open (CloseOnPlay is the game's) to show
     /// the result. There is no Stop: closing the benchmark's window stops it, as stopping the
-    /// driver would leave its scene process running.
-    fn start_benchmark(&mut self) {
+    /// driver would leave its scene process running. `war`: the war show instead, with or
+    /// without ray tracing, in the player's own settings and never sent.
+    fn start_benchmark(&mut self, war: Option<bool>) {
         if self.bench.is_some() || self.child.is_some() {
             return;
         }
@@ -2089,13 +2093,13 @@ impl App {
             self.message = Some(("No home folder (Documents) was found, so the benchmark has nowhere to put its result.".into(), true));
             return;
         };
-        let look = self.bench_look();
+        let look = if war.is_some() { crate::bench::Look::Mine } else { self.bench_look() };
         // The INI as it is now: the Settings page's edits were saved just before.
         let ini = std::fs::read_to_string(home.config_file()).unwrap_or_else(|_| self.ini_text.clone());
         let window = if look == crate::bench::Look::Mine { crate::bench::window_args(&ini) } else { Vec::new() };
         // Only when ticked, and the box is shown only with reports on: the INI as it is now
         // still has them on. The engine decides the rest and says so.
-        let upload = self.bench_upload && reports_on(&ini);
+        let upload = war.is_none() && self.bench_upload && reports_on(&ini);
         let listed_message = self.list_new_folders();
         let setup = BenchSetup {
             exe,
@@ -2106,7 +2110,7 @@ impl App {
             benchmarks: home.root.join(crate::bench::RESULTS_DIR),
             id: uuid::Uuid::new_v4().to_string(),
         };
-        let chain = crate::bench::Chain::new(self.ttw_benchmark());
+        let chain = war.map_or_else(|| crate::bench::Chain::new(self.ttw_benchmark()), crate::bench::Chain::war);
         match setup.start(chain.suite()) {
             Ok(run) => {
                 self.bench = Some(BenchPress { setup, chain, run, skips: Vec::new() });
@@ -2180,7 +2184,11 @@ impl App {
                     },
                 };
                 let kept = press.run.out.is_dir().then_some(press.run.out.as_path());
-                (crate::bench::stopped_message(suite, total, &reason, kept), true)
+                if crate::bench::ended_by_player(suite, &reason) {
+                    (BENCH_WAR_ENDED.to_string(), false)
+                } else {
+                    (crate::bench::stopped_message(suite, total, &reason, kept), true)
+                }
             }
         };
         self.bench_said = Some(end.clone());
@@ -2259,7 +2267,7 @@ impl App {
             let sub = format!("{} · {}", names.join(" + "), self.bench_look().label());
             ui.add_enabled_ui(self.exe.is_some() && !busy, |ui| {
                 if big_button(ui, "Run benchmark", &sub, true, 58.0).clicked() {
-                    self.start_benchmark();
+                    self.start_benchmark(None);
                 }
             });
             if self.exe.is_none() {
@@ -2274,6 +2282,21 @@ impl App {
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(m).color(if *bad { theme::p().bad } else { theme::p().good })).wrap());
             }
+        });
+        ui.add_space(8.0);
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("War show").strong());
+            ui.label(RichText::new(BENCH_WAR).color(theme::p().weak));
+            ui.add_space(6.0);
+            ui.add_enabled_ui(self.exe.is_some() && !busy, |ui| {
+                ui.checkbox(&mut self.bench_war_rays, "Ray tracing");
+                ui.label(RichText::new(BENCH_WAR_RAYS).small().color(theme::p().weak));
+                ui.add_space(6.0);
+                if big_button(ui, "Watch the war", "Your settings and mods", false, 48.0).clicked() {
+                    self.start_benchmark(Some(self.bench_war_rays));
+                }
+            });
         });
         ui.add_space(8.0);
         let benchmarks = self.home.as_ref().map(|h| h.root.join(crate::bench::RESULTS_DIR)).filter(|d| d.is_dir());
@@ -3077,6 +3100,10 @@ const BENCH_BASE_ONLY: &str = "The New Vegas scenes load the base game only: you
 const BENCH_TTW_MODS: &str = "The Tale of Two Wastelands scenes use your load order and mods.";
 const BENCH_TIME: &str = "Takes about {n} minutes. The benchmark opens its own window: leave the PC alone while it runs, and close that window to stop it.";
 const BENCH_STOP: &str = "Close the benchmark's window to stop it.";
+/// The war show's card.
+const BENCH_WAR: &str = "A battle to sit back and watch, with explosions, coloured lights and reflections. It takes about 2 minutes, plays sound and shows how your PC did at the end. Escape ends it.";
+const BENCH_WAR_RAYS: &str = "Needs an RTX card or another one with ray tracing. Only for this show: your saved settings stay as they are.";
+const BENCH_WAR_ENDED: &str = "You ended the war show with Escape.";
 const BENCH_STARTED: &str = "The benchmark is starting…";
 /// The launcher stays open while a benchmark runs: it shows the result and starts the TTW run.
 /// Sending a result (#5090, engine `reports::bench_upload`): the checkbox, its note, and the

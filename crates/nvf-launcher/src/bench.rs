@@ -22,6 +22,8 @@ pub const RESULTS_DIR: &str = "benchmarks";
 pub const FO3_MASTER: &str = "Fallout3.esm";
 /// A press's TTW run's folder: the New Vegas run's name with this after it.
 const TTW_SUFFIX: &str = "-ttw";
+/// A war show's folder: the press's name with this after it.
+const WAR_SUFFIX: &str = "-war";
 /// The most of a summary the page reads; a real one is a few kilobytes.
 const RESULT_CAP: u64 = 1 << 20;
 
@@ -32,6 +34,9 @@ pub enum Suite {
     NewVegas,
     /// Tale of Two Wastelands' scenes (`--benchmark ttw`).
     Ttw,
+    /// The battle to watch (`--benchmark war --benchmark-watch`), started by its own button
+    /// only. `ray_tracing`: `--benchmark-ray-tracing`, for that run alone.
+    War { ray_tracing: bool },
 }
 
 impl Suite {
@@ -40,6 +45,7 @@ impl Suite {
         match self {
             Suite::NewVegas => "default",
             Suite::Ttw => "ttw",
+            Suite::War { .. } => "war",
         }
     }
 
@@ -48,6 +54,7 @@ impl Suite {
         match self {
             Suite::NewVegas => 8,
             Suite::Ttw => 3,
+            Suite::War { .. } => 1,
         }
     }
 
@@ -56,6 +63,7 @@ impl Suite {
         match self {
             Suite::NewVegas => "New Vegas",
             Suite::Ttw => "Tale of Two Wastelands",
+            Suite::War { .. } => "War show",
         }
     }
 
@@ -70,6 +78,8 @@ impl Suite {
         match self {
             Suite::NewVegas => 4,
             Suite::Ttw => 2,
+            // 60 s of battle, a 15 s warm-up and its load [design].
+            Suite::War { .. } => 2,
         }
     }
 }
@@ -80,6 +90,15 @@ pub fn suites(ttw: bool) -> &'static [Suite] {
         &[Suite::NewVegas, Suite::Ttw]
     } else {
         &[Suite::NewVegas]
+    }
+}
+
+/// The one run of the war button.
+fn war(ray_tracing: bool) -> &'static [Suite] {
+    if ray_tracing {
+        &[Suite::War { ray_tracing: true }]
+    } else {
+        &[Suite::War { ray_tracing: false }]
     }
 }
 
@@ -264,6 +283,12 @@ impl Request<'_> {
                 a.extend(self.window.iter().cloned());
             }
         }
+        if let Suite::War { ray_tracing } = self.suite {
+            a.push("--benchmark-watch".into());
+            if ray_tracing {
+                a.push("--benchmark-ray-tracing".into());
+            }
+        }
         a.push("--benchmark-out".into());
         a.push(self.out.display().to_string());
         if self.upload {
@@ -279,6 +304,7 @@ pub fn out_dir(benchmarks: &Path, id: &str, suite: Suite) -> PathBuf {
     match suite {
         Suite::NewVegas => benchmarks.join(id),
         Suite::Ttw => benchmarks.join(format!("{id}{TTW_SUFFIX}")),
+        Suite::War { .. } => benchmarks.join(format!("{id}{WAR_SUFFIX}")),
     }
 }
 
@@ -389,6 +415,11 @@ pub fn stop_reason(reason: &str, out: &Path) -> String {
     }
 }
 
+/// Whether the player ended the show with Escape: an end like any other, not a failure.
+pub fn ended_by_player(suite: Suite, reason: &str) -> bool {
+    matches!(suite, Suite::War { .. }) && reason.contains("stopped with Escape")
+}
+
 /// The scenes a run skipped and why (`benchmark: <id> skipped. <why>`, a TTW scene whose
 /// masters are not in the load order).
 pub fn skipped(lines: &[String]) -> Vec<(&str, &str)> {
@@ -456,6 +487,11 @@ impl Chain {
         Chain { suites: suites(ttw), at: 0 }
     }
 
+    /// The war button's press.
+    pub fn war(ray_tracing: bool) -> Chain {
+        Chain { suites: war(ray_tracing), at: 0 }
+    }
+
     /// The run going now.
     pub fn suite(&self) -> Suite {
         self.suites[self.at.min(self.suites.len() - 1)]
@@ -513,7 +549,7 @@ pub fn stopped_message(suite: Suite, total: usize, reason: &str, kept: Option<&P
     let mut m = match (total > 1, suite) {
         (true, Suite::NewVegas) => format!("The benchmark stopped in its New Vegas run, so the Tale of Two Wastelands run was not started: {reason}."),
         (true, Suite::Ttw) => format!("The benchmark stopped in its Tale of Two Wastelands run (the New Vegas result is kept): {reason}."),
-        (false, _) => format!("The benchmark stopped: {reason}."),
+        _ => format!("The benchmark stopped: {reason}."),
     };
     if let Some(dir) = kept {
         m.push_str(&format!(" Finished scenes are kept in {}.", dir.display()));
@@ -532,8 +568,16 @@ pub struct Found {
 
 fn found(dir: PathBuf) -> Option<Found> {
     let when = std::fs::metadata(dir.join(RESULT_FILE)).ok().filter(|m| m.is_file())?.modified().ok()?;
-    let ttw = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(TTW_SUFFIX));
-    Some(Found { suite: if ttw { Suite::Ttw } else { Suite::NewVegas }, dir, when })
+    let named = |suffix: &str| dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(suffix));
+    let suite = if named(TTW_SUFFIX) {
+        Suite::Ttw
+    } else if named(WAR_SUFFIX) {
+        // The folder does not say whether rays were on; its summary does.
+        Suite::War { ray_tracing: false }
+    } else {
+        Suite::NewVegas
+    };
+    Some(Found { suite, dir, when })
 }
 
 /// The newest press's results in `benchmarks`: the newest folder with a summary, and when it
@@ -871,6 +915,27 @@ mod tests {
         assert_eq!(age(t, t + Duration::from_secs(9)), "just now");
     }
 
+    /// The war button: the player's settings and window, watched, rays only when asked, in a
+    /// folder of its own; never part of a measured press.
+    #[test]
+    fn the_war_show() {
+        let o = out();
+        let window = strings(&["--size", "1920x1080"]);
+        for ray_tracing in [false, true] {
+            let suite = Suite::War { ray_tracing };
+            let mut want = strings(&["--benchmark", "war", "--benchmark-settings", "stored", "--size", "1920x1080", "--benchmark-watch"]);
+            want.extend(ray_tracing.then(|| "--benchmark-ray-tracing".to_string()));
+            want.extend(["--benchmark-out".to_string(), o.display().to_string()]);
+            assert_eq!(Request { suite, look: Look::Mine, window: &window, out: &o, upload: false }.args(), want);
+            assert_eq!(out_dir(Path::new("b"), "abc", suite), Path::new("b").join("abc-war"));
+            assert!([false, true].iter().all(|&ttw| !suites(ttw).contains(&suite)));
+            let mut c = Chain::war(ray_tracing);
+            assert_eq!((c.suite(), c.total(), c.ended(true)), (suite, 1, Next::Finished));
+            assert!(ended_by_player(suite, "stopped with Escape") && !ended_by_player(suite, "out of memory"));
+        }
+        assert!(!ended_by_player(Suite::NewVegas, "stopped with Escape"));
+    }
+
     /// #5085: the result card shows the newest press: one run, or New Vegas and TTW together;
     /// a run that stopped (no summary) is passed over.
     #[test]
@@ -905,6 +970,8 @@ mod tests {
         write("alone-ttw", false);
         let found = last_press(&b);
         assert_eq!(found.iter().map(|f| &f.dir).collect::<Vec<_>>(), [&alone]);
+        let show = write("show-war", true);
+        assert_eq!(last_press(&b).iter().map(|f| (&f.dir, f.suite.name())).collect::<Vec<_>>(), [(&show, "War show")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -941,6 +1008,8 @@ mod tests {
         assert!(bench.contains("report::read_json(&scene.report)?") && bench.contains("report: out.join(format!(\".{}.json\", stem(scene)))"));
         // --benchmark-upload, after the summary, and its one line.
         assert!(main.contains("benchmark_upload: bool"));
+        // The war button's.
+        assert!(main.contains("benchmark_watch: bool") && main.contains("benchmark_ray_tracing: bool"));
         let after = bench.split_once("eprintln!(\"benchmark complete: {}\", out.display())").map(|(_, a)| a).unwrap_or_default();
         assert!(after.contains("if args.benchmark_upload {"));
         let upload = read("nvforever/src/benchmark/upload.rs");
