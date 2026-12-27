@@ -9,10 +9,10 @@ args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice
 run_seconds = 24
 expect = [
   { text = "interface: UI scale 70% (the HUD drawn at 70%, the menus at 100% of the original's size)", label = "restart keeps distinct sizes" },
-  "settings layout: ui-scale -> Display > Interface",
-  "settings layout: menu-scale -> Display > Interface",
+  "settings layout: ui-scale -> Interface > Menus and HUD",
+  "settings layout: menu-scale -> Interface > Menus and HUD",
   "pause menu: open",
   "wait menu: open",
   { re = 'wait menu: waiting (?P<n>\d+) hour', range = [17, 19], label = "the unscaled menu slider and Accept receive their drawn presses" },
 ]
-manual = "hud70_menu100_settings.png and hud70_menu100_wait.png: full-size centred menus, settings rows HUD scale and Menu scale in Display > Interface, smaller HUD kept at its edges. Compare 100% menu screenshots and ui_scale_70_settings/wait screenshots; no clipped Back/Defaults rows."
+manual = "hud70_menu100_settings.png and hud70_menu100_wait.png: full-size centred menus, settings rows HUD scale and Menu scale in Interface > Menus and HUD, smaller HUD kept at its edges. Compare 100% menu screenshots and ui_scale_70_settings/wait screenshots; no clipped Back/Defaults rows."

@@ -29,7 +29,7 @@ use crate::interface::{hud_rgb, pipboy_rgb, set_hud_rgb, set_pipboy_rgb, AMBER_R
 use crate::settings::{add_choice_list, add_setting, ChoiceList, Setting, Slider};
 use bevy::prelude::*;
 
-/// The group these rows register with (shown under Display › Interface,
+/// The group these rows register with (shown under Interface › Menus and HUD,
 /// `crate::settings_layout`).
 pub const GROUP: &str = "Interface";
 

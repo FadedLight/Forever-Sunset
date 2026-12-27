@@ -108,6 +108,7 @@ mod attack_anims;
 mod authored_pose;
 mod cell_buffer;
 mod cell_resets;
+mod change_ticks;
 mod cloud_noise;
 mod cloud_ground_carve;
 mod cloud_shadows;
@@ -181,6 +182,7 @@ mod dlss;
 mod dlss_download;
 mod nv_low_latency;
 mod frame_pace;
+mod frame_warp;
 mod frame_parts;
 mod menu_pace;
 mod frame_telemetry;
@@ -228,6 +230,7 @@ mod pilot_frame;
 mod pipeline_gate;
 // Why the renderer is not on Vulkan, said once at start (#7294).
 mod backend_note;
+mod renderer_choice;
 mod pipeline_disk_cache;
 mod pipeline_prewarm;
 mod door_prewarm;
@@ -287,6 +290,14 @@ mod pipboy_ready;
 mod player_body;
 mod stealth_field;
 mod stray_commands;
+mod nvr_look;
+mod height_fog;
+// The live tune file (docs/hot-tune.md).
+mod hot_tune;
+// Live shader reload (docs/hot-tune.md), developer builds only.
+#[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+mod hot_shaders;
+mod cinema;
 mod post;
 mod quality;
 mod quality_probe;
@@ -306,6 +317,7 @@ mod rtgi_window;
 mod rt_settings;
 mod rt_shadows;
 mod minimap_render;
+mod motion_check;
 mod refraction;
 mod residents;
 mod resurrect;
@@ -314,12 +326,14 @@ mod script_look;
 mod script_sequences;
 mod ripples;
 mod settings;
+mod gun_hold;
 mod iron_sights;
 mod head_bob;
 mod view_sway;
 mod weapon_lower;
 mod sprint_view;
 mod third_motion;
+mod timed_sync;
 mod setup;
 mod shadow_anchor;
 mod shadow_probe;
@@ -366,6 +380,8 @@ mod perf_overlay;
 mod place_layers;
 mod placed_rigs;
 mod occlusion;
+mod room_beam;
+mod room_beam_pass;
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
 mod room_beam_census;
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
@@ -397,6 +413,8 @@ mod wind_dust;
 mod window_icon;
 mod window_mode;
 mod keep_awake;
+// A DualShock 4 read from its HID reports on Windows (module notes).
+mod sony_pad;
 mod world;
 mod worldspace;
 mod zones;
@@ -799,8 +817,8 @@ struct Args {
     dlss_model: Option<upscaler::DlssModel>,
     /// Instead of --graphics: exactly these improvements on, by the settings page's keys
     /// (ambient-occlusion, fine-shadows, bloom, sharpen, anisotropic, light-shafts,
-    /// water-reflections, water-effects, terrain-height-blend, terrain-anti-tiling, terrain-parallax, cloud-shadows, terrain-shadows, heat-haze, desert-haze, volumetric-clouds, volumetric-light, aerial-perspective, night-sky-detail, distant-lights, physical-pbr,
-    /// subsurface-scattering, ssgi, screen-space-reflections, rt-bounce-light, rt-bounce-light-outdoors, rt-lamp-shadows, and mesh-terrain-blend, which no look turns on) and choices (fxaa, smaa or taa instead of --msaa;
+    /// water-reflections, water-effects, terrain-height-blend, terrain-anti-tiling, terrain-parallax, cloud-shadows, terrain-shadows, heat-haze, desert-haze, volumetric-clouds, volumetric-light, interior-beams, aerial-perspective, night-sky-detail, distant-lights, physical-pbr,
+    /// subsurface-scattering, soft-sun-shadows, ground-detail, metal-rust, rim-light, ssgi, screen-space-reflections, rt-bounce-light, rt-bounce-light-outdoors, rt-lamp-shadows, rt-character-shadows, rt-clusters, and mesh-terrain-blend, which no look turns on) and choices (fxaa, smaa or taa instead of --msaa;
     /// shadow-filter-hardware or shadow-filter-temporal; full-detail-7x7 or full-detail-9x9;
     /// distant-objects-8 or distant-objects-12; volumetric-clouds-performance or
     /// volumetric-clouds-high instead of volumetric-clouds, which is Normal; authored-reflections-scene,
@@ -919,6 +937,22 @@ struct Args {
     benchmark_compare: Vec<PathBuf>,
     #[arg(long, hide = true, requires = "benchmark")]
     benchmark_job: bool,
+    /// With --benchmark: for watching. Sound effects and voices play, and Escape ends it
+    /// (a measured run is silent and takes no input). `--benchmark war` is made for it.
+    // `play` by name: clap does not ask for a required switch that a given one excludes.
+    #[arg(long, requires = "benchmark", conflicts_with_all = ["unseen", "play"])]
+    benchmark_watch: bool,
+    /// With a battle scene of --benchmark: every ray-traced lighting row on (bounce light also
+    /// outdoors, lamp and character shadows, clusters) and Physical lighting, which excludes
+    /// them, off, whatever the settings say. Needs a graphics card with ray tracing. Off after
+    /// the run: no setting is written.
+    #[arg(long, requires = "benchmark", conflicts_with = "play")]
+    benchmark_ray_tracing: bool,
+    /// With --benchmark or --benchmark-sweep: run out of sight, for tests nobody watches. The
+    /// window is never shown and never takes the focus, no message box opens, no controller is
+    /// read, the mouse is never held, the sound device gets silence and the display may sleep.
+    #[arg(long, requires = "benchmark_runs")]
+    unseen: bool,
     /// Play: the camera is the player, walking with collision, activating with E
     /// (Layer 4, nvf-play) instead of the free-fly camera.
     #[arg(long)]
@@ -1189,6 +1223,10 @@ struct Args {
     /// settings page's Sound tab switch `reverb`, kept in the INI, wins).
     #[arg(long)]
     no_reverb: bool,
+    /// With --play: echoes from the walls around the listener (the settings page's Sound tab
+    /// switch `room-echo`, kept in the INI, wins).
+    #[arg(long)]
+    room_echo: bool,
     /// With --play: muffle placed sounds behind walls, floors and closed doors (the
     /// settings page's Sound tab switch `sound-occlusion`, kept in the INI, wins).
     #[arg(long)]
@@ -1229,8 +1267,8 @@ struct Args {
     /// page.
     #[arg(long, requires = "play", conflicts_with = "no_weapon_sway")]
     weapon_sway: bool,
-    /// Keep the first-person arms and weapon still while turning and moving: no sway or
-    /// bob (view_sway.rs); a switch of the settings page.
+    /// Weapon Inertia off: the first-person arms and weapon do not lag, dip or breathe; they
+    /// only bob with the footsteps (view_sway.rs); a switch of the settings page.
     #[arg(long, requires = "play")]
     no_weapon_sway: bool,
     /// Camera Motion: in first person the view bobs with each step, breathes and jolts when
@@ -1419,7 +1457,22 @@ fn lodgen_job(args: &Args, world: &WorldData, game: &GameData) -> Result<lodgen:
     let params = lodgen::GenParams { res, step, tile: args.terrain_tile };
     let world_name = world.index.worldspaces[&world.world].edid.clone().unwrap_or_default();
     let cache = fnv_install::EngineHome::user().map(|home| {
-        let (key, manifest) = lodgen::cache_key(&params, &world_name, args.data(), &args.plugins);
+        // The plugins where the start opened them: with --mo2, the profile's mod folders
+        // from the highest priority down, as `open_plugins` is given them below.
+        let data_dir = args.data();
+        let roots: Vec<std::path::PathBuf> = args
+            .mo2
+            .as_ref()
+            .and_then(|i| fnv_install::mo2::Layout::open(i, args.profile.as_deref()).ok())
+            .map(|l| {
+                let mut r = l.mod_roots();
+                r.reverse();
+                r
+            })
+            .unwrap_or_default();
+        let found = fnv_install::plugins::PluginRoots::new(data_dir, &roots);
+        let locate = |p: &str| Some(found.path(p)).filter(|f| f.is_file()).or_else(|| game.vfs.loose_path(p));
+        let (key, manifest) = lodgen::cache_key_with(&params, &world_name, &args.plugins, &locate);
         let dir = home.cache().join("lod").join(world_name.to_ascii_lowercase()).join(key);
         info!("generated LOD cache: {}", dir.display());
         lodgen::GenCache { dir, manifest, game: fnv_install::GameInstall::open(args.data()).ok() }
@@ -1747,6 +1800,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(windows)]
     launch_console::init(parsed.as_ref().is_ok_and(|args| args.console));
     let mut args = parsed.unwrap_or_else(|error| error.exit());
+    if args.unseen {
+        // Before any thread starts and anything could open.
+        crash::run_unseen();
+    }
     // The first line of the log (help, version and parse errors have exited above).
     eprintln!("{}", built_from_line(BUILT_FROM.get().copied()));
     let pilot_batch = match args.pilot_batch.as_deref().map(|path| pilot::batch::Manifest::read(path, args.pilot_known.as_deref())).transpose() {
@@ -1893,6 +1950,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             }
             None => (l.mod_archives(), false),
         };
+        // An archive an active plugin's name claims is mounted anyway (`fnv_vfs`'s plugin
+        // archives: `<stem>.bsa`, `<stem> - *`, `<stem>N…`, `<stem> *`), so it is no warning.
+        let stems: Vec<String> = l.profile_plugins().unwrap_or_default().iter().map(|p| p.rsplit_once('.').map_or(p.as_str(), |(s, _)| s).to_ascii_lowercase()).collect();
+        let claimed = |a: &str| {
+            let a = a.to_ascii_lowercase();
+            stems.iter().any(|s| a.strip_prefix(s.as_str()).is_some_and(|r| {
+                let r = r.trim_start_matches(|c: char| c.is_ascii_digit());
+                r == ".bsa" || r.starts_with(' ')
+            }))
+        };
+        let archives: Vec<String> = archives.into_iter().filter(|a| !claimed(a)).collect();
         if !archives.is_empty() {
             let shown: Vec<&str> = archives.iter().take(5).map(String::as_str).collect();
             eprintln!(
@@ -1940,6 +2008,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     // The run log and crash reports in NVForever's home (crash.rs).
     crash::install(args.data(), args.handoff.is_some());
+    // Lines logged from here until the log plugin is up go to the run log too (#9425).
+    let early_log = crash::early_log();
     let pre_window_start = std::time::Instant::now();
     let mut pre_window = start_times::PreWindowTimes::default();
     reports::decide(developer_data, args.handoff.is_some(), args.data());
@@ -2000,7 +2070,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let mut opened = if stock_benchmark {
         world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &[], n))
     } else if mo2.is_some() {
-        world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &mods, n))
+        let found = fnv_install::plugins::PluginRoots::new(args.data(), &mods);
+        world::open_plugins(&args.plugins, |n| found.path(n))
     } else {
         let layered = fnv_install::plugins::layered_plugin_files(&launcher_layers, mods_dir.is_dir().then_some(mods_dir.as_path()));
         let link_into = mods_dir.is_dir().then_some(mods_dir.as_path());
@@ -2604,6 +2675,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     // Asks for VK_AMD_anti_lag or VK_NV_low_latency2 when Bevy creates the device: before
     // DefaultPlugins (anti_lag.rs, nv_low_latency.rs).
+    // The Renderer row (renderer_choice.rs): a saved DirectX 12 choice sets WGPU_BACKEND before
+    // anything reads the backends (the latency plugin, the upscaler, the DLSS loader, Bevy).
+    renderer_choice::apply_at_start(play.is_some() && !benchmarking);
     app.add_plugins(anti_lag::AntiLagInitPlugin);
     // The upscaler this run starts with, before the renderer exists: Streamline must be loaded
     // and initialised before the Vulkan instance is made (dlss/, #2198), so the settings' INI is
@@ -2640,10 +2714,19 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // fixed before the first shader hook and material; the page's row changes the next start's.
     // With or without a material pack (settings.rs `physical_pbr_start`); the start line says
     // which, the pack looked for only when the run asks for Physical lighting.
-    let (physical_pbr, physical_words) = settings::physical_pbr_start(settings::physical_pbr_asked(graphics.physical_pbr, start_given.as_ref()), || game.has_material_pack());
+    let asked = if args.benchmark_ray_tracing { settings::PhysicalAsk::Forced(false) } else { settings::physical_pbr_asked(graphics.physical_pbr, start_given.as_ref()) };
+    let (physical_pbr, physical_words) = settings::physical_pbr_start(asked, || game.has_material_pack());
     nvf_assets::authored::set_physical_pbr(physical_pbr);
     let sss = settings::sss_after_ini(graphics.subsurface_scattering, start_given.as_ref());
     nvf_assets::authored::set_sss_enabled(sss);
+    let ground_detail = settings::start_switch_after_ini("ground-detail", graphics.ground_detail, start_given.as_ref());
+    nvf_assets::authored::set_ground_detail(ground_detail);
+    let metal_rust = settings::start_switch_after_ini("metal-rust", graphics.metal_rust, start_given.as_ref());
+    nvf_assets::authored::set_metal_rust(metal_rust);
+    let rim_light = settings::start_switch_after_ini("rim-light", graphics.rim_light, start_given.as_ref());
+    nvf_assets::authored::set_rim_light(rim_light);
+    app.add_systems(Startup, move || info!("metal and rust: {}, rim light: {}", if metal_rust { "on" } else { "off" }, if rim_light { "on" } else { "off" }));
+    app.add_systems(Startup, move || info!("ground detail: {}", if ground_detail { "on" } else { "off" }));
     // The Texture size row (#3780), before any texture is loaded: read once at the start.
     let mip_skip = texture_size::wanted(start_given.is_some());
     nvf_assets::texture::set_mip_skip(mip_skip);
@@ -2658,12 +2741,16 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         app.add_systems(Startup, move || info!("additive shapes: developer aid {}={add_display_aid:?}", nvf_assets::nif_material::ADD_DISPLAY_ENV));
     }
     app.add_systems(Startup, move || info!("subsurface scattering: {}", if !sss { "off" } else if nvf_assets::authored::sss_enabled() { "on" } else { "off (needs Physical lighting)" }));
+    // Which build this is, so a run's log shows whether a fix was in the game played.
+    app.add_systems(Startup, || info!("build: NVForever {} commit {}", env!("CARGO_PKG_VERSION"), option_env!("NVF_GIT_COMMIT").unwrap_or("unknown")));
     app.add_systems(Startup, move || info!("physical PBR: {physical_words}"));
     // The ray-traced lighting rows (rt_settings.rs, #3009): the run's choice by the same rule,
     // fixed before the bounce light and the RT effects are added (in play only) and
     // before the lighting hooks are installed; the page's rows change the next start's.
     let rt = rt_settings::decide(&graphics, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    let rt = if args.benchmark_ray_tracing { rt.all_on() } else { rt };
     rt_settings::set(rt);
+    rt_shadows::clusters::ask_at_start(&mut app);
     app.add_systems(Startup, move || info!("ray-traced lighting: {}", rt.words()));
     app.add_systems(Startup, move || info!("authored materials: {}", if authored { "on (sets under textures\\pbr\\ are used where a pack has them)" } else { "off (setting)" }));
     // Reflections on authored materials (#2981): the run's state by the same rule, fixed
@@ -2673,15 +2760,14 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // views' environment map, the reflection cube or the sky's image-based light, so there it
     // is on only where the mount has an authored set with an `_orm`, a reader of the cube
     // (reflection_sky.rs `run_switch`, the predicate its `decide` asks too; #5131).
-    // The mount's set index is then built here, before the log is set up, so its line is
-    // logged at the start in its place.
+    // The mount's set index is then built here, before the log plugin is up; its line
+    // reaches the run log in its place through `crash::early_log` (#9425).
     // The row is a list since #6035 (Off, Sky and room, Scene: graphics-enhanced.md §8.9);
     // every rule below that asks for it on takes Sky and room and Scene alike.
     let reflection_choice = settings::reflections_after_ini(graphics.reflections(), start_given.as_ref());
     let reflections = reflection_choice != graphics::Reflections::Off;
-    let mut index_line = None;
     let reflection_run = reflection_sky::run_switch(reflections, authored, physical_pbr, || {
-        index_line = Some(game.pbr_index().summary());
+        game.pbr_index();
         nvf_assets::authored::mount_has_reflecting_sets(&game)
     });
     nvf_assets::reflection_cube::set_enabled(reflection_run);
@@ -2693,9 +2779,6 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let ssr_cube = ssr_row && reflection_run && nvf_assets::authored::mount_has_reflecting_sets(&game);
     surface_buffer::reflect::set_run(ssr_row, ssr_cube);
     app.add_systems(Startup, move || info!("{}", surface_buffer::reflect::start_line(ssr_row, ssr_cube)));
-    if let Some(line) = index_line {
-        app.add_systems(Startup, move || info!("{line}"));
-    }
     // Under Physical lighting the line says which of the two has the environment map: the cube
     // only once the reflection gate goes in (lights.rs logs it; environment_light.rs logs the
     // sky's light when it reaches a camera).
@@ -2836,6 +2919,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 title: "NVForever".into(),
                 mode: if cfg!(uikit) {
                     bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+                } else if args.unseen {
+                    // Full screen would show the window.
+                    bevy::window::WindowMode::Windowed
                 } else {
                     args.window.mode()
                 },
@@ -2846,16 +2932,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 },
                 position: args.window_at.map_or(WindowPosition::Automatic, WindowPosition::At),
                 // Player 2's window in split screen never takes the focus (split.rs) ...
-                focused: args.split_p2.is_none(),
+                focused: args.split_p2.is_none() && !args.unseen,
                 // ... and is borderless from the start: a frame taken off later shows the
                 // window again, which on Windows activates it [documented: winit 0.30
                 // `WindowFlags::apply_diff`, `SW_SHOW` after the first `SW_SHOWNOACTIVATE`].
                 decorations: args.split_p2.is_none(),
                 // ... and has no taskbar button of its own: the two halves are one game on
                 // the taskbar, player 1's [design].
-                skip_taskbar: args.split_p2.is_some(),
-                // Taking over a load: shown once its loading screen is up (handoff.rs).
-                visible: args.handoff.is_none(),
+                skip_taskbar: args.split_p2.is_some() || args.unseen,
+                // Taking over a load: shown once its loading screen is up (handoff.rs). Out of
+                // sight (`--unseen`): never.
+                visible: args.handoff.is_none() && !args.unseen,
                 resizable: !benchmarking,
                 // Measuring frame times: not held to the display's refresh.
                 present_mode: if args.log_frame_times.is_some() || benchmarking { bevy::window::PresentMode::AutoNoVsync } else { default() },
@@ -2866,6 +2953,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             }),
             ..default()
         });
+    // A run out of sight reads no controller: somebody may be using it.
+    let default_plugins = if args.unseen { default_plugins.disable::<bevy::gilrs::GilrsPlugin>() } else { default_plugins };
     // Android handles controllers natively via ControllerDevices.java; gilrs does not support Android.
     #[cfg(target_os = "android")]
     let default_plugins = default_plugins.disable::<bevy::gilrs::GilrsPlugin>();
@@ -2878,9 +2967,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         && door_prewarm_enabled(cfg!(apple_metal), std::env::var("NVF_DOOR_PREWARM").ok().as_deref());
     pre_window.total = pre_window_start.elapsed().as_secs_f64();
     eprintln!("{}", pre_window.line());
+    // The log plugin takes over from here (crash::early_log).
+    drop(early_log);
     app.add_plugins(default_plugins)
     .insert_resource(pre_window)
-    .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin))
+    .add_plugins((window_icon::WindowIconPlugin, window_mode::WindowModePlugin, keep_awake::KeepAwakePlugin, hdr::HdrPlugin, photo_lights::PhotoLightsPlugin, sony_pad::SonyPadPlugin))
     .add_plugins(nvf_play::audio_out::AudioOutPlugin)
     .add_plugins((ArchivePlugin(game), lights::LightsPlugin, fog::FogPlugin, haze::HazePlugin, aerial::AerialPlugin, eye_adapt::EyeAdaptPlugin, emittance::EmittancePlugin, water::WaterPlugin, underwater_caustics::UnderwaterCausticsPlugin, tree::TreePlugin, terrain::TerrainPlugin, reflection::ReflectionPlugin, ripples::RipplesPlugin))
     .add_plugins(night_sky::NightSkyPlugin)
@@ -2894,6 +2985,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // without the row.
     .add_plugins(physical_ibl::PhysicalIblPlugin)
     .add_plugins((tone_presets::TonePresetsPlugin, lut::PresetLutPlugin))
+    .add_plugins(room_beam::RoomBeamPlugin)
     .add_plugins(sun_visibility::SunVisibilityPlugin)
     // The ambient occlusion's shader for the lighting (imported only under its def).
     .add_plugins(ssao_lighting::SsaoLightingPlugin)
@@ -3041,9 +3133,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         PostUpdate,
         (
             codemod_vfx::update_ropes_post_propagate,
-            codemod_hud::publish_camera_projection,
+            // Of this frame, with the frame warp's margin known.
+            codemod_hud::publish_camera_projection.after(bevy::camera::CameraUpdateSystems),
         )
             .after(bevy::transform::TransformSystems::Propagate)
+            // Its new particles get their place's layer in the same frame.
+            .before(place_layers::tag)
             .run_if(nvf_play::codemods::host_active),
     )
     .add_systems(Update, sky::tell_grade_sources.after(sky::update_sky))
@@ -3153,6 +3248,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if let Some(probe) = actor_feet::from_env() {
         app.insert_resource(probe).add_systems(Last, actor_feet::probe);
     }
+    if let Some(probe) = actor_feet::pose_from_env() {
+        app.insert_resource(probe).add_systems(Last, actor_feet::pose_probe);
+    }
     if let Some(radius) = args.actor_turn_test {
         app.insert_resource(locomotion::TurnTest { radius, started: 0, finished: 0, degrees: 0.0 })
             .add_systems(Update, locomotion::turn_test.before(locomotion::turn_to))
@@ -3170,7 +3268,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     nvf_play::voice::set_dialogue_subtitles(!args.no_dialogue_subtitles);
     nvf_play::voice::set_general_subtitles(!args.no_general_subtitles);
     app.insert_resource(nvf_play::voice::VoiceSettings { play: !args.no_voice, volume: args.voice_volume, fast_silent: args.pilot_fast_voice, ..Default::default() });
-    app.insert_resource(nvf_play::sfx::SfxSettings { play: !args.no_sound, reverb: !args.no_reverb, occlusion: args.sound_occlusion, ..Default::default() });
+    app.insert_resource(nvf_play::sfx::SfxSettings { play: !args.no_sound, reverb: !args.no_reverb, occlusion: args.sound_occlusion, room_echo: args.room_echo, ..Default::default() });
     app.insert_resource(nvf_play::combat::HitMarks { show: args.hit_markers });
     if args.god {
         nvf_play::combat::set_god_mode(true);
@@ -3359,6 +3457,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(texture_streaming::TextureStreamingPlugin { read_ini: play_settings, benchmark: benchmarking });
             // The span profile (NVF_PLAY_TEST_PROFILE; nothing without it; profile.rs).
             app.add_plugins(profile::ProfilePlugin);
+            // One line per change-tick check, not one per idle system (change_ticks.rs).
+            app.add_plugins(change_ticks::ChangeTicksPlugin);
             app.add_plugins(frame_telemetry::FrameTelemetryPlugin(args.data().to_path_buf()));
             app.insert_resource(death_cam::DeathCam::with_imod(death_imod)).add_plugins(death_cam::DeathCamPlugin);
             // The player knocked down (player_knockdown.rs).
@@ -3469,6 +3569,13 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         app.add_systems(Update, settings::script_fov.before(nvf_play::PlaySet::Scripts));
         // The weather's sounds, precipitation and lightning (weather_fx.rs).
         app.add_plugins(weather_fx::WeatherFxPlugin);
+    }
+    // The explorer says what it is and how to move (fly.rs); not in a run that takes pictures.
+    if args.explore && !args.no_overlay && args.screenshot.is_none() && args.timelapse.is_none() {
+        app.add_systems(Startup, fly::show_help).add_systems(Update, fly::hide_help.after(fly::fly));
+    }
+    if args.explore {
+        app.add_systems(Update, fly::pad_quits);
     }
     if play.is_none() {
         // The fade's length follows the drawn volume outside play too (the time-lapse, #5492).
@@ -3649,6 +3756,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                     info!("actor turns: {} actor frames playing a turn-on-the-spot clip", c.turn_frames);
                     info!("actor idle under movement: {} actor frames with the idle laid under another clip", c.under_frames);
                     info!("actor moves without a clip: {} actor frames moving with no movement clip showing; {} actor frames of a creature's blow on its head and neck over its run", c.clipless_frames, c.head_blow_frames);
+                    info!("actor walks taken up again: {} walks stopped for a moment went on in their step", c.walks_taken_up);
                 }
                 if c.held_frames + c.dead_tracks > 0 {
                     info!(
@@ -3717,7 +3825,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.init_resource::<handoff::Handoff>().add_systems(Update, (handoff::leave, handoff::reveal.after(world::loading_gate), handoff::hold_restore.after(handoff::reveal)));
             handoff::add_end_now(&mut app);
             // A load's new run lowers the old window's cover (handoff/cover.rs).
-            app.add_systems(Last, handoff::lower_cover);
+            app.add_systems(Last, (handoff::lower_cover, handoff::log_focus));
         }
         if let Some(why) = load_failed {
             app.insert_resource(handoff::LoadFailed(why)).add_systems(Update, handoff::tell_load_failed);
@@ -4486,10 +4594,10 @@ pub(crate) fn sky_follows_game(
         sky.keep_weather_once();
     }
     // The weather lists' gating globals as the scripts set them (VStoryEventHooverDamBattleStarted).
-    for id in sky.gate_globals() {
-        if let Ok(v) = sim.world.global(fnv_sim::FormId(id)) {
-            sky.set_live_global(id, v);
-        }
+    // Read-only first, so `SkyState` is not marked changed in frames without a change.
+    let gates: Vec<(u32, f32)> = sky.gate_globals().into_iter().filter_map(|id| sim.world.global(fnv_sim::FormId(id)).ok().map(|v| (id, v))).collect();
+    if gates.iter().any(|&(id, v)| sky.live_global(id) != Some(v)) {
+        sky.set_live_globals(gates);
     }
     // The game's TimeScale, which a stretched fade's 90 real seconds are turned into game hours
     // by (sky.rs `fade_length_hours`, #5492).
@@ -4635,6 +4743,7 @@ fn screenshot_and_exit(
     mut frames: Local<u32>,
     mut elapsed: Local<f32>,
     mut ready_at: Local<Option<f32>>,
+    mut taken: Local<Option<f32>>,
     time: Res<Time>,
     args: Res<Args>,
     streamer: Res<Streamer>,
@@ -4658,7 +4767,11 @@ fn screenshot_and_exit(
     }
     let Some(r) = *ready_at else { return };
     // Pipelines compile during the first seconds; give them time after the last load.
-    if *frames < 10_000 && *elapsed >= r + args.screenshot_delay.max(0.0) {
+    // Whether the shot was asked for is its own value: the frame count used to double as it
+    // (set to 10,000 once taken), so a delay long enough to pass 10,000 frames on its own
+    // (35-60 s at a few hundred frames a second) exited without the picture [observed:
+    // NUCLEAR-SUNSET.md "Viewer screenshots"; Nuclear Sunset fork].
+    if taken.is_none() && *elapsed >= r + args.screenshot_delay.max(0.0) {
         if let Some(path) = &args.screenshot {
             for f in models.failures.iter().take(20) {
                 warn!("model: {f}");
@@ -4674,9 +4787,8 @@ fn screenshot_and_exit(
                 }
             }
         }
-        *frames = 10_000;
-        *ready_at = Some(*elapsed);
-    } else if *frames >= 10_000 && *elapsed >= r + 3.0 {
+        *taken = Some(*elapsed);
+    } else if taken.is_some_and(|at| *elapsed >= at + 3.0) {
         commands.write_message(AppExit::Success);
     }
 }

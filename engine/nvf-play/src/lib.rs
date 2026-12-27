@@ -155,6 +155,7 @@ pub mod intro;
 pub mod levelup;
 pub mod hotkeys;
 pub mod hud;
+pub mod hud_layout;
 pub mod hud_readability;
 pub mod hud_breath;
 pub mod hud_limbs;
@@ -193,6 +194,11 @@ pub mod poker_tables;
 pub mod menu;
 pub mod menu_shapes;
 pub mod mod_log;
+pub mod bug_hunt;
+pub mod test_room;
+pub mod sweep;
+pub mod bug_log;
+pub mod mod_list;
 pub mod gas_traps;
 pub mod grass_fire;
 pub mod mines;
@@ -202,6 +208,8 @@ pub mod message_menu;
 pub mod moved;
 pub mod music;
 pub mod occlusion;
+pub mod room_echo;
+pub mod away;
 pub mod os_key_layout;
 pub mod pad;
 pub mod full_screen_key;
@@ -230,6 +238,7 @@ pub mod reticle;
 pub mod rumble;
 pub mod safe_zone;
 pub mod save;
+pub mod save_words;
 pub mod seamless;
 pub mod screen_splatter;
 pub mod script;
@@ -697,6 +706,12 @@ impl Plugin for PlayPlugin {
             .add_plugins(poker::PokerPlugin)
             .add_plugins((crime::CrimePlugin, reputation::ReputationPlugin, knockouts::KnockoutsPlugin, after_combat::AfterCombatPlugin))
             .add_plugins((console::ConsolePlugin, soft_keyboard::SoftKeyboardPlugin))
+            .add_plugins(mod_list::ModListPlugin)
+            .add_plugins(hud_layout::HudLayoutPlugin)
+            .add_plugins(bug_log::BugLogPlugin)
+            .add_plugins(bug_hunt::BugHuntPlugin)
+            .add_plugins(test_room::TestRoomPlugin)
+            .add_plugins(sweep::SweepPlugin)
             .add_plugins(editor::EditorPlugin)
             .add_plugins(location_markers::LocationMarkersPlugin)
             .add_plugins(collision_view::CollisionViewPlugin)
@@ -763,6 +778,7 @@ impl Plugin for PlayPlugin {
             settings::setup(app);
         }
         full_screen_key::setup(app);
+        away::setup(app);
     }
 }
 

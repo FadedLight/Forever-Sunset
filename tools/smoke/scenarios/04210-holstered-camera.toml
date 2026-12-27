@@ -1,6 +1,6 @@
 [[scenario]]
 name = "holstered-camera"
-source = "owner 2026-12-07, #6536 (engine/nvf-play/src/control.rs place_camera, ease_spot; player.rs; Gameplay › Camera): with Holstered camera spot on, the third-person camera sits straight behind the player (sideways 0, height -10) with the weapon away and over the right shoulder (40, -10) with it drawn, moving between the two as the weapon is drawn and put away"
+source = "owner 2026-12-07, #6536 (engine/nvf-play/src/control.rs place_camera, ease_spot; player.rs; Camera › Third Person): with Holstered camera spot on, the third-person camera sits straight behind the player (sideways 0, height -10) with the weapon away and over the right shoulder (40, -10) with it drawn, moving between the two as the weapon is drawn and put away"
 note = "In a home of its own so the shared one keeps the switch off: on from the start (NVF_PLAY_TEST_START_SETTINGS, so a run cut short before its end leaves nothing to undo), off on the settings page at 17 s. Third person at 6 s; the 9mm pistol drawn at 9 s and put away at 13 s. Shots: holstered_camera_holstered.png at 8 s (behind the player), holstered_camera_drawn.png at 12 s (over the right shoulder), holstered_camera_again.png at 15.5 s"
 areas = ["controls", "settings"]
 paths = ["engine/nvf-play/src/control.rs", "engine/nvf-play/src/player.rs"]

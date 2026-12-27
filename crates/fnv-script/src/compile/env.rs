@@ -50,6 +50,7 @@ pub struct LoadOrderIndex<'a> {
     scripts: HashMap<u32, Vec<(usize, Vec<VarDecl>)>>,
 }
 
+
 fn formid(data: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(..4)?.try_into().ok()?))
 }

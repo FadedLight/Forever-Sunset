@@ -38,6 +38,56 @@ pub struct Battle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<Spot>,
     pub sides: Vec<Side>,
+    /// Explosions set off while the scene is measured, each at its own second.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blasts: Vec<Blast>,
+    /// Lamps the benchmark hangs up for the scene, moving or still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lamps: Vec<Lamp>,
+    /// Frames a second from which the fight runs at full speed. A slower frame moves the
+    /// game's clock on by no more than this rate's frame: the fight goes into slow motion
+    /// instead of the physics catching up with up to 15 steps, which makes the next frame
+    /// slow as well. Absent: the game's own limit (a quarter of a second).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_speed_from: Option<f32>,
+}
+
+/// An explosion (an EXPL form by Editor ID, or `0x…`) at a point of the scene, game units:
+/// at second `at` of the measured path, then `times` in all, `every` seconds apart, each at
+/// its own place within `spread` of the point. The same file sets off the same explosions at
+/// the same seconds and places in every run.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blast {
+    pub explosion: String,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub at: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spread: Option<f32>,
+}
+
+/// A point light of the benchmark's own: `radius` its reach in game units, `brightness` as a
+/// LIGH's fade, `color` as displayed. With `orbit` it circles its point at that distance,
+/// once every `period` seconds of the measured path (negative: the other way round).
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lamp {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub color: [u8; 3],
+    pub radius: f32,
+    pub brightness: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbit: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<f32>,
 }
 
 /// A point on the ground, game units.
@@ -57,7 +107,26 @@ pub struct Side {
     pub count: u32,
     pub x: f32,
     pub y: f32,
+    /// The height they stand at, for a floor above the ground (a bridge, a dam's road): each
+    /// stands on what is solid within [`FLOOR_NEAR`] of it. Absent: on the ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f32>,
+    /// Sides of the same number fight together, against every other. Absent in every side:
+    /// each side against all others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub army: Option<u32>,
 }
+
+/// How far above or below a side's `z` its fighters' floor may be, game units [our choice:
+/// a road's slope and kerbs over a block of fighters, not the next storey].
+pub const FLOOR_NEAR: f32 = 160.0;
+/// Entries a battle's `blasts` and `lamps` may have, and explosions in all [our choice].
+pub const MAX_BLASTS: usize = 32;
+pub const MAX_LAMPS: usize = 32;
+pub const MAX_EXPLOSIONS: u32 = 512;
+/// What a battle's `full_speed_from` may be, frames a second [our choice: from the game's own
+/// longest frame, a quarter of a second, to one physics step].
+pub const FULL_SPEED_FROM: std::ops::RangeInclusive<f32> = 4.0..=60.0;
 
 /// Sides a battle has, fighters a side has, and fighters in all [our choice: the profile
 /// campaign's largest battle is 50 a side, tools/profile/campaign.toml].
@@ -122,6 +191,16 @@ pub const STOCK_SUITES: [&[&str]; STOCK_SUITE_VERSION as usize] = [
 /// folder.
 pub fn suite_version(selection: &str, builtin: bool) -> Option<u32> {
     (builtin && !super::torture::selection(selection)).then_some(STOCK_SUITE_VERSION)
+}
+
+/// The show, by its word or its scene's id: a selection of its own, never part of `default`.
+pub fn is_war(selection: &str) -> bool {
+    matches!(selection, "war" | "war-hoover-dam") || is_full_war(selection)
+}
+
+/// The show with as many fighters as a battle takes, for a PC with processor time to spare.
+fn is_full_war(selection: &str) -> bool {
+    matches!(selection, "war-128" | "war-hoover-dam-128")
 }
 
 /// `--benchmark custom`: every valid scene of the engine home's scene folder.
@@ -231,6 +310,21 @@ impl Suite {
                 }
                 suite
             }
+            _ if is_war(selection) => {
+                // With the installed load order, as TTW's routes are: the show is the game as
+                // it is played here, and its report names the plugins.
+                builtin = false;
+                let mut suite: Suite = toml::from_str(include_str!("war.toml")).map_err(|e| e.to_string())?;
+                if is_full_war(selection) {
+                    for scene in &mut suite.scenes {
+                        scene.id.push_str("-128");
+                        for side in scene.battle.iter_mut().flat_map(|b| &mut b.sides) {
+                            side.count = 32;
+                        }
+                    }
+                }
+                suite
+            }
             _ if super::torture::selection(selection) => {
                 builtin = true;
                 Suite {
@@ -263,6 +357,7 @@ impl Suite {
     pub fn reserved(id: &str) -> bool {
         matches!(id, "default" | "all" | "torture" | "ttw" | CUSTOM)
             || super::is_ttw(id)
+            || is_war(id)
             || super::torture::selection(id)
             || Self::vanilla().is_ok_and(|v| v.scenes.iter().any(|s| s.id == id))
     }
@@ -372,6 +467,22 @@ impl Battle {
             if !near(side.x) || !near(side.y) {
                 return Err(format!("side {n}: x and y must be finite game units within ±10,000,000"));
             }
+            if side.z.is_some_and(|z| !near(z)) {
+                return Err(format!("side {n}: z must be finite game units within ±10,000,000"));
+            }
+        }
+        let armies: Vec<Option<u32>> = self.sides.iter().map(|s| s.army).collect();
+        if armies.iter().any(Option::is_some) {
+            if let Some(i) = armies.iter().position(Option::is_none) {
+                return Err(format!("side {}: army missing (every side names one, or none does)", i + 1));
+            }
+            if armies.iter().all(|a| *a == armies[0]) {
+                return Err("needs two armies: every side names the same one".into());
+            }
+        }
+        self.validate_show()?;
+        if !self.full_speed_from.is_none_or(|f| FULL_SPEED_FROM.contains(&f)) {
+            return Err(format!("full_speed_from is {}–{} frames a second", FULL_SPEED_FROM.start(), FULL_SPEED_FROM.end()));
         }
         let fighters = self.fighters();
         if fighters > BATTLE_FIGHTERS {
@@ -385,8 +496,81 @@ impl Battle {
         Ok(())
     }
 
+    /// [`Self::validate`]'s checks of `blasts` and `lamps`, each named by its number.
+    fn validate_show(&self) -> Result<(), String> {
+        let near = |v: f32| v.is_finite() && v.abs() <= FAR;
+        if self.blasts.len() > MAX_BLASTS || self.lamps.len() > MAX_LAMPS {
+            return Err(format!("takes at most {MAX_BLASTS} blasts and {MAX_LAMPS} lamps"));
+        }
+        for (i, b) in self.blasts.iter().enumerate() {
+            let n = i + 1;
+            if b.explosion.trim().is_empty() || b.explosion.len() > 128 {
+                return Err(format!("blast {n}: explosion must name an explosion (1–128 characters)"));
+            }
+            if ![b.x, b.y, b.z].into_iter().all(near) {
+                return Err(format!("blast {n}: x, y and z must be finite game units within ±10,000,000"));
+            }
+            if !(0.0..=300.0).contains(&b.at) || !b.every.is_none_or(|e| (0.1..=300.0).contains(&e)) {
+                return Err(format!("blast {n}: at is 0–300 seconds and every 0.1–300"));
+            }
+            if b.times.is_some_and(|t| t == 0) || (b.times.unwrap_or(1) > 1) != b.every.is_some() {
+                return Err(format!("blast {n}: times (2 or more) and every go together"));
+            }
+            if !b.spread.is_none_or(|s| (0.0..=10_000.0).contains(&s)) {
+                return Err(format!("blast {n}: spread is 0–10,000 game units"));
+            }
+        }
+        let explosions: u64 = self.blasts.iter().map(|b| u64::from(b.times.unwrap_or(1))).sum();
+        if explosions > u64::from(MAX_EXPLOSIONS) {
+            return Err(format!("sets off {explosions} explosions (at most {MAX_EXPLOSIONS})"));
+        }
+        for (i, l) in self.lamps.iter().enumerate() {
+            let n = i + 1;
+            if ![l.x, l.y, l.z].into_iter().all(near) {
+                return Err(format!("lamp {n}: x, y and z must be finite game units within ±10,000,000"));
+            }
+            if !(1.0..=10_000.0).contains(&l.radius) || !(0.0..=100.0).contains(&l.brightness) {
+                return Err(format!("lamp {n}: radius is 1–10,000 game units and brightness 0–100"));
+            }
+            if l.orbit.is_some() != l.period.is_some()
+                || !l.orbit.is_none_or(|o| (0.0..=10_000.0).contains(&o))
+                || !l.period.is_none_or(|p| (0.5..=600.0).contains(&p.abs()))
+            {
+                return Err(format!("lamp {n}: orbit (0–10,000 game units) and period (0.5–600 seconds) go together"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn fighters(&self) -> u32 {
         self.sides.iter().map(|s| s.count).sum()
+    }
+}
+
+impl Blast {
+    /// Each explosion's second and place. The places turn round the point by the golden angle
+    /// and go outwards evenly over the disc's area, so none falls on the one before it and
+    /// every run has the same.
+    pub fn shots(&self) -> impl Iterator<Item = (f64, [f32; 3])> + '_ {
+        let times = self.times.unwrap_or(1);
+        let spread = self.spread.unwrap_or(0.0);
+        (0..times).map(move |n| {
+            // Taken in a mixed order, so they do not walk outwards one after another.
+            let ring = (n * 101 + 3) % times.max(1);
+            let r = spread * ((ring as f32 + 0.5) / times as f32).sqrt();
+            let a = n as f32 * 2.399_963;
+            let at = self.at + f64::from(n) * self.every.unwrap_or(0.0);
+            (at, [self.x + r * a.cos(), self.y + r * a.sin(), self.z])
+        })
+    }
+}
+
+impl Lamp {
+    /// Where the lamp hangs `elapsed` seconds into the measured path, game units.
+    pub fn place(&self, elapsed: f64) -> [f32; 3] {
+        let (Some(orbit), Some(period)) = (self.orbit, self.period) else { return [self.x, self.y, self.z] };
+        let a = (elapsed / f64::from(period)).fract() as f32 * std::f32::consts::TAU;
+        [self.x + orbit * a.cos(), self.y + orbit * a.sin(), self.z]
     }
 }
 
@@ -473,6 +657,66 @@ pub(crate) mod tests {
         assert_eq!(suite_version("ttw", builtin), None);
         assert_eq!(suite_version("my-route.toml", false), None);
         assert_eq!(suite_version("my-view", false), None, "a scene-folder scene");
+    }
+
+    /// The show: its own selection, not in the stock suite, checked as every scene is; every
+    /// explosion inside the measured path, every side in one of two armies on the dam's road.
+    #[test]
+    fn the_war_is_a_scene_of_its_own() {
+        for selection in ["war", "war-hoover-dam", "war-128", "war-hoover-dam-128"] {
+            let (scenes, builtin) = Suite::load(selection).unwrap();
+            assert_eq!((scenes.len(), builtin), (1, false));
+            assert!(is_war(&scenes[0].id) && Suite::reserved(selection) && suite_version(selection, builtin).is_none());
+        }
+        assert!(!Suite::vanilla().unwrap().scenes.iter().any(|s| is_war(&s.id)));
+        let scene = Suite::load("war").unwrap().0.remove(0);
+        let battle = scene.battle.as_ref().unwrap();
+        assert_eq!(battle.fighters(), 32);
+        let full = Suite::load("war-128").unwrap().0.remove(0);
+        assert_eq!((full.id.as_str(), full.battle.unwrap().fighters()), ("war-hoover-dam-128", BATTLE_FIGHTERS));
+        assert_eq!(battle.sides.iter().map(|s| s.army.unwrap()).collect::<Vec<_>>(), [1, 2, 1, 2]);
+        assert!(battle.sides.iter().all(|s| s.z.is_some_and(|z| (4300.0..4500.0).contains(&z))));
+        let shots: Vec<_> = battle.blasts.iter().flat_map(Blast::shots).collect();
+        assert!(shots.len() > 80 && shots.iter().all(|(at, _)| *at < scene.duration()), "{}", shots.len());
+        assert!(battle.lamps.len() >= 8);
+    }
+
+    /// An explosion's repeats keep to their seconds and stay within the spread, the same in
+    /// every reading; a lamp comes round to where it began.
+    #[test]
+    fn a_shows_explosions_and_lamps_repeat() {
+        let blast = Blast { explosion: "X".into(), x: 100.0, y: 200.0, z: 50.0, at: 3.0, every: Some(2.0), times: Some(6), spread: Some(90.0) };
+        let shots: Vec<_> = blast.shots().collect();
+        assert_eq!(shots.iter().map(|s| s.0).collect::<Vec<_>>(), [3.0, 5.0, 7.0, 9.0, 11.0, 13.0]);
+        assert_eq!(shots, blast.shots().collect::<Vec<_>>());
+        for (i, (_, p)) in shots.iter().enumerate() {
+            assert!((p[0] - 100.0).hypot(p[1] - 200.0) <= 90.0 && p[2] == 50.0);
+            assert!(shots[..i].iter().all(|(_, q)| (p[0] - q[0]).hypot(p[1] - q[1]) > 10.0), "{shots:?}");
+        }
+        let one = Blast { every: None, times: None, spread: None, ..blast };
+        assert_eq!(one.shots().collect::<Vec<_>>(), [(3.0, [100.0, 200.0, 50.0])]);
+        let still = Lamp { x: 1.0, y: 2.0, z: 3.0, color: [255; 3], radius: 100.0, brightness: 1.0, orbit: None, period: None };
+        assert_eq!(still.place(7.3), [1.0, 2.0, 3.0]);
+        let turning = Lamp { orbit: Some(10.0), period: Some(4.0), ..still };
+        assert_eq!(turning.place(0.0), [11.0, 2.0, 3.0]);
+        assert!((turning.place(1.0)[1] - 12.0).abs() < 1e-3 && (turning.place(4.0)[0] - 11.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_shows_wrong_fields_are_named() {
+        let refused = |edit: &dyn Fn(&mut Battle)| {
+            let mut battle = Suite::load("war").unwrap().0.remove(0).battle.unwrap();
+            edit(&mut battle);
+            battle.validate().unwrap_err()
+        };
+        assert!(refused(&|b| b.sides[2].army = None).starts_with("side 3: army missing"));
+        assert!(refused(&|b| b.sides.iter_mut().for_each(|s| s.army = Some(4))).starts_with("needs two armies"));
+        assert!(refused(&|b| b.sides[1].z = Some(f32::NAN)).starts_with("side 2: z"));
+        assert!(refused(&|b| b.blasts[0].every = None).starts_with("blast 1: times"));
+        assert!(refused(&|b| b.blasts[1].at = -1.0).starts_with("blast 2: at"));
+        assert!(refused(&|b| b.blasts[1].times = Some(1000)).contains("explosions (at most 512)"));
+        assert!(refused(&|b| b.lamps[1].period = None).starts_with("lamp 2: orbit"));
+        assert!(refused(&|b| b.lamps[0].radius = 0.0).starts_with("lamp 1: radius"));
     }
 
     /// A made-up battle scene (not a built-in one): two sides by Editor ID.

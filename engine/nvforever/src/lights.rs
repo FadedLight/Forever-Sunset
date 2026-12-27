@@ -338,8 +338,7 @@ pub(crate) struct PbrFunctionsRun {
     pub physical: bool,
     /// Subsurface scattering (`nvf_assets::authored::sss_enabled`, sss.rs).
     pub sss: bool,
-    /// The RT lamp shadows' hard arm (rt_shadows.rs); its hook edits the display-value lamp
-    /// loop, so it is not made under Physical lighting.
+    /// The RT lamp shadows' hard arm (rt_shadows.rs), in either light loop.
     pub rt_hard: bool,
     /// Physical lighting in a run whose world camera gets the reflection cube (#5367): the
     /// reflection pairing.
@@ -357,7 +356,7 @@ pub(crate) fn pbr_functions_defs(run: PbrFunctionsRun) -> Vec<&'static str> {
     if run.sss {
         defs.push("NVF_LIGHTS_SSS");
     }
-    if run.rt_hard && !run.physical {
+    if run.rt_hard {
         defs.push("NVF_LIGHTS_RT_SHADOWS");
     }
     if run.pairing && run.physical {
@@ -403,17 +402,12 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
     let pairing = physical && nvf_assets::reflection_cube::enabled();
     let report_gate = !physical || pairing;
     let rt_hard = crate::rt_shadows::arm() == crate::rt_shadows::Arm::Hard;
-    if rt_hard && physical {
-        info!("RT lamp shadows: not under physical PBR yet (their hook edits the display-value lamp loop)");
-        crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Failed);
-    }
     let sss = nvf_assets::authored::sss_enabled();
-    let rt_hooked = rt_hard && !physical;
     let failed = |why: &str| {
         error!("{PBR_FUNCTIONS}: {why}; surfaces keep Bevy's lighting sum");
         crate::ssao_lighting::set_hook_state(crate::ssao_lighting::HookState::Failed);
         crate::rtgi_volume::set_hook_state(crate::rtgi_volume::HookState::Failed);
-        if rt_hooked {
+        if rt_hard {
             crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Failed);
         }
         if report_gate {
@@ -450,7 +444,7 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
         info!("lights: RTGI volume hook installed");
     }
     // Only now that the shader is stored (rt_shadows.rs: the hard arm's views wait for it).
-    if rt_hooked {
+    if rt_hard {
         crate::rt_shadows::set_shadows_hook_state(crate::rt_shadows::ShadowsHookState::Installed);
         info!("lights: RT lamp shadows hook installed");
     }
@@ -586,6 +580,23 @@ pub struct SessionLight {
     base_intensity: f32,
     /// Last visual preset `point_lights` multiplier written to `PointLight`/`SpotLight`.
     preset_scale: f32,
+    /// A bare fill light a script hung in the air ([`SessionLight::fills_only`]).
+    fill: bool,
+}
+
+impl SessionLight {
+    /// Whether this is a light a script created from a base without a model: nothing is
+    /// drawn where it stands, so it tints what is around it and is no lamp whose glow the
+    /// air could show (`crate::medium_air_local`). [observed: Megaton Lighting Overhaul's
+    /// script places 116 such lights in Megaton; each drew a ball of light in mid-air]
+    pub(crate) fn fills_only(&self) -> bool {
+        self.fill
+    }
+}
+
+/// [`SessionLight::fills_only`] of reference `r`, its base's model as given.
+fn is_fill(r: u32, model: Option<&str>) -> bool {
+    model.is_none() && fnv_sim::FormId(r).is_dynamic()
 }
 
 #[cfg(test)]
@@ -609,6 +620,7 @@ impl SessionLight {
             seen: None,
             base_intensity: lumens(1.0, crate::sky::light_unit()),
             preset_scale: 1.0,
+            fill: false,
         }
     }
 }
@@ -982,6 +994,7 @@ pub fn spawn_light(
         seen: None,
         base_intensity: 0.0,
         preset_scale: 1.0,
+        fill: is_fill(placed.form_id, model),
     };
     let values = light_values(l, &instance);
     let shown = values.shown;
@@ -1055,6 +1068,13 @@ pub struct SpawnedLight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bare_lights_made_by_a_script_are_fill_lights() {
+        assert!(is_fill(0xFF00_0012, None));
+        assert!(!is_fill(0xFF00_0012, Some("clutter\\lamp.nif")), "a lamp a script placed is a lamp");
+        assert!(!is_fill(0x000B_1234, None), "a plugin's light stands beside its lamp");
+    }
 
     #[test]
     fn model_dimmer_modulates_point_and_spot_intensity() {
@@ -2233,9 +2253,9 @@ mod tests {
         let run = |physical, sss, rt_hard, pairing| pbr_functions_defs(PbrFunctionsRun { physical, sss, rt_hard, pairing });
         assert_eq!(run(false, false, false, false), ["NVF_LIGHTS_DISPLAY"]);
         assert_eq!(run(false, true, true, false), ["NVF_LIGHTS_DISPLAY", "NVF_LIGHTS_SSS", "NVF_LIGHTS_RT_SHADOWS"]);
-        // The pairing is Physical lighting's alone, the RT shadows' hook the display sum's.
+        // The pairing is Physical lighting's alone, the RT shadows' hook in both loops.
         assert_eq!(run(false, false, false, true), ["NVF_LIGHTS_DISPLAY"]);
-        assert_eq!(run(true, false, true, false), ["NVF_LIGHTS_PHYSICAL"]);
+        assert_eq!(run(true, false, true, false), ["NVF_LIGHTS_PHYSICAL", "NVF_LIGHTS_RT_SHADOWS"]);
         assert_eq!(run(true, true, false, true), ["NVF_LIGHTS_PHYSICAL", "NVF_LIGHTS_SSS", "NVF_LIGHTS_PAIRING"]);
         // A def the shader already has is not added twice.
         let shader = Shader::from_wesl(String::new(), PBR_FUNCTIONS);

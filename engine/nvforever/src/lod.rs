@@ -79,6 +79,10 @@
 //! thread (`ModelCtx::model_with_cpu_ready`); its square waits until it is, as squares
 //! wait for the rebuild budget (#1048). So does a game terrain chunk's model.
 //!
+//! A block that comes into the reach as the camera walks into another cell, or leaves it so,
+//! fades over [`EDGE_FADE_SECS`] in the cells' dither steps (fade.rs) [design; how the
+//! original brings them in is not known]; after a load or a journey all stand at once.
+//!
 //! Terrain chunk shading [observed, world.md §7]: the chunk meshes carry no vertex
 //! normals and their normal maps are in model space (red = east, green = north, blue =
 //! up), so each chunk mesh gets a constant up normal and an east tangent, which makes
@@ -360,6 +364,40 @@ struct BlockEntities {
     steps: [u8; CELLS],
     key: BlockKey,
     drawn: bool,
+    /// How far a whole block has faded in at the edge of the reach (1: all of it).
+    level: f32,
+}
+
+impl BlockEntities {
+    fn despawn(self, commands: &mut Commands) {
+        despawn_all(commands, self.entities.into_iter().chain(self.pieces.into_iter().map(|(_, e)| e)));
+    }
+
+    /// Move a whole block's fade to `level`; its meshes take a new range only on a new step.
+    fn fade_to(&mut self, commands: &mut Commands, level: f32) {
+        let (before, now) = (fade::step(self.level), fade::step(level));
+        self.level = level;
+        if before != now {
+            for &e in &self.entities {
+                commands.entity(e).insert(block_range(level));
+            }
+        }
+    }
+}
+
+/// Seconds an object block takes to fade in or out at the edge of the reach [design].
+const EDGE_FADE_SECS: f32 = 1.0;
+
+/// The range of a whole object block faded in to `level`: the fading-out side the blocks keep
+/// for their cells ([`spawn_block`]), so at rest it is the one it always had.
+fn block_range(level: f32) -> VisibilityRange {
+    fade::complement(fade::STEPS - fade::step(level))
+}
+
+/// Whether the camera walked from cell `from` to `to` (blocks at the edge fade), and did not
+/// load or travel there (they stand at once).
+fn walked(from: Option<Grid>, to: Grid) -> bool {
+    from.is_some_and(|f| (f.0 - to.0).abs().max((f.1 - to.1).abs()) <= 2)
 }
 
 fn despawn_all(commands: &mut Commands, entities: impl IntoIterator<Item = Entity>) {
@@ -390,6 +428,11 @@ pub struct LodState {
     /// at once left holes in the distant terrain meanwhile (#1052 review).
     outgoing: HashMap<Chunk, TerrainEntities>,
     block_entities: HashMap<Grid, BlockEntities>,
+    /// Squares the camera's last step brought into the reach whose block is still to come: it
+    /// fades in ([`EDGE_FADE_SECS`]).
+    entering: HashSet<Grid>,
+    /// Whole blocks a step took out of the reach, fading out.
+    leaving: HashMap<Grid, BlockEntities>,
     /// Shading-fixed meshes of whole (untrimmed) game terrain chunks, per chunk and shape.
     meshes: HashMap<Chunk, Vec<Option<Handle<Mesh>>>>,
     /// Object blocks split by cell, for squares with loaded cells.
@@ -639,12 +682,14 @@ pub struct GenState {
     /// Chunks baked this run, and read from the cache.
     pub baked: usize,
     pub cached: usize,
+    /// Whether chunks were waiting since the last "settled" log line (`poll_generated`).
+    busy: bool,
 }
 
 impl GenState {
     pub fn new(job: GenJob, radius: i32) -> GenState {
         let baker = Baker::new(job.clone(), BAKE_THREADS);
-        GenState { job, radius, baker, pending: HashSet::new(), ready: HashMap::new(), skip: HashSet::new(), told_of_mod: false, baked: 0, cached: 0 }
+        GenState { job, radius, baker, pending: HashSet::new(), ready: HashMap::new(), skip: HashSet::new(), told_of_mod: false, baked: 0, cached: 0, busy: false }
     }
 
     pub fn pending(&self) -> usize {
@@ -676,6 +721,8 @@ impl LodState {
             terrain: HashMap::new(),
             outgoing: HashMap::new(),
             block_entities: HashMap::new(),
+            entering: HashSet::new(),
+            leaving: HashMap::new(),
             meshes: HashMap::new(),
             pieces: HashMap::new(),
             put_off_runs: HashMap::new(),
@@ -714,9 +761,10 @@ impl LodState {
         for (_, t) in self.terrain.drain().chain(self.outgoing.drain()) {
             despawn_all(commands, t.entities);
         }
-        for (_, b) in self.block_entities.drain() {
-            despawn_all(commands, b.entities.into_iter().chain(b.pieces.into_iter().map(|(_, e)| e)));
+        for (_, b) in self.block_entities.drain().chain(self.leaving.drain()) {
+            b.despawn(commands);
         }
+        self.entering.clear();
         self.trees.clear(commands);
         self.chunks = 0;
         self.levels = [0; 4];
@@ -1020,6 +1068,7 @@ pub fn update_lod(
     mut models: ModelCtx,
     pace: Res<crate::stream_pace::StreamPace>,
     mut contents: ResMut<BlockContents>,
+    time: Res<Time>,
 ) {
     if !lod.enabled {
         return;
@@ -1038,12 +1087,13 @@ pub fn update_lod(
     let gen_radius = lod.gen.as_ref().map_or(-1, |g| g.radius);
     let near_gen = move |&(x, y): &Grid| ((x - o.0).div_euclid(LEVEL) - centre_chunk.0).abs().max(((y - o.1).div_euclid(LEVEL) - centre_chunk.1).abs()) <= gen_radius;
     if lod.centre != Some(c) {
+        let walked = walked(lod.centre, c);
         lod.centre = Some(c);
         let p = g.truncate();
         let s = lod.settings;
         lod.chosen = select_chunks(p, &s, o);
         lod.choice += 1;
-        lod.squares = block_squares(p, &s, bo);
+        let before: HashSet<Grid> = std::mem::replace(&mut lod.squares, block_squares(p, &s, bo)).into_iter().collect();
         let finest: Vec<Grid> = lod.chosen.iter().filter(|ch| ch.0 == LEVEL).map(|ch| (ch.1, ch.2)).filter(near_gen).collect();
         schedule_generated(&mut lod, centre_chunk, &finest);
         let chosen: HashSet<Chunk> = lod.chosen.iter().copied().collect();
@@ -1067,8 +1117,47 @@ pub fn update_lod(
         let gone: Vec<Grid> = lod.block_entities.keys().filter(|sq| !squares.contains(sq)).copied().collect();
         for sq in gone {
             if let Some(b) = lod.block_entities.remove(&sq) {
-                despawn_all(&mut commands, b.entities.into_iter().chain(b.pieces.into_iter().map(|(_, e)| e)));
+                if walked && b.drawn && b.key.present == 0 {
+                    lod.leaving.insert(sq, b);
+                } else {
+                    b.despawn(&mut commands);
+                }
             }
+        }
+        if walked {
+            lod.entering.retain(|sq| squares.contains(sq));
+            lod.entering.extend(squares.difference(&before));
+            // One still fading out comes back from where it is.
+            let back: Vec<Grid> = lod.leaving.keys().filter(|sq| squares.contains(sq)).copied().collect();
+            for sq in back {
+                if let Some(b) = lod.leaving.remove(&sq) {
+                    lod.entering.remove(&sq);
+                    lod.block_entities.insert(sq, b);
+                }
+            }
+        } else {
+            lod.entering.clear();
+            for (_, b) in std::mem::take(&mut lod.leaving) {
+                b.despawn(&mut commands);
+            }
+        }
+    }
+    // The blocks fading at the edge of the reach.
+    let by = time.delta_secs() / EDGE_FADE_SECS;
+    for b in lod.block_entities.values_mut().filter(|b| b.level < 1.0) {
+        b.fade_to(&mut commands, (b.level + by).min(1.0));
+    }
+    let gone: Vec<Grid> = lod
+        .leaving
+        .iter_mut()
+        .filter_map(|(sq, b)| {
+            b.fade_to(&mut commands, (b.level - by).max(0.0));
+            (b.level <= 0.0).then_some(*sq)
+        })
+        .collect();
+    for sq in gone {
+        if let Some(b) = lod.leaving.remove(&sq) {
+            b.despawn(&mut commands);
         }
     }
     // Which cells are drawn (loaded, or the full-detail ring's), and which are fully
@@ -1208,10 +1297,15 @@ pub fn update_lod(
                 }
                 rebuilt += 1;
                 blocks_this_frame += 1;
+                // A block new at the edge of the reach starts from nothing; one drawn again
+                // whole while it fades goes on from there.
+                let entering = lod.entering.remove(&sq);
+                let mut level = if entering { 0.0 } else { 1.0 };
                 if let Some(old) = lod.block_entities.remove(&sq) {
-                    despawn_all(&mut commands, old.entities.into_iter().chain(old.pieces.into_iter().map(|(_, e)| e)));
+                    level = old.level;
+                    old.despawn(&mut commands);
                 }
-                let spawned = spawn_block(&mut commands, root, &mut lod, &mut models, model, sq, key, steps);
+                let spawned = spawn_block(&mut commands, root, &mut lod, &mut models, model, sq, key, steps, level);
                 lod.block_entities.insert(sq, spawned);
                 changed = true;
             }
@@ -1400,7 +1494,8 @@ fn spawn_terrain(
     out
 }
 
-/// Spawn one square's object block: whole, or by cell where cells are loaded. Every part
+/// Spawn one square's object block: whole (faded in to `level`), or by cell where cells are
+/// loaded. Every part
 /// keeps a crossfade range (fully drawn at rest), so switching between the two needs no
 /// other pipeline.
 #[allow(clippy::too_many_arguments)]
@@ -1413,8 +1508,11 @@ fn spawn_block(
     (cx, cy): Grid,
     key: BlockKey,
     steps: [u8; CELLS],
+    level: f32,
 ) -> BlockEntities {
-    let mut out = BlockEntities { key, steps, ..default() };
+    // By cell the parts follow the cells' fades alone.
+    let level = if key.present == 0 { level } else { 1.0 };
+    let mut out = BlockEntities { key, steps, level, ..default() };
     let Some(model) = model else { return out };
     // Under Physical lighting, align unflagged distant LOD object blocks (rocks, cliffs,
     // buildings, and static LOD trees) with distant LOD terrain so they do not catch a
@@ -1430,7 +1528,7 @@ fn spawn_block(
     if key.present == 0 {
         for s in &model.shapes {
             let t = Transform::from_matrix(Mat4::from(model.root * s.transform));
-            out.entities.push(spawn_entity(commands, root, s.mesh.clone(), s.material.clone(), t, Some(fade::complement(0))));
+            out.entities.push(spawn_entity(commands, root, s.mesh.clone(), s.material.clone(), t, Some(block_range(level))));
         }
         out.drawn = !model.shapes.is_empty();
         return out;
@@ -1601,6 +1699,14 @@ fn schedule_generated(lod: &mut LodState, centre_chunk: Grid, want: &[Grid]) {
 /// meshes (`update_lod` redraws their chunks, whose keys change).
 fn poll_generated(lod: &mut LodState, models: &mut ModelCtx) {
     let Some(gen) = lod.gen.as_mut() else { return };
+    // One line each time the bakes around the camera are all in, for an area queue
+    // (`results\scratch\area_queue.ps1`) to know an area's generation is done [design:
+    // owner 2026-11-20, "go to one area, do gen, go to next"].
+    if !gen.pending.is_empty() {
+        gen.busy = true;
+    } else if std::mem::take(&mut gen.busy) {
+        info!("generated LOD: settled, {} chunks ready ({} baked this run, {} from the cache), {} skipped", gen.ready.len(), gen.baked, gen.cached, gen.skip.len());
+    }
     let done: Vec<_> = std::iter::from_fn(|| gen.baker.try_recv()).take(BAKES_PER_FRAME).collect();
     for (chunk, _) in &done {
         gen.pending.remove(chunk);
@@ -1812,6 +1918,17 @@ mod tests {
         // Object blocks gone (`far` 0), the terrain stays.
         assert!(!select_chunks(p, &LodSettings { far: 0.0, ..s }, (0, 0)).is_empty());
         assert!(block_squares(p, &LodSettings { far: 0.0, ..s }, (0, 0)).is_empty());
+    }
+
+    /// A block at rest keeps the range it always had, one at the start of its fade is not
+    /// drawn, and only a walk fades: a load (no cell before) and a journey do not.
+    #[test]
+    fn blocks_fade_at_the_edge_of_the_reach_on_a_walk() {
+        assert!(block_range(1.0) == fade::complement(0));
+        assert!(block_range(0.0) == fade::complement(fade::STEPS));
+        assert!(block_range(0.25) == fade::complement(12));
+        assert!(walked(Some((3, -4)), (4, -5)) && walked(Some((3, -4)), (5, -4)));
+        assert!(!walked(None, (0, 0)) && !walked(Some((3, -4)), (6, -4)));
     }
 
     /// Object blocks stop at `far` (125,000) though the terrain reaches 250,000: exactly
@@ -2110,6 +2227,7 @@ mod tests {
             look: nvf_assets::material_anim::Look::stored([0.0; 3], 1.0, 1.0),
             missing_diffuse: None,
             block: 0,
+            skin: None,
         };
         let white = mat(&mut materials, None);
         let textured = mat(&mut materials, Some(images.add(Image::default())));

@@ -15,9 +15,11 @@ use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
 
 mod mods_warning;
+mod parts;
 mod pictures;
 pub(crate) mod scan;
 mod themes;
+pub use parts::default_icon;
 use nvf_settings_layout::menu;
 use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -164,8 +166,7 @@ const BIN: &str = if cfg!(windows) { "the Recycle Bin" } else { "the Trash" };
 fn version() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
-        let built = nvf_build::build_id().filter(|id| news::is_build_id(id)).unwrap_or(env!("CARGO_PKG_VERSION"));
-        std::env::var("NVF_LAUNCHER_VERSION").ok().filter(|v| update::test_aids() && update::safe_component(v)).unwrap_or_else(|| built.to_string())
+        std::env::var("NVF_LAUNCHER_VERSION").ok().filter(|v| update::test_aids() && update::safe_component(v)).unwrap_or_else(|| crate::fork::BUILD.to_string())
     })
 }
 
@@ -181,7 +182,7 @@ pub fn hand_over_to_wanted_channel() -> bool {
     let text = std::fs::read_to_string(home.config_file()).unwrap_or_default();
     let Some(here) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else { return false };
     let Some(dir) = chan::handoff(Channel::this(), chan::wanted(&text), &here, chan::installed) else { return false };
-    std::process::Command::new(dir.join(update::launcher_exe()))
+    std::process::Command::new(update::launcher_program(&dir))
         .args(crate::protocol::channel_args(std::env::args_os().skip(1)))
         .current_dir(dir)
         .spawn()
@@ -210,8 +211,8 @@ fn new_folders_listed_message(count: usize) -> Option<String> {
 }
 
 /// On a start with no game folder set (#2938): at the launcher's start, and on Play.
-const NEEDS_FOLDER: &str = "Set your Fallout: New Vegas folder here, then Save: the game needs it to start.";
-const NEEDS_FOLDER_FIRST: &str = "Set your Fallout: New Vegas folder first (here, then Save): the game cannot start without it.";
+const NEEDS_FOLDER: &str = "First setup: choose your game here. Playing Nuclear Sunset? Do its three steps. Without a modlist, set the game folder below and press Save.";
+const NEEDS_FOLDER_FIRST: &str = "Choose your game first: Nuclear Sunset's three steps, or the game folder below, then Save. The game cannot start without it.";
 
 #[derive(Clone)]
 struct NewestSave {
@@ -220,6 +221,46 @@ struct NewestSave {
     detail: String,
     shot: Option<Arc<[u8]>>,
 }
+
+mod dash;
+
+/// Which controller drives the launcher.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PadPick {
+    Any,
+    /// XInput's slot, 0 to 3.
+    Slot(u32),
+    /// Mouse and keyboard only.
+    Off,
+}
+
+impl PadPick {
+    fn read(s: &str) -> PadPick {
+        match s.trim() {
+            "off" => PadPick::Off,
+            n => n.parse::<u32>().ok().filter(|n| (1..=4).contains(n)).map_or(PadPick::Any, |n| PadPick::Slot(n - 1)),
+        }
+    }
+
+    fn stored(self) -> String {
+        match self {
+            PadPick::Any => "auto".into(),
+            PadPick::Slot(s) => (s + 1).to_string(),
+            PadPick::Off => "off".into(),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            PadPick::Any => "Any controller".into(),
+            PadPick::Slot(s) => format!("Controller {}", s + 1),
+            PadPick::Off => "Mouse and keyboard only".into(),
+        }
+    }
+}
+
+/// A row of the Settings page, and why it is greyed if it is.
+type Tile = (Row, Option<String>);
 
 pub struct App {
     page: Page,
@@ -234,6 +275,8 @@ pub struct App {
     tabs: Vec<String>,
     tab_labels: Vec<String>,
     tab: usize,
+    /// The Settings page's search box: rows of every tab that hold it. Empty: the open tab.
+    find: String,
     /// The Game folder page's NVForever.ini keys as edited ([`IniForm`]).
     ini: IniForm,
     /// `[Launcher] Scanlines`: the terminal themes' scanlines (docs/design/launcher-themes.md).
@@ -250,6 +293,33 @@ pub struct App {
     edits: BTreeMap<String, String>,
     // Game folder.
     game_edit: String,
+    /// The Game folder page's Mod Organizer 2 instance box and profile (`[Launcher]` `Mo2Instance`, `Mo2Profile`).
+    mo2_edit: String,
+    mo2_profile: String,
+    /// What [`App::folder_boxes`] held when the INI was last read: typed over since, the page
+    /// has unsaved boxes.
+    boxes_read: [String; 3],
+    /// "Find my modlists": the search running, and what the last one found.
+    mo2_scan: Option<std::sync::mpsc::Receiver<Vec<launch::Mo2Check>>>,
+    mo2_found: Option<Vec<launch::Mo2Check>>,
+    /// The Game folder page has looked for modlists by itself (a first setup only).
+    first_look: bool,
+    /// The controller (src/pad.rs): whether one is connected, and when to look again.
+    pad: crate::pad::Pad,
+    pad_on: bool,
+    /// How soon to look at the pad again; asked for inside the pass (`ui`), where egui keeps it.
+    pad_again: Option<std::time::Duration>,
+    pad_look: f64,
+    /// The controller warning the player closed (its text), not shown again.
+    pad_warning_closed: Option<String>,
+    /// Full screen (F11, the top bar's button, the pad's View), kept as `[Launcher]` `FullScreen`.
+    full: bool,
+    /// The kept choice, applied on the first frame.
+    full_at_start: bool,
+    /// The controller chosen in the top bar, kept as `[Launcher]` `Input`. The mouse and
+    /// keyboard work whatever it is.
+    input_pick: PadPick,
+    dash: dash::Dash,
     /// The Home folder row's move waiting for the player's Move or Cancel (#6080).
     home_pending: Option<home_folder::Pending>,
     /// A home move running off the UI thread: its target and its answer.
@@ -260,6 +330,10 @@ pub struct App {
     // Mods.
     mods: Option<plugins::PluginList>,
     mods_dirty: bool,
+    /// The Mods page's Mod Organizer 2 view: the search text and whether it lists plugins (else mods).
+    mo2_filter: String,
+    mo2_plugins: bool,
+    /// The row being dragged on the Mods page.
     /// The row being dragged in the load order.
     mods_drag: Option<usize>,
     /// How many load-order backups to keep. The cap, not how many exist now.
@@ -576,6 +650,8 @@ pub struct App {
     exe_in_game_folder: bool,
     /// The game started with Play, watched off the window's thread (src/watch.rs, #6520).
     child: Option<crate::watch::Watch>,
+    /// The window title last asked for (`ui`).
+    title_shown: String,
     // The Benchmark page (#5085, src/bench.rs).
     /// A press of Run while its runs go; `None` when no benchmark runs.
     bench: Option<BenchPress>,
@@ -595,6 +671,10 @@ pub struct App {
     bench_said: Option<(String, bool)>,
     /// "Send the result" ticked (off at each start of the launcher; shown only with reports on).
     bench_upload: bool,
+    /// The war show's Ray tracing box, for its next start only.
+    bench_war_rays: bool,
+    /// Its box for 128 fighters, the same.
+    bench_war_full: bool,
     /// The engine's `benchmark upload: …` line of each run of this session, by its folder,
     /// for the result card.
     bench_uploads: HashMap<PathBuf, String>,
@@ -998,6 +1078,12 @@ pub(crate) struct Clash {
     pub(crate) wins: bool,
 }
 
+/// Whether the INI on disk is another than the one in memory. An empty file where there was
+/// text is one being written: not taken.
+fn changed_elsewhere(in_memory: &str, on_disk: &str) -> bool {
+    on_disk != in_memory && !(on_disk.trim().is_empty() && !in_memory.trim().is_empty())
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -1021,6 +1107,7 @@ impl App {
             tab_labels: menu.tabs.iter().map(|(_, l)| l.clone()).collect(),
             rows: menu.rows,
             tab: 0,
+            find: String::new(),
             ini: IniForm::default(),
             scanlines: theme::Scanlines::Strong,
             theme_applied: u64::MAX,
@@ -1031,11 +1118,28 @@ impl App {
             stored: BTreeMap::new(),
             edits: BTreeMap::new(),
             game_edit: String::new(),
+            mo2_edit: String::new(),
+            mo2_profile: String::new(),
+            boxes_read: Default::default(),
+            mo2_scan: None,
+            mo2_found: None,
+            first_look: false,
+            pad: Default::default(),
+            pad_on: false,
+            pad_again: None,
+            pad_look: 0.0,
+            pad_warning_closed: None,
+            full: false,
+            full_at_start: false,
+            input_pick: PadPick::Any,
+            dash: Default::default(),
             home_pending: None,
             home_job: None,
             start_custom: None,
             mods: None,
             mods_dirty: false,
+            mo2_filter: String::new(),
+            mo2_plugins: false,
             mods_drag: None,
             backup_max,
             backup_cut: None,
@@ -1159,7 +1263,7 @@ impl App {
             gpus: crate::gpu::adapters(),
             under_wine: crate::wine::under_wine(),
             languages: crate::display::language_choices(&fnv_util::words::dirs(
-                std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).as_deref(),
+                std::env::current_exe().ok().and_then(|e| e.parent().map(update::programs_dir)).as_deref(),
                 EngineHome::user().map(|h| h.root).as_deref(),
             )),
             reports_confirm: false,
@@ -1201,6 +1305,7 @@ impl App {
             exe: None,
             exe_in_game_folder: false,
             child: None,
+            title_shown: String::new(),
             bench: None,
             bench_mine: false,
             bench_preset: crate::bench::Preset::Vanilla,
@@ -1209,6 +1314,8 @@ impl App {
             bench_results: None,
             bench_said: None,
             bench_upload: false,
+            bench_war_rays: false,
+            bench_war_full: false,
             bench_uploads: HashMap::new(),
             shot: std::env::var_os("NVF_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
             shot_wait: 0,
@@ -1245,6 +1352,11 @@ impl App {
                 app.tab = app.tabs.iter().position(|t| t == "Graphics").unwrap_or(0);
                 Page::Settings
             }
+            // Test aid: `dash:<blade>`: the dashboard, in a window.
+            Ok(p) if p.starts_with("dash:") => {
+                app.dash.open_at(&p["dash:".len()..]);
+                Page::Home
+            }
             // `settings:<tab>`: that tab of the Settings page.
             Ok(p) if p.starts_with("settings:") => {
                 let tab = &p["settings:".len()..];
@@ -1255,6 +1367,8 @@ impl App {
         };
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
+        app.input_pick = ini_get(&app.ini_text, LAUNCHER, "Input").map_or(PadPick::Any, |s| PadPick::read(&s));
+        app.full_at_start = ini_get(&app.ini_text, LAUNCHER, "FullScreen").is_some_and(|s| s == "1");
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
@@ -1302,6 +1416,8 @@ impl App {
                 Some(Err(e)) => app.message = Some((format!("An interrupted update could not be finished: {e}. Download the release from its page."), true)),
                 None => {}
             }
+            // The first start after an update that moved the game into its own folder.
+            update::settle_layout(&dir, app.game().as_ref());
         }
         // Started by the updater (update::restart): say what changed.
         for a in std::env::args_os().skip(1) {
@@ -1380,6 +1496,26 @@ impl App {
         self.home.as_ref().map(EngineHome::config_file)
     }
 
+    /// The Game folder page's typed boxes: the game's folder, Mod Organizer 2's and its profile.
+    fn folder_boxes(&self) -> [String; 3] {
+        [self.game_edit.clone(), self.mo2_edit.clone(), self.mo2_profile.clone()]
+    }
+
+    /// The window got focus back: the INI is read again when something else wrote it meanwhile
+    /// (a game started outside the launcher, a text editor), so the pages do not show old
+    /// values. Not while a game or a benchmark runs (its end reads it), and not over unsaved
+    /// changes; a save then still writes only its own keys over the file as it is on disk.
+    fn reread_changed_ini(&mut self) {
+        let unsaved = !self.edits.is_empty() || self.ini_form_dirty() || self.folder_boxes() != self.boxes_read;
+        if self.child.is_some() || self.bench.is_some() || unsaved {
+            return;
+        }
+        let Some(on_disk) = self.ini_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+        if changed_elsewhere(&self.ini_text, &on_disk) {
+            self.reload_ini();
+        }
+    }
+
     fn reload_ini(&mut self) {
         self.ini_text = self.ini_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         // As the game reads them: an older pair as the row that took it over (catalog::stored_rows).
@@ -1388,6 +1524,8 @@ impl App {
         self.reload_settings_menu();
         self.game_edit = Config::from_ini(&self.ini_text).game_dir.map(|p| p.display().to_string()).unwrap_or_default();
         self.ini = IniForm::read(&self.ini_text);
+        self.mo2_edit = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").unwrap_or_default();
+        self.mo2_profile = ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").unwrap_or_default();
         self.resolve_theme();
         self.scanlines = theme::Scanlines::from_ini(ini_get(&self.ini_text, LAUNCHER, "Scanlines").as_deref());
         // None set: the box starts on Steam's usual folder when the game is there; it is
@@ -1398,6 +1536,7 @@ impl App {
                 self.game_edit = f.display().to_string();
             }
         }
+        self.boxes_read = self.folder_boxes();
         // The nightly always starts its own game: the shared INI's Exe is the stable one's.
         let configured = ini_get(&self.ini_text, LAUNCHER, "Exe").filter(|s| !s.is_empty() && Channel::this() == Channel::Stable).map(PathBuf::from);
         let game = self.game();
@@ -1427,9 +1566,164 @@ impl App {
         launch::game_from_ini(&self.ini_text)
     }
 
-    /// Whether the game would find its folder when started now ([`launch::folder_known`]).
+    /// Whether the game would find its folder when started now ([`launch::folder_known`]),
+    /// or plays through a saved Mod Organizer 2 instance that checks out.
     fn folder_known(&self) -> bool {
-        launch::folder_known(self.game().is_some(), fnv_install::mo2::usvfs_loaded(), std::env::var_os("NVFOREVER_DATA").as_deref())
+        self.saved_mo2().is_some() || launch::folder_known(self.game().is_some(), fnv_install::mo2::usvfs_loaded(), std::env::var_os("NVFOREVER_DATA").as_deref())
+    }
+
+    /// The saved Mod Organizer 2 instance and its check, when one is saved and checks out.
+    fn saved_mo2(&self) -> Option<(PathBuf, launch::Mo2Check)> {
+        launch::mo2_from_ini(&self.ini_text)
+    }
+
+    /// The Game folder page's Mod Organizer 2 card: pick the instance folder (browse, or find
+    /// the one this PC uses), choose a profile from its list, see in plain words what NVForever
+    /// will use, and save or clear it. Saved, Play starts the game through that profile.
+    fn mo2_card(&mut self, ui: &mut egui::Ui) {
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(format!("Nuclear Sunset plays from its own copy of the game: the folder named {} inside your Nuclear Sunset folder. NOT your Steam folder.", launch::STOCK_FOLDER));
+            ui.label(RichText::new("Install Nuclear Sunset with its own guide first and see that it starts. Then do these three steps. Mod Organizer does not need to run, and nothing in these folders is changed. Other modlists work the same way.").small().color(theme::p().weak));
+            ui.add_space(4.0);
+            if let Some(found) = self.mo2_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                self.mo2_scan = None;
+                self.modlists_found(found);
+            }
+            ui.label(RichText::new("1. Pick your Nuclear Sunset folder").strong());
+            ui.horizontal(|ui| {
+                if self.mo2_scan.is_some() {
+                    ui.add(egui::Spinner::new());
+                    ui.label("Looking on your drives…");
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                } else if ui.add(gold_button("Find my modlists", self.mo2_edit.trim().is_empty())).clicked() {
+                    self.find_modlists();
+                }
+                ui.label(RichText::new("or pick the folder yourself, the one with ModOrganizer.exe in it:").small().color(theme::p().weak));
+            });
+            if let Some(found) = self.mo2_found.clone() {
+                if found.is_empty() {
+                    ui.label(RichText::new("None found. Use Browse… and pick the folder that holds ModOrganizer.exe.").color(theme::p().bad));
+                }
+                for c in found {
+                    let name = c.instance.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let on = c.instance.display().to_string() == self.mo2_edit.trim();
+                    if ui.add(theme::selectable(theme::Kind::Regular, on, format!("{name}   ({})", c.instance.display()))).clicked() {
+                        self.mo2_edit = c.instance.display().to_string();
+                        self.mo2_profile = c.profile.clone();
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.mo2_edit).hint_text("Nothing picked yet").desired_width(ui.available_width() - 260.0));
+                if cfg!(windows) && ui.add(theme::button(theme::Kind::Regular, "Browse…")).clicked() {
+                    if let Some(d) = pick_folder("Your Mod Organizer 2 folder (the one holding ModOrganizer.exe)") {
+                        self.mo2_edit = d.display().to_string();
+                    }
+                }
+            });
+            let dir = self.mo2_edit.trim().to_string();
+            if dir.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Example of what it looks like:").small().color(theme::p().weak));
+                    ui.label(RichText::new(launch::EXAMPLE_FOLDER).small().monospace().color(theme::p().weak));
+                });
+                ui.label(RichText::new("Until you pick one, Play uses the game folder below, without a modlist.").small().color(theme::p().weak));
+                return;
+            }
+            match launch::check_mo2(std::path::Path::new(&dir), &self.mo2_profile) {
+                Ok(c) => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("2. Choose the profile you play").strong());
+                        egui::ComboBox::from_id_salt("mo2-profile").selected_text(c.profile.clone()).show_ui(ui, |ui| {
+                            for p in &c.profiles {
+                                if ui.add(theme::selectable(theme::Kind::Regular, *p == c.profile, p)).clicked() {
+                                    self.mo2_profile = p.clone();
+                                }
+                            }
+                        });
+                    });
+                    let (words, color) = match launch::modlist_folder_words(&c) {
+                        Ok(w) => (w, theme::p().good),
+                        Err(w) => (w, theme::p().bad),
+                    };
+                    ui.label(RichText::new(words).color(color));
+                    ui.label(RichText::new(c.game.display().to_string()).monospace().strong());
+                    ui.label(RichText::new(format!("{} plugins are on in this profile.", c.plugins)).small().color(theme::p().weak));
+                    ui.horizontal(|ui| {
+                        let saved = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").is_some_and(|s| s == dir) && ini_get(&self.ini_text, LAUNCHER, "Mo2Profile").is_some_and(|s| s == c.profile);
+                        ui.label(RichText::new("3.").strong());
+                        if saved {
+                            ui.label(RichText::new("Done: Play uses this modlist.").color(theme::p().good));
+                        } else if ui.add(gold_button("Use this modlist", true)).clicked() {
+                            let (dir, profile) = (dir.clone(), c.profile.clone());
+                            let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", &dir), LAUNCHER, "Mo2Profile", &profile));
+                            self.after_write(r, Some("Saved: Play starts the game through this Mod Organizer 2 profile."));
+                        }
+                        if ui.add(theme::button(theme::Kind::Regular, "Clear")).on_hover_text("Play the game folder above again, without Mod Organizer 2.").clicked() {
+                            let r = self.write_ini(|t| ini_set(&ini_set(&t, LAUNCHER, "Mo2Instance", ""), LAUNCHER, "Mo2Profile", ""));
+                            self.after_write(r, Some("Mod Organizer 2 cleared."));
+                        }
+                    });
+                }
+                Err(e) => {
+                    if let Some((before, after)) = launch::wrong_folder_words(std::path::Path::new(&dir)) {
+                        // The right folder itself when this PC has one, so look for it.
+                        if self.mo2_found.is_none() && self.mo2_scan.is_none() && self.shot.is_none() {
+                            self.find_modlists();
+                        }
+                        let like = self.known_modlist().map_or_else(|| launch::EXAMPLE_FOLDER.to_string(), |c| c.instance.display().to_string());
+                        ui.label(RichText::new(before).color(theme::p().bad));
+                        ui.label(RichText::new(like).monospace().strong());
+                        ui.label(RichText::new(after).color(theme::p().bad));
+                    } else {
+                        ui.label(RichText::new(e).color(theme::p().bad));
+                    }
+                    self.offer_modlist(ui);
+                }
+            }
+        });
+    }
+
+    /// Look for modlists on this PC, off the window's thread ([`launch::find_modlists`]).
+    fn find_modlists(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(launch::find_modlists());
+        });
+        self.mo2_scan = Some(rx);
+    }
+
+    /// The modlists found. On a first setup a Nuclear Sunset install among them is filled in as
+    /// step 1, and a game folder nobody saved (Steam's, filled in by [`Self::reload_ini`]) leaves its box.
+    fn modlists_found(&mut self, found: Vec<launch::Mo2Check>) {
+        if self.mo2_edit.trim().is_empty() && !self.folder_known() {
+            if let Some(ns) = found.iter().find(|c| launch::stock_folder(&c.instance).is_some()) {
+                self.mo2_edit = ns.instance.display().to_string();
+                self.mo2_profile = ns.profile.clone();
+                self.game_edit.clear();
+                self.boxes_read = self.folder_boxes();
+            }
+        }
+        self.mo2_found = Some(found);
+    }
+
+    /// The Nuclear Sunset install this PC has, as far as the page knows: the saved modlist, else
+    /// one found.
+    fn known_modlist(&self) -> Option<launch::Mo2Check> {
+        let saved = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance").is_some_and(|s| !s.trim().is_empty());
+        let saved = saved.then(|| self.saved_mo2()).flatten().map(|(_, c)| c);
+        saved.into_iter().chain(self.mo2_found.iter().flatten().cloned()).find(|c| launch::stock_folder(&c.instance).is_some())
+    }
+
+    /// Under a wrong folder: a button that puts the right one into step 1.
+    fn offer_modlist(&mut self, ui: &mut egui::Ui) {
+        let Some(c) = self.known_modlist() else { return };
+        if self.mo2_edit.trim() != c.instance.display().to_string() && ui.add(gold_button("Use my Nuclear Sunset folder", true)).clicked() {
+            self.mo2_edit = c.instance.display().to_string();
+            self.mo2_profile = c.profile.clone();
+            self.message = Some(("Your Nuclear Sunset folder is filled in. Choose your profile, then press Use this modlist.".into(), false));
+        }
     }
 
     fn write_ini(&self, edit: impl FnOnce(String) -> String) -> Result<(), String> {
@@ -1667,6 +1961,12 @@ impl App {
         if self.bench.is_some() {
             return;
         }
+        // Never a second game beside a running one: two of them fill the graphics memory
+        // [observed: 2026-12-26, a press that reached the launcher after a save was loaded].
+        if self.child.is_some() && self.running() {
+            self.message = Some(("The game is running already.".into(), true));
+            return;
+        }
         // Finishing an install writes the lists and plugins.txt: the game does not start between.
         if self.install_running() {
             self.message = Some(("An install is running. Play when it ends.".into(), true));
@@ -1674,9 +1974,22 @@ impl App {
         }
         let listed_message = self.list_new_folders();
         let Some(exe) = self.ready_to_start(false) else { return };
+        // Nuclear Sunset fork: a saved Mod Organizer 2 profile plays through MO2's own mods;
+        // the launcher's mods folder is for play without it.
+        // A saved one that cannot be read stops the start: without it the game would run with
+        // almost no mods and an old save would lose what they hold (Light, 2026-12-26).
+        let extra = match launch::mo2_saved(&self.ini_text) {
+            Some(Ok((dir, c))) => launch::mo2_args(&dir, &c),
+            Some(Err(why)) => {
+                self.message = Some((launch::mo2_missing(&why), true));
+                return;
+            }
+            None => Vec::new(),
+        };
         // Last, once the game folder and program are known and the lists are stored: ask
-        // before a start the game would make without some plugins (their masters).
-        if !std::mem::take(&mut self.masters_waved) {
+        // before a start the game would make without some plugins (their masters). MO2's own
+        // order is not this launcher's list, so it is not asked about then.
+        if !std::mem::take(&mut self.masters_waved) && extra.is_empty() {
             if self.mod_rows.is_empty() && self.data_plugins.is_empty() {
                 self.master_checks_from_disk();
             } else {
@@ -1687,11 +2000,13 @@ impl App {
                 return;
             }
         }
-        let layers = self.home.as_ref().map(|h| plugins::mod_content_layers(&h.mods())).unwrap_or_default();
+        // MO2's own mods, or the launcher's folders: never both.
+        let layers = if extra.is_empty() { self.home.as_ref().map(|h| plugins::mod_content_layers(&h.mods())).unwrap_or_default() } else { Vec::new() };
         let logs = self.home.as_ref().map(EngineHome::logs);
         let repaint = ctx.clone();
-        let extra = self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default();
-        let started = launch::spawn(&exe, &start, &extra, &layers).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
+        // Code Mods work beside an MO2 profile too (they live in NVForever's own home).
+        let extra = [extra, self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default()].concat();
+        let started = launch::spawn(&exe, &start, &extra, &layers).inspect(|c| crate::front::hand_over(c.id(), &exe)).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
         match started {
             Ok(w) => {
                 self.child = Some(w);
@@ -1769,8 +2084,9 @@ impl App {
     /// Run: the New Vegas scenes, then the TTW scenes when TTW is on in the load order, with
     /// the page's look for both. The launcher stays open (CloseOnPlay is the game's) to show
     /// the result. There is no Stop: closing the benchmark's window stops it, as stopping the
-    /// driver would leave its scene process running.
-    fn start_benchmark(&mut self) {
+    /// driver would leave its scene process running. `war`: the war show instead, with or
+    /// without ray tracing, in the player's own settings and never sent.
+    fn start_benchmark(&mut self, war: Option<(bool, bool)>) {
         if self.bench.is_some() || self.child.is_some() {
             return;
         }
@@ -1783,13 +2099,13 @@ impl App {
             self.message = Some(("No home folder (Documents) was found, so the benchmark has nowhere to put its result.".into(), true));
             return;
         };
-        let look = self.bench_look();
+        let look = if war.is_some() { crate::bench::Look::Mine } else { self.bench_look() };
         // The INI as it is now: the Settings page's edits were saved just before.
         let ini = std::fs::read_to_string(home.config_file()).unwrap_or_else(|_| self.ini_text.clone());
         let window = if look == crate::bench::Look::Mine { crate::bench::window_args(&ini) } else { Vec::new() };
         // Only when ticked, and the box is shown only with reports on: the INI as it is now
         // still has them on. The engine decides the rest and says so.
-        let upload = self.bench_upload && reports_on(&ini);
+        let upload = war.is_none() && self.bench_upload && reports_on(&ini);
         let listed_message = self.list_new_folders();
         let setup = BenchSetup {
             exe,
@@ -1800,7 +2116,7 @@ impl App {
             benchmarks: home.root.join(crate::bench::RESULTS_DIR),
             id: uuid::Uuid::new_v4().to_string(),
         };
-        let chain = crate::bench::Chain::new(self.ttw_benchmark());
+        let chain = war.map_or_else(|| crate::bench::Chain::new(self.ttw_benchmark()), |(rays, full)| crate::bench::Chain::war(rays, full));
         match setup.start(chain.suite()) {
             Ok(run) => {
                 self.bench = Some(BenchPress { setup, chain, run, skips: Vec::new() });
@@ -1874,7 +2190,11 @@ impl App {
                     },
                 };
                 let kept = press.run.out.is_dir().then_some(press.run.out.as_path());
-                (crate::bench::stopped_message(suite, total, &reason, kept), true)
+                if crate::bench::ended_by_player(suite, &reason) {
+                    (BENCH_WAR_ENDED.to_string(), false)
+                } else {
+                    (crate::bench::stopped_message(suite, total, &reason, kept), true)
+                }
             }
         };
         self.bench_said = Some(end.clone());
@@ -1907,7 +2227,7 @@ impl App {
                     ui.radio_value(&mut self.bench_mine, false, "Fixed look");
                     ui.add_enabled_ui(!self.bench_mine, |ui| {
                         for p in [crate::bench::Preset::Vanilla, crate::bench::Preset::Enhanced] {
-                            ui.selectable_value(&mut self.bench_preset, p, p.label());
+                            theme::selectable_value(ui, &mut self.bench_preset, p, p.label());
                         }
                     });
                 });
@@ -1918,7 +2238,7 @@ impl App {
                         ui.add_enabled_ui(!self.bench_mine, |ui| {
                             ui.label("Quality");
                             for t in tiers {
-                                if ui.selectable_label(at == Some(t), t.label()).clicked() {
+                                if ui.add(theme::selectable(theme::Kind::Regular,at == Some(t), t.label())).clicked() {
                                     self.bench_quality = Some(t);
                                 }
                             }
@@ -1953,7 +2273,7 @@ impl App {
             let sub = format!("{} · {}", names.join(" + "), self.bench_look().label());
             ui.add_enabled_ui(self.exe.is_some() && !busy, |ui| {
                 if big_button(ui, "Run benchmark", &sub, true, 58.0).clicked() {
-                    self.start_benchmark();
+                    self.start_benchmark(None);
                 }
             });
             if self.exe.is_none() {
@@ -1970,6 +2290,23 @@ impl App {
             }
         });
         ui.add_space(8.0);
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("War show").strong());
+            ui.label(RichText::new(BENCH_WAR).color(theme::p().weak));
+            ui.add_space(6.0);
+            ui.add_enabled_ui(self.exe.is_some() && !busy, |ui| {
+                ui.checkbox(&mut self.bench_war_rays, "Ray tracing");
+                ui.label(RichText::new(BENCH_WAR_RAYS).small().color(theme::p().weak));
+                ui.checkbox(&mut self.bench_war_full, "All 128 fighters");
+                ui.label(RichText::new(BENCH_WAR_FULL).small().color(theme::p().weak));
+                ui.add_space(6.0);
+                if big_button(ui, "Watch the war", "Your settings and mods", false, 48.0).clicked() {
+                    self.start_benchmark(Some((self.bench_war_rays, self.bench_war_full)));
+                }
+            });
+        });
+        ui.add_space(8.0);
         let benchmarks = self.home.as_ref().map(|h| h.root.join(crate::bench::RESULTS_DIR)).filter(|d| d.is_dir());
         card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1977,7 +2314,7 @@ impl App {
                 ui.label(RichText::new("Last result").strong());
                 if let Some(dir) = &benchmarks {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("All results").on_hover_text(dir.display().to_string()).clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "All results").small()).on_hover_text(dir.display().to_string()).clicked() {
                             launch::open_folder(dir);
                         }
                     });
@@ -1993,7 +2330,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(found.suite.name()).strong().color(theme::p().accent_text));
                     ui.label(RichText::new(crate::bench::age(now, found.when)).small().color(theme::p().weak));
-                    if ui.small_button("Open folder").on_hover_text(found.dir.display().to_string()).clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Open folder").small()).on_hover_text(found.dir.display().to_string()).clicked() {
                         launch::open_folder(&found.dir);
                     }
                 });
@@ -2039,7 +2376,19 @@ fn bench_scenes_line(ttw: bool) -> String {
     }
 }
 
+/// Ask for the next look at the pad. Only inside a pass: egui drops a delay asked for before
+/// one when the last pass wanted an immediate repaint.
+fn look_again(ctx: &egui::Context, after: Option<Duration>) {
+    if let Some(d) = after {
+        ctx.request_repaint_after(d);
+    }
+}
+
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.read_pad(ctx, input);
+    }
+
     /// A decode cut short by closing is not a crash: the background picture's marker goes.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(h) = &self.home {
@@ -2047,13 +2396,48 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        look_again(ui.ctx(), self.pad_again);
+        // A controller problem the player can fix (Light, 2026-12-12), until closed.
+        let now = ui.ctx().input(|i| i.time);
+        let warning = if crate::pad::hidden_by_ds4windows() {
+            Some("PS4 pad hidden by DS4Windows: close DS4Windows or turn off Hide DS4 Controller (or whitelist the launcher and nvforever.exe in HidHide)".to_string())
+        } else {
+            self.pad.stuck(now).map(|b| format!("Controller input looks stuck: {} held with no change for {:.0} s", crate::pad::names(b), crate::pad::STUCK_AFTER))
+        };
+        if let Some(text) = warning.filter(|t| self.pad_warning_closed.as_ref() != Some(t)) {
+            egui::Panel::bottom("pad-warning").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add(theme::button(theme::Kind::Regular, "×").small()).on_hover_text("Close").clicked() {
+                        self.pad_warning_closed = Some(text.clone());
+                    }
+                    ui.label(RichText::new(&text).small().color(theme::p().weak));
+                });
+            });
+        }
+        if self.pad_on && !((self.full && !self.dash.off) || self.dash.forced) {
+            egui::Panel::bottom("pad-hints").frame(Frame::new().fill(theme::p().panel).inner_margin(Margin::symmetric(12, 3))).show(ui, |ui| {
+                ui.label(RichText::new("Controller: press any button for the controller dashboard").small().color(theme::p().weak));
+            });
+        }
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
-            _ => "NVForever Launcher".into(),
+            _ => crate::fork::NAME.into(),
         };
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // Only a new title: egui draws again after every window command, so one sent each frame
+        // kept the launcher drawing for ever, a whole processor core behind the game (#6520's
+        // sleep below never came).
+        if self.title_shown != title {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title_shown = title;
+        }
         let ctx = &ui.ctx().clone();
+        if std::mem::take(&mut self.full_at_start) {
+            self.set_full(ctx, true);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.set_full(ctx, !self.full);
+        }
         if self.theme_applied != theme::revision() {
             theme::apply(ctx);
             self.theme_applied = theme::revision();
@@ -2062,6 +2446,7 @@ impl eframe::App for App {
             theme::scanlines(ctx, self.scanlines);
         }
         self.background_picture(ctx);
+        self.window_icon(ctx, frame);
         if let Some(inbox) = &mut self.inbox {
             ctx.request_repaint_after(Duration::from_secs(1));
             if self.code_mods.can_receive_cli() {
@@ -2109,6 +2494,11 @@ impl eframe::App for App {
         // repaint when it ends (src/watch.rs). A window drawing every second through a
         // graphics driver being reset for the game's lost device may stop answering
         // (#6520 [hypothesis]).
+        if (self.full && !self.dash.off) || self.dash.forced {
+            self.dashboard(ui, running);
+            self.test_shot(ctx);
+            return;
+        }
         self.top_bar(ui);
         self.bottom_bar(ui, ctx, running);
         self.nav(ui);
@@ -2239,7 +2629,7 @@ fn manual_nodes(ui: &mut egui::Ui, node: &mut crate::fomod::ManFile, prefix: &st
         if dir {
             let rel_pick = rel.clone();
             row.response.context_menu(|ui| {
-                if ui.button("Set as data folder").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Set as data folder")).clicked() {
                     *pick = Some(rel_pick);
                     ui.close();
                 }
@@ -2315,7 +2705,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(44.0)));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(theme::p().accent_text));
+                    ui.label(RichText::new(crate::fork::NAME).font(crate::fonts::title(22.0)).color(theme::p().accent_text));
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Launcher").small().color(theme::p().weak));
                         self.theme_picker(ui);
@@ -2324,12 +2714,32 @@ impl App {
                 self.countdown(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(h) = &self.home {
-                        if ui.small_button("Open folder").on_hover_text("Open NVForever's folder (settings, saves, logs)").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Open folder").small()).on_hover_text("Open NVForever's folder (settings, saves, logs)").clicked() {
                             launch::open_folder(&h.root);
                         }
                     }
+                    let mut pick = self.input_pick;
+                    egui::ComboBox::from_id_salt("input-device").selected_text(pick.label()).show_ui(ui, |ui| {
+                        // Looked up only while the list is open.
+                        let was = pick;
+                        let slots = (0..4).filter(move |s| crate::pad::read(Some(*s)).is_some() || was == PadPick::Slot(*s)).map(PadPick::Slot);
+                        for p in std::iter::once(PadPick::Any).chain(slots).chain([PadPick::Off]) {
+                            theme::selectable_value(ui, &mut pick, p, p.label());
+                        }
+                    });
+                    ui.label(RichText::new("Input").small().color(theme::p().weak)).on_hover_text("The mouse and keyboard always work.");
+                    if pick != self.input_pick {
+                        self.input_pick = pick;
+                        self.pad_on = false;
+                        self.pad_look = 0.0;
+                        self.set_launcher_key("Input", &pick.stored());
+                    }
+                    if ui.add(theme::button(theme::Kind::Regular, if self.full { "Exit full screen" } else { "Full screen" })).on_hover_text("F11, or View on a controller").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.set_full(&ctx, !self.full);
+                    }
                     if let Some(l) = &self.latest {
-                        let b = egui::Button::new(RichText::new(format!("Update to {}", shown_version(&l.version))).strong().color(theme::p().on_gold)).fill(theme::p().gold);
+                        let b = theme::button(theme::Kind::Own, RichText::new(format!("Update to {}", shown_version(&l.version))).strong().color(theme::p().on_gold)).fill(theme::p().gold);
                         if ui.add(b).on_hover_text(format!("{} is out (this is {})", shown_version(&l.version), shown_version(version()))).clicked() {
                             self.upd_open = true;
                         }
@@ -2372,7 +2782,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     for (to, label) in &page.goto {
-                        if ui.button(*label).clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, *label)).clicked() {
                             go = Some(*to);
                         }
                     }
@@ -2383,7 +2793,7 @@ impl App {
                                 intro::Folder::Screenshots => h.screenshots(),
                                 intro::Folder::Photos => h.root.join("Photos"),
                             };
-                            if ui.button(format!("Open {label}")).on_hover_text(dir.display().to_string()).clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, format!("Open {label}"))).on_hover_text(dir.display().to_string()).clicked() {
                                 let _ = std::fs::create_dir_all(&dir);
                                 launch::open_folder(&dir);
                             }
@@ -2396,14 +2806,14 @@ impl App {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut tour.again, "Show this again at the next start");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let next = egui::Button::new(RichText::new(if tour.is_last() { "Done" } else { "Next" }).strong().color(theme::p().on_gold)).fill(theme::p().gold);
+                    let next = theme::button(theme::Kind::Own, RichText::new(if tour.is_last() { "Done" } else { "Next" }).strong().color(theme::p().on_gold)).fill(theme::p().gold);
                     if ui.add(next).clicked() {
                         step = Some(intro::Step::Next);
                     }
-                    if ui.add_enabled(tour.page > 0, egui::Button::new("Back")).clicked() {
+                    if ui.add_enabled(tour.page > 0, theme::button(theme::Kind::Regular, "Back")).clicked() {
                         step = Some(intro::Step::Back);
                     }
-                    if !tour.is_last() && ui.button("Skip").clicked() {
+                    if !tour.is_last() && ui.add(theme::button(theme::Kind::Regular, "Skip")).clicked() {
                         step = Some(intro::Step::Close);
                     }
                 });
@@ -2471,6 +2881,67 @@ impl App {
             p.galley(egui::pos2(pill.left() + 28.0 + lead_w, pill.center().y - g.size().y / 2.0), g, theme::p().accent_text);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// Fill the screen, drawn larger so it reads from further off; or go back to the window.
+    fn set_full(&mut self, ctx: &egui::Context, on: bool) {
+        let height = ctx.input(|i| i.viewport().monitor_size).map_or(0.0, |s| s.y * ctx.zoom_factor());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        ctx.set_zoom_factor(if on { (height / 760.0).clamp(1.0, 1.8) } else { 1.0 });
+        // Full screen chosen again shows the dashboard again.
+        self.dash.off = false;
+        if self.full != on {
+            self.full = on;
+            self.set_launcher_key("FullScreen", if on { "1" } else { "0" });
+        }
+    }
+
+    /// The controller as keys, only while this window has the focus and no game runs from it
+    /// (a pad playing the game must not click here).
+    fn read_pad(&mut self, ctx: &egui::Context, input: &egui::RawInput) {
+        use crate::pad;
+        self.pad_again = None;
+        let now = ctx.input(|i| i.time);
+        let slot = match self.input_pick {
+            PadPick::Off => {
+                self.pad_on = false;
+                return;
+            }
+            PadPick::Any => None,
+            PadPick::Slot(s) => Some(s),
+        };
+        // With no pad, look once a second: asking an empty XInput slot is slow.
+        if !self.pad_on && now < self.pad_look {
+            self.pad_again = Some(std::time::Duration::from_secs(1));
+            return;
+        }
+        let down = pad::read(slot);
+        self.pad_on = down.is_some();
+        let Some(down) = down else {
+            self.pad_look = now + 1.0;
+            self.pad_again = Some(std::time::Duration::from_secs(1));
+            return;
+        };
+        if !input.focused || self.running() {
+            self.pad.hold(down);
+            self.pad_again = Some(std::time::Duration::from_millis(500));
+            return;
+        }
+        self.pad_again = Some(std::time::Duration::from_millis(30));
+        let hit = self.pad.pressed(down, now);
+        if hit == 0 {
+            return;
+        }
+        if hit & pad::VIEW != 0 {
+            self.dash.forced = false;
+            self.set_full(ctx, !self.full);
+        } else if (self.full && !self.dash.off) || self.dash.forced {
+            self.dash.hits |= hit;
+        } else {
+            // The first press on the desktop pages opens the dashboard.
+            self.dash.off = false;
+            self.dash.forced = true;
+        }
     }
 
     fn nav(&mut self, root: &mut egui::Ui) {
@@ -2541,18 +3012,30 @@ impl App {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(!running, |ui| {
-                        ui.menu_button(RichText::new("More").size((bar_h * 0.26).clamp(10.0, 28.0)), |ui| {
-                            if ui.button("New game").clicked() {
+                        theme::menu_button(ui, RichText::new("More").size((bar_h * 0.26).clamp(10.0, 28.0)), |ui| {
+                            if ui.add(theme::button(theme::Kind::Regular, "New game")).clicked() {
                                 self.start(ctx, Start::NewGame);
                                 ui.close();
                             }
-                            if ui.button("Main menu").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Main menu")).clicked() {
                                 self.start(ctx, Start::MainMenu);
                                 ui.close();
                             }
-                            if ui.button("Explorer (free camera)").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Explorer (free camera)")).clicked() {
                                 self.start(ctx, Start::Explorer);
                                 ui.close();
+                            }
+                            // The test room (nvf-play `test_room`): the newest save, then the
+                            // church with the load order's items [design: Light, 2026-12-04].
+                            if let Some(s) = self.newest.clone() {
+                                if ui.add(theme::button(theme::Kind::Regular, "Open test room (modded)")).on_hover_text("Loads your newest save, then goes to the test church (if your mods have it) with every item laid out").clicked() {
+                                    self.start(ctx, Start::TestRoom(s.path.clone()));
+                                    ui.close();
+                                }
+                                if ui.add(theme::button(theme::Kind::Regular, "Open test room (New Vegas)")).on_hover_text("The same, in New Vegas's own room").clicked() {
+                                    self.start(ctx, Start::VegasRoom(s.path));
+                                    ui.close();
+                                }
                             }
                             ui.separator();
                             let mut close = self.launcher_flag("CloseOnPlay", false);
@@ -2601,7 +3084,7 @@ impl App {
     }
 }
 
-const REPO: &str = "https://github.com/LootJunkieAzza/NVForever";
+const REPO: &str = crate::fork::REPO;
 
 /// A drop that did not come with a real path (the name only). The bytes are written
 /// aside and installed from there, so a name alone never becomes an empty mod folder.
@@ -2636,6 +3119,11 @@ const BENCH_BASE_ONLY: &str = "The New Vegas scenes load the base game only: you
 const BENCH_TTW_MODS: &str = "The Tale of Two Wastelands scenes use your load order and mods.";
 const BENCH_TIME: &str = "Takes about {n} minutes. The benchmark opens its own window: leave the PC alone while it runs, and close that window to stop it.";
 const BENCH_STOP: &str = "Close the benchmark's window to stop it.";
+/// The war show's card.
+const BENCH_WAR: &str = "A battle to sit back and watch, with explosions, coloured lights and reflections. It takes about 2 minutes, plays sound and shows how your PC did at the end. Escape ends it.";
+const BENCH_WAR_RAYS: &str = "Light bounces off the ground and walls near you, the coloured lamps' too. Shadows stay as they are without it. Needs an RTX card or another one with ray tracing. Only for this show: your saved settings stay as they are.";
+const BENCH_WAR_FULL: &str = "Heavy: 128 fighters instead of 32. On most PCs the fight then runs in slow motion.";
+const BENCH_WAR_ENDED: &str = "You ended the war show with Escape.";
 const BENCH_STARTED: &str = "The benchmark is starting…";
 /// The launcher stays open while a benchmark runs: it shows the result and starts the TTW run.
 /// Sending a result (#5090, engine `reports::bench_upload`): the checkbox, its note, and the
@@ -3088,7 +3576,9 @@ pub(crate) fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
 
 fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let text = RichText::new(theme::heading_text(name)).font(crate::fonts::title(15.0)).color(if on { theme::p().gold } else { theme::p().text });
-    let b = egui::Button::new(text)
+    let b = theme::button(theme::Kind::Tab, text)
+        .on(on)
+        .ink(if on { theme::p().gold } else { theme::p().text })
         .min_size(Vec2::new(ui.available_width(), 42.0))
         .fill(if on { theme::p().selected } else { theme::p().button })
         .stroke(Stroke::new(1.0, if on { theme::p().gold_dim } else { theme::p().line }));
@@ -3102,12 +3592,12 @@ fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
 }
 
 /// A button in the site's primary style when `on` (gold, dark words, 9:1), else a plain one.
-fn gold_button(text: &str, on: bool) -> egui::Button<'static> {
+fn gold_button(text: &str, on: bool) -> theme::ThemedButton<'static> {
     let words = RichText::new(text.to_string()).strong();
     if on {
-        egui::Button::new(words.color(theme::p().on_gold)).fill(theme::p().gold)
+        theme::button(theme::Kind::Own, words.color(theme::p().on_gold)).fill(theme::p().gold)
     } else {
-        egui::Button::new(words)
+        theme::button(theme::Kind::Regular, words)
     }
 }
 
@@ -3202,6 +3692,9 @@ fn mod_cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
+// Paints itself rather than building an `egui::Button`, so clippy can't see it: it draws through
+// `theme::paint_look` with `theme::Kind::Play` (primary) / `Kind::Regular`, so a theme's button
+// pictures reach it too (#7134).
 fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: f32) -> egui::Response {
     let height = height.clamp(12.0, 180.0);
     let size = Vec2::new(if primary { height * 4.8 } else { height * 3.3 }, height);
@@ -3215,8 +3708,15 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
     };
     let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
     let ink = if primary { theme::p().on_gold } else { theme::p().text };
+    let kind = if primary { theme::Kind::Play } else { theme::Kind::Regular };
+    let pictured = theme::paint_look(ui, kind, rect, &resp, if primary { theme::p().gold } else { theme::p().button }, ink);
     let p = ui.painter();
-    p.rect(rect, CornerRadius::same(theme::p().radius(4)), fill, Stroke::new(1.0, if primary { theme::p().gold } else { theme::p().line }), egui::StrokeKind::Inside);
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(2.0), CornerRadius::same(theme::p().radius(6)), Stroke::new(2.0, theme::p().text), egui::StrokeKind::Outside);
+    }
+    if !pictured {
+        p.rect(rect, CornerRadius::same(theme::p().radius(4)), fill, Stroke::new(1.0, if primary { theme::p().gold } else { theme::p().line }), egui::StrokeKind::Inside);
+    }
     let pad_x = (height * 0.14).clamp(6.0, 18.0);
     let icon = (height * 0.15).clamp(5.0, 13.0);
     let left = rect.left() + pad_x;
@@ -3238,7 +3738,8 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
         egui::Align2::LEFT_BOTTOM,
         sub_draw,
         sub_font,
-        crate::readable::sub_line(ink, fill),
+        // The plate over a picture is only as solid as `ink` itself needs: no fading there.
+        if pictured { ink } else { crate::readable::sub_line(ink, fill) },
     );
     resp
 }
@@ -3276,6 +3777,9 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     p.rect_filled(rect, CornerRadius::same(theme::p().radius(11)), bg);
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
     p.circle_filled(egui::pos2(x, rect.center().y), 8.0, theme::p().text);
+    if resp.has_focus() {
+        p.rect_stroke(rect.expand(3.0), CornerRadius::same(theme::p().radius(14)), Stroke::new(2.0, theme::p().text), egui::StrokeKind::Outside);
+    }
     resp
 }
 
@@ -3295,7 +3799,24 @@ fn menu_fits(kind: &menu::Kind, v: &str) -> bool {
     match kind {
         menu::Kind::Switch => matches!(v.trim(), "0" | "1"),
         menu::Kind::Slider { .. } => v.trim().parse::<f32>().is_ok(),
-        menu::Kind::List { choices } => choices.iter().any(|c| c.name == v),
+        menu::Kind::List { choices } => list_choice(choices, v).is_some(),
+    }
+}
+
+/// A list row's choice for the INI's value `v`: by its name, any case, before a `;` (rows
+/// that keep more after their choice, HDR Output's `On;peak=600;paper=80`) [observed: the
+/// owner's NVForever.ini, 2026-11-27: the page showed that row as a text box]. Nuclear
+/// Sunset fork.
+fn list_choice<'a>(choices: &'a [menu::Choice], v: &str) -> Option<&'a menu::Choice> {
+    let head = v.split(';').next().unwrap_or(v).trim();
+    choices.iter().find(|c| c.name == head).or_else(|| choices.iter().find(|c| c.name.eq_ignore_ascii_case(head)))
+}
+
+/// `name` in place of `v`'s choice, keeping what `v` holds after its first `;`.
+fn with_list_choice(v: &str, name: &str) -> String {
+    match v.split_once(';') {
+        Some((_, rest)) => format!("{name};{rest}"),
+        None => name.to_string(),
     }
 }
 
@@ -3326,12 +3847,14 @@ fn menu_control(ui: &mut egui::Ui, key: &str, kind: &menu::Kind, v: &str, contro
             ui.add_sized([control_w, 20.0], s).changed().then(|| part_text(game_fit(f, *min, *step)))
         }
         menu::Kind::List { choices } => {
-            let shown = choices.iter().find(|c| c.name == v).map_or(v.to_string(), |c| c.label.clone());
+            let now = list_choice(choices, v);
+            let shown = now.map_or(v.to_string(), |c| c.label.clone());
             let mut picked = None;
             egui::ComboBox::from_id_salt(key).width(control_w - 8.0).selected_text(shown).show_ui(ui, |ui| {
                 for c in choices {
-                    if ui.selectable_label(c.name == v, &c.label).clicked() && c.name != v {
-                        picked = Some(c.name.clone());
+                    let on = now.is_some_and(|n| n.name == c.name);
+                    if ui.add(theme::selectable(theme::Kind::Regular, on, &c.label)).clicked() && !on {
+                        picked = Some(with_list_choice(v, &c.name));
                     }
                 }
             });
@@ -3370,7 +3893,7 @@ impl App {
             ui.heading(theme::heading_text("News"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let on = self.launcher_flag("News", true);
-                if on && !matches!(self.news_state, NewsState::Loading) && ui.small_button("Refresh").clicked() {
+                if on && !matches!(self.news_state, NewsState::Loading) && ui.add(theme::button(theme::Kind::Regular, "Refresh").small()).clicked() {
                     self.fetch_news(ui.ctx());
                 }
                 let mut fetch = on;
@@ -3433,7 +3956,7 @@ impl App {
                         CommonMarkViewer::new().show(ui, &mut self.md, text);
                     });
                     ui.horizontal(|ui| {
-                        if cut && ui.button(if open { "Show less" } else { "Read more" }).clicked() {
+                        if cut && ui.add(theme::button(theme::Kind::Regular, if open { "Show less" } else { "Read more" })).clicked() {
                             if open {
                                 self.expanded.remove(&i);
                             } else {
@@ -3457,11 +3980,18 @@ impl App {
             ui.heading(theme::heading_text("Settings"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let dirty = !self.edits.is_empty();
-                if ui.add_enabled(dirty, gold_button("Save", dirty)).clicked() {
+                // Nuclear Sunset fork: while the game runs, its next settings write puts every
+                // row back as the game holds it (nvf-play settings.rs `store_now` writes all of
+                // them), so a Save here would be lost. Saved once the game has closed.
+                let game_on = self.running();
+                if game_on && dirty {
+                    ui.label(RichText::new("Close the game to save: it rewrites these when it saves its own").small().color(theme::p().gold));
+                }
+                if ui.add_enabled(dirty && !game_on, gold_button("Save", dirty)).clicked() {
                     let r = self.save_settings();
                     self.after_write(r, Some("Settings saved: the game uses them at its next start."));
                 }
-                if ui.add_enabled(dirty, egui::Button::new("Undo changes")).clicked() {
+                if ui.add_enabled(dirty, theme::button(theme::Kind::Regular, "Undo changes")).clicked() {
                     self.edits.clear();
                 }
                 if dirty {
@@ -3474,16 +4004,25 @@ impl App {
                 .small()
                 .color(theme::p().weak),
         );
+        self.looks_card(ui);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a setting, on any tab").desired_width(320.0));
+            if !self.find.is_empty() && ui.add(theme::button(theme::Kind::Regular, "Clear")).clicked() {
+                self.find.clear();
+            }
+        });
+        let find = self.find.trim().to_lowercase();
         ui.horizontal_wrapped(|ui| {
             for (i, t) in self.tab_labels.clone().iter().enumerate() {
-                let on = self.tab == i;
-                let b = egui::Button::new(RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).fill(if on { theme::p().gold } else { Color32::TRANSPARENT }).stroke(Stroke::NONE);
+                let on = find.is_empty() && self.tab == i;
+                let b = theme::button(theme::Kind::Tab, RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).on(on).ink(if on { theme::p().on_gold } else { theme::p().text }).fill(if on { theme::p().gold } else { theme::p().button }).min_size(Vec2::new(130.0, 34.0));
                 let r = ui.add(b);
                 if on {
                     theme::glow(ui.painter(), r.rect);
                 }
                 if r.clicked() {
                     self.tab = i;
+                    self.find.clear();
                 }
             }
         });
@@ -3492,17 +4031,24 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(tab) = tab {
-                if tab == "Graphics" {
+                if tab == "Graphics" && find.is_empty() {
                     self.dlss_card(ui);
                     #[cfg(windows)]
                     self.ffx_card(ui);
                 }
                 // A row with no words built in (a Tweaks row before the game wrote its menu) only
                 // while the INI holds it.
-                let rows: Vec<Row> = self.rows.iter().filter(|r| r.tab == tab && (!r.unlisted || self.stored.contains_key(&r.key))).cloned().collect();
-                let mut heading: Option<Option<String>> = None;
+                let rows: Vec<Row> = self
+                    .rows
+                    .iter()
+                    .filter(|r| if find.is_empty() { r.tab == tab } else { [&r.label, &r.note, &r.key].iter().any(|s| s.to_lowercase().contains(&find)) })
+                    .filter(|r| !r.unlisted || self.stored.contains_key(&r.key))
+                    .cloned()
+                    .collect();
                 // The enabled mods' overlaps, found once for the page, not once per row.
                 let overlaps = self.mod_overlaps();
+                // The tiles, in their groups: one grid under each heading.
+                let mut groups: Vec<(Option<String>, Vec<Tile>)> = Vec::new();
                 for r in rows {
                     // The game's rules: hidden while the row it goes with is not on its
                     // choice, greyed (with the game's reason) while a row it needs is off.
@@ -3516,25 +4062,45 @@ impl App {
                     if r.key == nvf_settings_layout::gpu::KEY && !nvf_settings_layout::gpu::shown(&self.gpus) {
                         continue;
                     }
-                    let greyed = r.needs.iter().find(|rule| !self.holds(rule)).map(|rule| rule.why.clone());
+                    let greyed = nvf_settings_layout::coming_later(&r.key).map(String::from).or_else(|| r.needs.iter().find(|rule| !self.holds(rule)).map(|rule| rule.why.clone()));
                     if let Some(colour) = crate::display::colour_of_part(&r.key) {
                         if !self.current(colour).is_some_and(|c| c.eq_ignore_ascii_case(crate::display::CUSTOM)) {
                             continue;
                         }
                     }
-                    if heading.as_ref() != Some(&r.heading) {
-                        if let Some(h) = &r.heading {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(h.to_uppercase()).small().strong().color(theme::p().gold_text));
-                        }
-                        heading = Some(r.heading.clone());
+                    // A search shows rows of several tabs: each heading says which.
+                    let heading = match (find.is_empty(), &r.heading) {
+                        (true, h) => h.clone(),
+                        (false, Some(h)) => Some(format!("{} › {h}", r.tab)),
+                        (false, None) => Some(r.tab.clone()),
+                    };
+                    match groups.last_mut() {
+                        Some((h, g)) if *h == heading => g.push((r, greyed)),
+                        _ => groups.push((heading, vec![(r, greyed)])),
                     }
-                    // The rows a known-crash rule of the game's may refuse (#8367, #8607): a line
-                    // under the note, the row not greyed.
-                    // A row an enabled mod overlaps (#8682): its line under the note too.
-                    let hints: Vec<String> = self.known_crash_hint(&r.key).into_iter().chain(Self::mod_overlap_hints(&overlaps, &r.key)).collect();
-                    let note = [r.note.clone()].into_iter().chain(hints).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
-                    self.setting_row(ui, &r.key, &r.label, &note, r.kind.as_ref(), greyed.as_deref());
+                }
+                if groups.is_empty() {
+                    ui.label(RichText::new("No setting holds those words.").color(theme::p().weak));
+                }
+                let columns = ((ui.available_width() / 360.0) as usize).clamp(1, 4);
+                for (heading, group) in groups {
+                    if let Some(h) = &heading {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(h.to_uppercase()).small().strong().color(theme::p().gold_text));
+                    }
+                    for line in group.chunks(columns) {
+                        ui.columns(columns, |cells| {
+                            for (cell, (r, greyed)) in cells.iter_mut().zip(line) {
+                                // The rows a known-crash rule of the game's may refuse
+                                // (#8367, #8607): a line under the note, the row not greyed.
+                                // A row an enabled mod overlaps (#8682): its line under the
+                                // note too.
+                                let hints: Vec<String> = self.known_crash_hint(&r.key).into_iter().chain(Self::mod_overlap_hints(&overlaps, &r.key)).collect();
+                                let note = [r.note.clone()].into_iter().chain(hints).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+                                self.setting_row(cell, &r.key, &r.label, &note, r.kind.as_ref(), greyed.as_deref());
+                            }
+                        });
+                    }
                 }
             }
         });
@@ -3544,7 +4110,7 @@ impl App {
         let files = self.home.as_ref().map(plugin_backups).unwrap_or_default();
         egui::ComboBox::from_id_salt("plugin-backup-max").selected_text(self.backup_max.to_string()).show_ui(ui, |ui| {
             for n in BACKUP_MAX {
-                if ui.selectable_label(self.backup_max == *n, n.to_string()).clicked() && self.backup_max != *n {
+                if ui.add(theme::selectable(theme::Kind::Regular,self.backup_max == *n, n.to_string())).clicked() && self.backup_max != *n {
                     let extra = files.len().saturating_sub(*n as usize);
                     if *n < self.backup_max && extra > 0 {
                         self.backup_cut = Some(*n);
@@ -3562,7 +4128,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Game program").small()).on_hover_text("[Launcher] Exe. Empty uses the program beside the launcher.");
             ui.add(egui::TextEdit::singleline(&mut self.ini.exe).hint_text("beside the launcher").desired_width((ui.available_width() - 160.0).max(120.0)));
-            if ui.button("Choose…").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Choose…")).clicked() {
                 if cfg!(windows) {
                     if let Some(f) = pick_file("nvforever") {
                         self.ini.exe = f.display().to_string();
@@ -3624,7 +4190,7 @@ impl App {
             if self.ini.start.is_custom() {
                 ui.label(RichText::new("custom").small().color(theme::p().accent_text)).on_hover_text("Another mod's start quest or intro film, set with Custom…");
             }
-            if ui.small_button("Custom…").on_hover_text("Another mod's start quest or intro film (.bik)").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Custom…").small()).on_hover_text("Another mod's start quest or intro film (.bik)").clicked() {
                 self.start_custom = Some(self.ini.start.clone());
             }
         });
@@ -3657,6 +4223,70 @@ impl App {
             return false;
         }
         self.mods.as_ref().is_some_and(|list| list.entries.iter().any(|e| e.active && e.name.eq_ignore_ascii_case(crate::bench::FO3_MASTER)))
+    }
+
+    /// What the looks go by (`presets`): the chosen card, or the strongest here on Auto, and the
+    /// display the game starts on.
+    fn looks_pc(&self) -> crate::presets::Pc {
+        use crate::presets::{power, Pc, Power};
+        let names: Vec<String> = match self.stored.get(nvf_settings_layout::gpu::KEY).and_then(|v| crate::gpu::chosen(&self.gpus, v)) {
+            Some(i) if i > 0 => nvf_settings_layout::gpu::choices(&self.gpus).get(i - 1).map(|g| vec![g.name.clone()]).unwrap_or_default(),
+            _ => self.gpus.iter().map(|g| g.name.clone()).collect(),
+        };
+        let card = names.into_iter().max_by_key(|n| (power(n), crate::dlss::is_rtx(n))).unwrap_or_default();
+        let screen = crate::display::chosen_monitor(&self.monitors, self.stored.get("monitor").map(String::as_str));
+        let rtx = crate::dlss::is_rtx(&card);
+        Pc {
+            power: if card.is_empty() { Power::Slow } else { power(&card) },
+            rtx,
+            dlss: rtx && self.dlss.windows && self.dlss.complete(),
+            size: screen.map_or((1920, 1080), |m| m.size),
+            hz: screen.map_or(0, |m| m.hz),
+        }
+    }
+
+    /// The four looks and the way back (`presets`), over the settings' tabs. Each writes the INI
+    /// at once; none while the game runs or while the page has changes not saved yet.
+    fn looks_card(&mut self, ui: &mut egui::Ui) {
+        use crate::presets::{self, Look};
+        let pc = self.looks_pc();
+        let (now, own) = (presets::current(&self.ini_text, &pc), presets::has_own(&self.ini_text));
+        let (game_on, dirty) = (self.running(), !self.edits.is_empty());
+        let free = !game_on && !dirty && self.home.is_some();
+        type Edit = Box<dyn FnOnce(String) -> String>;
+        let mut act: Option<(Edit, String)> = None;
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Graphics for this PC").strong());
+                for look in Look::ALL {
+                    let r = ui.add_enabled(free, gold_button(look.name(), now == Some(look))).on_hover_text(look.note());
+                    if r.clicked() {
+                        act = Some((Box::new(move |t| presets::take(&t, look, &pc)), format!("{}: the game uses it at its next start.", look.name())));
+                    }
+                }
+                if own {
+                    if ui.add_enabled(free, theme::button(theme::Kind::Regular, "My own settings")).on_hover_text("Puts your graphics settings back as they were before the first of these.").clicked() {
+                        act = Some((Box::new(|t| presets::give_back(&t)), "Your own graphics settings are back.".to_string()));
+                    }
+                    if now.is_none() && ui.add_enabled(free, theme::button(theme::Kind::Regular, "Keep these as mine")).on_hover_text("My own settings brings back what is set now, in place of the older ones.").clicked() {
+                        act = Some((Box::new(|t| presets::keep_own(&t)), "Kept as your own settings.".to_string()));
+                    }
+                }
+            });
+            let words = match (game_on, dirty, now) {
+                (true, ..) => "Close the game first: it writes its own settings when it closes.".to_string(),
+                (_, true, _) => "Save or undo the changes on this page first.".to_string(),
+                (.., Some(look)) => format!("{}: {}", look.name(), look.note()),
+                (.., None) => "Custom: your own mix. These set only graphics rows, and yours are kept to go back to.".to_string(),
+            };
+            ui.label(RichText::new(words).small().color(theme::p().weak));
+        });
+        ui.add_space(6.0);
+        if let Some((edit, done)) = act {
+            let r = self.write_ini(edit);
+            self.after_write(r, Some(&done));
+        }
     }
 
     fn ini_form_dirty(&self) -> bool {
@@ -3695,18 +4325,27 @@ impl App {
     fn setting_row(&mut self, ui: &mut egui::Ui, key: &str, label: &str, note: &str, kind: Option<&menu::Kind>, greyed: Option<&str>) {
         let stored = self.stored.get(key).cloned();
         let value = self.edits.get(key).cloned().or_else(|| stored.clone());
-        Frame::new().fill(theme::p().card).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        Frame::new().fill(theme::p().card).stroke(Stroke::new(1.0, theme::p().line)).corner_radius(theme::p().radius(6)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            // A tile (the Settings page's grid) stacks the words over the control; a wide
+            // place keeps them side by side.
+            let tile = ui.available_width() < 640.0;
+            let layout = if tile { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Center) };
+            let size = Vec2::new(ui.available_width(), if tile { 110.0 } else { 0.0 });
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                if tile {
+                    ui.set_min_height(110.0);
+                }
                 // Greyed as the game greys it: shown, its value kept, not changed here.
                 if greyed.is_some() {
                     ui.disable();
                 }
-                let control_w = 260.0;
                 // Resolution's two lists carry their names to the left: room for them.
-                let column_w = if key == "resolution" { control_w + 90.0 } else { control_w };
+                let names_w = if key == "resolution" { 90.0 } else { 0.0 };
+                let control_w = if tile { (ui.available_width() - names_w - 8.0).clamp(120.0, 260.0) } else { 260.0 };
+                let column_w = control_w + names_w;
                 ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - column_w - 16.0).max(200.0));
+                    ui.set_width(if tile { ui.available_width() } else { (ui.available_width() - column_w - 16.0).max(200.0) });
                     let changed = self.edits.contains_key(key);
                     ui.label(RichText::new(if changed { format!("{label}  •") } else { label.to_string() }).strong().color(if changed { theme::p().gold } else { theme::p().text }));
                     if !note.is_empty() {
@@ -3716,7 +4355,8 @@ impl App {
                         ui.label(RichText::new(format!("Greyed out: {why}")).small().color(theme::p().weak));
                     }
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let room = Vec2::new(ui.available_width(), if tile { 26.0 } else { ui.available_height() });
+                ui.allocate_ui_with_layout(room, Layout::right_to_left(Align::Center), |ui| {
                     if key == "reports-delete" {
                         self.reports_control(ui);
                         return;
@@ -3758,7 +4398,7 @@ impl App {
                         let mut picked = None;
                         egui::ComboBox::from_id_salt(key).width(control_w - 8.0).selected_text(shown).show_ui(ui, |ui| {
                             for (i, c) in choices.iter().enumerate() {
-                                if ui.selectable_label(at == Some(i), &c.label).clicked() {
+                                if ui.add(theme::selectable(theme::Kind::Regular,at == Some(i), &c.label)).clicked() {
                                     picked = Some(c.stored.clone());
                                 }
                             }
@@ -3771,7 +4411,7 @@ impl App {
                         let mut t = v.clone();
                         egui::ComboBox::from_id_salt(key).width(control_w - 8.0).selected_text(t.clone()).show_ui(ui, |ui| {
                             for c in list.iter() {
-                                ui.selectable_value(&mut t, c.to_string(), *c);
+                                theme::selectable_value(ui, &mut t, c.to_string(), *c);
                             }
                         });
                         (t != v).then_some(t)
@@ -3839,7 +4479,7 @@ impl App {
             ui.add(egui::Spinner::new());
             ui.label(RichText::new("Deleting…").small().color(theme::p().weak));
         } else if sent {
-            if ui.button("Delete them now").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Delete them now")).clicked() {
                 self.reports_confirm = true;
             }
             ui.label(RichText::new("Kept on the server").small().color(theme::p().weak));
@@ -3882,7 +4522,7 @@ impl App {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                let delete = egui::Button::new(RichText::new("Delete them").strong().color(theme::p().on_bad)).fill(theme::p().bad);
+                let delete = theme::button(theme::Kind::Own, RichText::new("Delete them").strong().color(theme::p().on_bad)).fill(theme::p().bad);
                 if ui.add_enabled(!running, delete).clicked() {
                     if let Some(home) = self.home.clone() {
                         let (tx, rx) = channel();
@@ -3895,7 +4535,7 @@ impl App {
                     }
                     self.reports_confirm = false;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                     self.reports_confirm = false;
                 }
             });
@@ -3950,7 +4590,7 @@ impl App {
                     None => egui::ProgressBar::new(0.0).animate(true).text(words),
                 };
                 ui.add(bar);
-                if ui.button("Cancel download").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Cancel download")).clicked() {
                     if let Some(h) = download::current() {
                         h.cancel();
                     }
@@ -3971,17 +4611,17 @@ impl App {
                     self.dlss_licence = true;
                 }
                 if let Ok(f) = &s.folder {
-                    if ui.button("Open dlss folder").on_hover_text("To copy the files in by hand (docs/dlss.md).").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Open dlss folder")).on_hover_text("To copy the files in by hand (docs/dlss.md).").clicked() {
                         match nvf_dlss_files::create_dlss_folder(f) {
                             Ok(()) => launch::open_folder(f),
                             Err(e) => self.message = Some((format!("{}: {e}", f.display()), true)),
                         }
                     }
                 }
-                if ui.button("NVIDIA's release page").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "NVIDIA's release page")).clicked() {
                     launch::open_url(download::RELEASE_PAGE);
                 }
-                if ui.button("Check again").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Check again")).clicked() {
                     self.dlss = crate::dlss::Status::read(self.exe.as_deref());
                 }
             });
@@ -4013,10 +4653,10 @@ impl App {
                     nvf_dlss_files::download::start_into(nvf_dlss_files::download::LicenceAccepted::by_player(), None, crate::dlss::folder_for(self.exe.as_deref()));
                     self.dlss_licence = false;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                     self.dlss_licence = false;
                 }
-                if ui.button("Open on GitHub").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Open on GitHub")).clicked() {
                     launch::open_url(nvf_dlss_files::download::RELEASE_PAGE);
                 }
             });
@@ -4094,7 +4734,7 @@ impl App {
                         Err(why) => self.message = Some((why, true)),
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                     self.ffx_licence = false;
                 }
                 ui.hyperlink_to("Open on GitHub", ffx::LICENCE_URL);
@@ -4199,7 +4839,7 @@ impl App {
         let mut picked = None;
         egui::ComboBox::from_id_salt(nvf_settings_layout::gpu::KEY).width(control_w - 8.0).selected_text(shown).show_ui(ui, |ui| {
             for (i, c) in choices.iter().enumerate() {
-                if ui.selectable_label(at == Some(i), &c.label).clicked() {
+                if ui.add(theme::selectable(theme::Kind::Regular,at == Some(i), &c.label)).clicked() {
                     picked = Some(c.stored.clone());
                 }
             }
@@ -4223,7 +4863,7 @@ impl App {
                         let shown = at.map_or(now.clone(), |i| choices[i].label.clone());
                         egui::ComboBox::from_id_salt(("resolution", name)).width(width - 8.0).selected_text(shown).show_ui(ui, |ui| {
                             for (i, c) in choices.iter().enumerate() {
-                                if ui.selectable_label(at == Some(i), &c.label).clicked() && at != Some(i) {
+                                if ui.add(theme::selectable(theme::Kind::Regular,at == Some(i), &c.label)).clicked() && at != Some(i) {
                                     out = Some(if is_window { display::join_resolution(&c.stored, &full) } else { display::join_resolution(&window, &c.stored) });
                                 }
                             }
@@ -4298,7 +4938,12 @@ impl App {
     }
 
     fn enter_mods(&mut self) {
-        self.warning.enter(self.open_dialogs());
+        // A saved Mod Organizer 2 modlist does not go through this mod manager (Nuclear Sunset fork).
+        if launch::mo2_saved(&self.ini_text).is_some() {
+            self.warning.not_needed();
+        } else {
+            self.warning.enter(self.open_dialogs());
+        }
         self.load_mods();
         let gone = self.refresh_profile_list();
         self.refresh_owned_profiles();
@@ -4435,6 +5080,111 @@ impl App {
         self.clashes = clash_notes(&rows, &self.folder_files);
     }
 
+    /// The Mods page when the saved Mod Organizer 2 modlist cannot be read: why, and the way to
+    /// the page that sets it.
+    fn mo2_unreadable(&mut self, ui: &mut egui::Ui, why: &str) {
+        ui.heading("Mods");
+        ui.add_space(8.0);
+        ui.label(RichText::new("Your Mod Organizer 2 modlist could not be read, so its mods are not used.").strong().color(theme::p().bad));
+        ui.label(why);
+        if let Some(dir) = ini_get(&self.ini_text, LAUNCHER, "Mo2Instance") {
+            ui.label(RichText::new(format!("Saved folder: {dir}")).small().color(theme::p().weak));
+        }
+        ui.add_space(8.0);
+        if ui.add(theme::button(theme::Kind::Regular, "Choose the modlist (Game folder page)")).clicked() {
+            self.page = Page::Game;
+        }
+    }
+
+    /// The Mods page for a Mod Organizer 2 profile: its mods (modlist.txt, MO2's priority
+    /// order, separators as headings) or its plugins (plugins.txt, load order), with a search
+    /// box. Read only: MO2 owns the order, so it is changed there [design].
+    fn mo2_mods_page(&mut self, ui: &mut egui::Ui, dir: &std::path::Path, check: &launch::Mo2Check) {
+        let layout = fnv_install::mo2::Layout::open(&check.instance, Some(&check.profile)).ok();
+        ui.horizontal(|ui| {
+            ui.heading("Mods");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(l) = &layout {
+                    if ui.add(theme::button(theme::Kind::Regular, "Open profile folder")).clicked() {
+                        launch::open_folder(&l.profile);
+                    }
+                    if ui.add(theme::button(theme::Kind::Regular, "Open mods folder")).clicked() {
+                        launch::open_folder(&l.mods);
+                    }
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!(
+                "From Mod Organizer 2, profile \"{}\" ({}). NVForever plays these as MO2 orders them and never changes them: reorder or switch mods in MO2, then come back. Change the profile on the Game folder page.",
+                check.profile,
+                dir.display()
+            ))
+            .small()
+            .color(theme::p().weak),
+        );
+        ui.separator();
+        let Some(layout) = layout else {
+            ui.label(RichText::new("This profile could not be read.").color(theme::p().bad));
+            return;
+        };
+        // Mods: modlist.txt lists the highest priority first; `+` on, `-` off, `*` unmanaged
+        // (the game's own files), and names ending `_separator` are MO2's headings
+        // [documented: MO2 modlist.txt].
+        let modlist = std::fs::read_to_string(layout.profile.join("modlist.txt")).unwrap_or_default();
+        let mods: Vec<(char, String)> = modlist
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_end();
+                let c = l.chars().next()?;
+                matches!(c, '+' | '-' | '*').then(|| (c, l[1..].to_string()))
+            })
+            .collect();
+        let plugins = layout.profile_plugins().unwrap_or_default();
+        let enabled = mods.iter().filter(|(c, n)| *c == '+' && !n.ends_with("_separator")).count();
+        ui.horizontal(|ui| {
+            if ui.add(theme::selectable(theme::Kind::Tab, !self.mo2_plugins, format!("Mods ({enabled} on of {})", mods.iter().filter(|(_, n)| !n.ends_with("_separator")).count()))).clicked() {
+                self.mo2_plugins = false;
+            }
+            if ui.add(theme::selectable(theme::Kind::Tab, self.mo2_plugins, format!("Plugins ({})", plugins.len()))).clicked() {
+                self.mo2_plugins = true;
+            }
+            ui.add_space(12.0);
+            ui.add(egui::TextEdit::singleline(&mut self.mo2_filter).hint_text("Search").desired_width(220.0));
+        });
+        let filter = self.mo2_filter.trim().to_ascii_lowercase();
+        let shown = |name: &str| filter.is_empty() || name.to_ascii_lowercase().contains(&filter);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            if self.mo2_plugins {
+                for (i, p) in plugins.iter().enumerate().filter(|(_, p)| shown(p)) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{i:>3}")).monospace().color(theme::p().weak));
+                        ui.label(p.as_str());
+                    });
+                }
+            } else {
+                // Lowest priority at the bottom of modlist.txt: shown top to bottom as MO2's
+                // left pane shows it, lowest first.
+                for (c, name) in mods.iter().rev().filter(|(_, n)| shown(n)) {
+                    if let Some(heading) = name.strip_suffix("_separator") {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(heading.to_uppercase()).small().strong().color(theme::p().gold_text));
+                        continue;
+                    }
+                    let (mark, colour) = match c {
+                        '+' => ("on ", theme::p().good),
+                        '-' => ("off", theme::p().weak),
+                        _ => ("game", theme::p().weak),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(mark).monospace().color(colour));
+                        ui.label(RichText::new(name.as_str()).color(if *c == '-' { theme::p().weak } else { ui.visuals().text_color() }));
+                    });
+                }
+            }
+        });
+    }
+
     /// What the plugin files of the check come from: the folder scan and the mod folders'
     /// order and on/off.
     fn master_files_fingerprint(&self) -> u64 {
@@ -4523,6 +5273,19 @@ impl App {
     }
 
     fn mods_page(&mut self, ui: &mut egui::Ui) {
+        // Playing through a Mod Organizer 2 profile: its mods and plugins, as MO2 has them.
+        match launch::mo2_saved(&self.ini_text) {
+            Some(Ok((dir, check))) => {
+                self.mo2_mods_page(ui, &dir, &check);
+                return;
+            }
+            // Say why, not an empty list of the launcher's own mods.
+            Some(Err(why)) => {
+                self.mo2_unreadable(ui, &why);
+                return;
+            }
+            None => {}
+        }
         // While an install runs, the strip shows it and the rest of the page waits.
         self.install_strip(ui);
         let busy = self.install_running();
@@ -4553,7 +5316,7 @@ impl App {
             ui.label(RichText::new(format!("Installing {}", job.label)).strong());
             ui.label(RichText::new(doing).small().color(theme::p().weak));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!stopping, egui::Button::new("Stop")).on_hover_text("Ends the install. What it copied so far is removed, and a mod it was replacing is put back.").clicked() {
+                if ui.add_enabled(!stopping, theme::button(theme::Kind::Regular, "Stop")).on_hover_text("Ends the install. What it copied so far is removed, and a mod it was replacing is put back.").clicked() {
                     stop = true;
                 }
             });
@@ -4630,22 +5393,21 @@ impl App {
             ui.add(egui::Label::new(RichText::new(theme::heading_text(&heading)).heading()).truncate()).on_hover_text(help);
             ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button("…", |ui| {
+                theme::menu_button(ui, "…", |ui| {
                     if let Some(h) = &self.home {
-                        if ui.button("Open mods folder").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Open mods folder")).clicked() {
                             let _ = std::fs::create_dir_all(h.mods());
                             launch::open_folder(&h.mods());
                             ui.close();
                         }
                     }
-                    if ui.button("Profiles…").on_hover_text("Add, load, duplicate, rename or delete a profile: opens the Profile tab.").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Profiles…")).on_hover_text("Add, load, duplicate, rename or delete a profile: opens the Profile tab.").clicked() {
                         self.right_tab = TAB_PROFILE;
                         ui.close();
                     }
                 })
-                .response
                 .on_hover_text("More");
-                if ui.button("Refresh").on_hover_text("Picks up new mod folders (they start off), their plugins and the profiles. The order is left as it is.").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Refresh")).on_hover_text("Picks up new mod folders (they start off), their plugins and the profiles. The order is left as it is.").clicked() {
                     self.rescan_mods();
                 }
                 if let Some(job) = self.keep_jobs.first() {
@@ -4656,17 +5418,17 @@ impl App {
                     }
                 }
                 if self.apply_ask {
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         self.apply_ask = false;
                     }
-                    if ui.add_enabled(!running, egui::Button::new("Apply")).on_hover_text("Nothing is linked into Data.").clicked() {
+                    if ui.add_enabled(!running, theme::button(theme::Kind::Regular, "Apply")).on_hover_text("Nothing is linked into Data.").clicked() {
                         self.apply_ask = false;
                         match self.apply_mods() {
                             Ok(()) => self.message = Some(("Mod list and load order saved. Nothing was copied into Data.".into(), false)),
                             Err(e) => self.message = Some((e, true)),
                         }
                     }
-                } else if ui.add_enabled(!running, egui::Button::new("Apply")).on_hover_text("Saves the mod list and the load order. Does not copy or link files into Data.").clicked() {
+                } else if ui.add_enabled(!running, theme::button(theme::Kind::Regular, "Apply")).on_hover_text("Saves the mod list and the load order. Does not copy or link files into Data.").clicked() {
                     self.apply_ask = true;
                 }
                 if ui.add_enabled(unsaved, gold_button("Save", unsaved)).on_hover_text("Writes the open profile's mod list and load order. With no profile open, writes the launcher's own lists. Nothing is copied into Data.").clicked() {
@@ -4678,7 +5440,7 @@ impl App {
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for (name, _) in &self.profile_choices {
-                            if ui.selectable_label(self.profile_pick.as_deref() == Some(name.as_str()), name).clicked() {
+                            if ui.add(theme::selectable(theme::Kind::Regular,self.profile_pick.as_deref() == Some(name.as_str()), name)).clicked() {
                                 switch_to = Some(name.clone());
                             }
                         }
@@ -4719,7 +5481,7 @@ impl App {
     fn right_tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for &(id, label, tip) in MOD_TABS {
-                if ui.selectable_label(self.right_tab == id, label).on_hover_text(tip).clicked() {
+                if ui.add(theme::selectable(theme::Kind::Tab,self.right_tab == id, label)).on_hover_text(tip).clicked() {
                     self.right_tab = id;
                     if id == TAB_LOG {
                         self.mod_log = None;
@@ -4793,7 +5555,7 @@ impl App {
                     }
                 });
                 head.header_response.on_hover_text(format!("{files} shared files. The copies in {} are not used.", names.join(", "))).context_menu(|ui| {
-                    if ui.button("Copy file paths").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Copy file paths")).clicked() {
                         let paths: Vec<String> = losers.iter().flat_map(|n| n.files.iter().cloned()).collect();
                         copied = Some(paths.join("\n"));
                         ui.close();
@@ -4817,11 +5579,11 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(RichText::new("Mod manager log").small().color(theme::p().accent_text)).on_hover_text("Installs, removals and other changes this page made.");
-            if ui.small_button("Reload").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.mod_log = None;
             }
             if let Some(h) = &self.home {
-                if ui.small_button("Open logs folder").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Open logs folder").small()).clicked() {
                     launch::open_folder(&h.logs());
                 }
             }
@@ -4854,17 +5616,17 @@ impl App {
             if total > 0 {
                 ui.label(RichText::new(byte_size(total)).small().color(theme::p().weak));
             }
-            if ui.small_button("Reload").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.overwrite_list = None;
             }
-            if ui.small_button("Open the folder").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
                 // Made on first use: the system opener refuses a folder that is not there.
                 let _ = std::fs::create_dir_all(&dir);
                 launch::open_folder(&dir);
             }
             let running = self.running();
             let can_make = !running && !files.is_empty();
-            let make = ui.add_enabled(can_make, egui::Button::new("Make a mod from it"));
+            let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
             let make = if can_make {
                 make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
             } else if running {
@@ -4904,7 +5666,7 @@ impl App {
             let width = (ui.available_width() - 190.0).max(80.0);
             ui.add(egui::TextEdit::singleline(&mut self.tool_name).hint_text("Name the tool").desired_width(width));
             let hover = if cfg!(windows) { "Pick a program, a .sh file or an AppImage. Nothing is copied." } else { "Pick a program, a .sh file or an AppImage in a file dialog, or type its path when the system has none. Nothing is copied." };
-            if ui.button("Add a tool…").on_hover_text(hover).clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Add a tool…")).on_hover_text(hover).clicked() {
                 if cfg!(windows) {
                     if let Some(path) = pick_file("Add a tool") {
                         self.add_tool(&path);
@@ -4932,18 +5694,18 @@ impl App {
                     if !found {
                         ui.label(RichText::new("not found").small().color(theme::p().bad));
                     }
-                    if ui.add_enabled(found, egui::Button::new("Run")).on_hover_text("Starts the program with the arguments on its row.").clicked() {
+                    if ui.add_enabled(found, theme::button(theme::Kind::Regular, "Run")).on_hover_text("Starts the program with the arguments on its row.").clicked() {
                         act = Some(ToolAct::Run(index));
                     }
-                    let locate = if found { None } else { Some(ui.button("Locate…")) };
+                    let locate = if found { None } else { Some(ui.add(theme::button(theme::Kind::Regular, "Locate…"))) };
                     let locate = if cfg!(windows) { locate } else { locate.map(|b| b.on_hover_text("Pick where the program is now in a file dialog, or type its path when the system has none.")) };
                     if locate.is_some_and(|b| b.clicked()) {
                         act = Some(ToolAct::Locate(index));
                     }
-                    if ui.button("Edit…").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Edit…")).clicked() {
                         act = Some(ToolAct::Edit(index));
                     }
-                    if ui.button("Remove").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Remove")).clicked() {
                         act = Some(ToolAct::Remove(index));
                     }
                 });
@@ -5013,7 +5775,7 @@ impl App {
                     ui.label(RichText::new("Program").small().color(theme::p().weak));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.tool_edit_path).desired_width(field));
-                        if ui.button("Locate…").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Locate…")).clicked() {
                             if cfg!(windows) {
                                 if let Some(path) = pick_file("Locate the tool") {
                                     self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
@@ -5034,7 +5796,7 @@ impl App {
                     ui.label(RichText::new("Start in").small().color(theme::p().weak));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.tool_edit_work).hint_text("the program's own folder when empty").desired_width(field));
-                        if ui.button("Browse…").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Browse…")).clicked() {
                             if cfg!(windows) {
                                 if let Some(path) = pick_folder("Start the tool in") {
                                     self.tool_edit_work = tools::stored_path(&path, game_root.as_deref());
@@ -5057,7 +5819,7 @@ impl App {
                     if ui.add(gold_button("Save", true)).clicked() {
                         act = Some(ToolEditAct::Save);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         act = Some(ToolEditAct::Cancel);
                     }
                 });
@@ -5194,10 +5956,10 @@ impl App {
                 ui.label(RichText::new("That is up to the program you picked: NVForever itself writes nothing there, and it cannot undo what the program changes. Keep a copy of Data if you want to go back.").small().color(theme::p().weak));
                 ui.label(RichText::new("Asked once for each program. A tool moved to another path asks again.").small().color(theme::p().weak));
                 ui.horizontal(|ui| {
-                    if ui.button("Run it").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Run it")).clicked() {
                         answer = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         answer = Some(false);
                     }
                 });
@@ -5296,11 +6058,11 @@ impl App {
             ui.label(RichText::new("Downloads").small().color(theme::p().accent_text)).on_hover_text("Archives that were installed, kept so they can be installed again. Nothing is downloaded from the internet.");
             let count = if files.len() == 1 { "1 archive".to_string() } else { format!("{} archives", files.len()) };
             ui.label(RichText::new(count).small().color(theme::p().weak));
-            if ui.small_button("Reload").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.downloads_list = None;
                 self.library_remove = None;
             }
-            if ui.small_button("Open the folder").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
                 let _ = std::fs::create_dir_all(&dir);
                 launch::open_folder(&dir);
             }
@@ -5333,17 +6095,17 @@ impl App {
                             ui.label(RichText::new("not installed").small().color(theme::p().weak));
                         }
                     }
-                    if ui.add_enabled(!self.running(), egui::Button::new("Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
+                    if ui.add_enabled(!self.running(), theme::button(theme::Kind::Regular, "Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
                         act = Some((name.clone(), false));
                     }
                     if self.library_remove.as_deref() == Some(name.as_str()) {
-                        if ui.add_enabled(!copying.contains(name), egui::Button::new("Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
+                        if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                             act = Some((name.clone(), true));
                         }
-                        if ui.small_button("Cancel").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Cancel").small()).clicked() {
                             self.library_remove = None;
                         }
-                    } else if ui.add_enabled(!copying.contains(name), egui::Button::new("Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
+                    } else if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                         self.library_remove = Some(name.clone());
                     }
                 });
@@ -5550,10 +6312,10 @@ impl App {
                         ui.label(format!("{running_text} If it ends before you choose, the launcher closes then."));
                         progress(ui, &self.keep_jobs, self.install_job.as_ref());
                         ui.horizontal(|ui| {
-                            if ui.button("Close now").on_hover_text(lost).clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Close now")).on_hover_text(lost).clicked() {
                                 quit = true;
                             }
-                            if ui.button(ends).on_hover_text("This window stays open until then.").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, ends)).on_hover_text("This window stays open until then.").clicked() {
                                 wait = true;
                             }
                         });
@@ -5573,7 +6335,7 @@ impl App {
                             ui.label(RichText::new("The other launcher is open on this home: change nothing here, or one may write over the other.").small().color(theme::p().bad));
                         }
                         progress(ui, &self.keep_jobs, self.install_job.as_ref());
-                        if ui.button("Close now").on_hover_text(lost).clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Close now")).on_hover_text(lost).clicked() {
                             quit = true;
                         }
                     });
@@ -5591,10 +6353,10 @@ impl App {
                         ui.label(RichText::new(lost).small().color(theme::p().weak));
                         progress(ui, &self.keep_jobs, self.install_job.as_ref());
                         ui.horizontal(|ui| {
-                            if ui.button("Quit anyway").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Quit anyway")).clicked() {
                                 quit = true;
                             }
-                            if ui.button("Keep the launcher open").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Keep the launcher open")).clicked() {
                                 self.keep_quit_ask = false;
                             }
                         });
@@ -5667,7 +6429,7 @@ impl App {
         let running = self.running();
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), |ui| {
             let hover = if cfg!(windows) { "Pick an archive to install. Dropping a file or a folder on the list works too." } else { "Pick an archive to install in a file dialog, or type its path when the system has none. Dropping a file or a folder on the list works too." };
-            if ui.add_enabled(!running, egui::Button::new("Install mod…")).on_hover_text(hover).clicked() {
+            if ui.add_enabled(!running, theme::button(theme::Kind::Regular, "Install mod…")).on_hover_text(hover).clicked() {
                 if cfg!(windows) {
                     if let Some(path) = pick_file("Install a mod") {
                         self.begin_install(path);
@@ -5676,8 +6438,8 @@ impl App {
                     self.ask_path(PathBox::new("Install a mod", PathKind::FileOrFolder, PathFor::InstallMod));
                 }
             }
-            ui.add_enabled(false, egui::Button::new("Add staged mod…")).on_disabled_hover_text("Adds a folder where it is, without copying it. Not built yet.");
-            ui.add_enabled(false, egui::Button::new("Catch new files")).on_disabled_hover_text("Turns files a tool left in Data into a mod. Not built yet.");
+            ui.add_enabled(false, theme::button(theme::Kind::Regular, "Add staged mod…")).on_disabled_hover_text("Adds a folder where it is, without copying it. Not built yet.");
+            ui.add_enabled(false, theme::button(theme::Kind::Regular, "Catch new files")).on_disabled_hover_text("Turns files a tool left in Data into a mod. Not built yet.");
         });
     }
 
@@ -5742,11 +6504,10 @@ impl App {
 
     /// The header's menu for the optional columns.
     fn mod_columns_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("…", |ui| {
+        theme::menu_button(ui, "…", |ui| {
             ui.checkbox(&mut self.mod_col_priority, "Priority");
             ui.checkbox(&mut self.mod_col_plugins, "Plugin count");
         })
-        .response
         .on_hover_text("Columns. Priority and plugin count start hidden.");
     }
 
@@ -5769,7 +6530,7 @@ impl App {
                 .selected_text(MOD_FILTERS.get(self.mod_filter as usize).copied().unwrap_or(MOD_FILTERS[0]))
                 .show_ui(ui, |ui| {
                     for (id, label) in MOD_FILTERS.iter().enumerate() {
-                        ui.selectable_value(&mut self.mod_filter, id as u8, *label);
+                        theme::selectable_value(ui, &mut self.mod_filter, id as u8, *label);
                     }
                 })
                 .response
@@ -6015,7 +6776,7 @@ impl App {
         if let Some(folder) = only_folder.clone() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Plugins in {folder}")).small().color(theme::p().weak));
-                if ui.button("Show every plugin").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Show every plugin")).clicked() {
                     only_folder = None;
                     self.plugin_only_folder = None;
                 }
@@ -6486,10 +7247,10 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button(if renaming { "Rename" } else { "Add" }).clicked() || (enter && (edit.lost_focus() || edit.has_focus())) {
+                    if ui.add(theme::button(theme::Kind::Regular, if renaming { "Rename" } else { "Add" })).clicked() || (enter && (edit.lost_focus() || edit.has_focus())) {
                         self.commit_separator();
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         self.separator_at = None;
                         self.separator_edit = None;
                         self.separator_name.clear();
@@ -6698,21 +7459,21 @@ impl App {
                 if suggestions.len() > 1 {
                     egui::ComboBox::from_id_salt("quick-name").width(300.0).selected_text(&current).show_ui(ui, |ui| {
                         for name in suggestions {
-                            if ui.selectable_label(current == name, &name).clicked() {
+                            if ui.add(theme::selectable(theme::Kind::Regular,current == name, &name)).clicked() {
                                 self.quick.as_mut().unwrap().name = name;
                             }
                         }
                     });
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Manual").on_hover_text("Shows the archive. You choose the data folder. Nothing is copied until OK.").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Manual")).on_hover_text("Shows the archive. You choose the data folder. Nothing is copied until OK.").clicked() {
                         manual = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Cancel").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                             cancel = true;
                         }
-                        if ui.button("OK").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "OK")).clicked() {
                             ok = true;
                         }
                     });
@@ -6979,7 +7740,7 @@ impl App {
                             crate::fomod::set_branch(&mut manual.tree, on);
                         }
                         ui.label(RichText::new("<data>").strong());
-                        if can_up && ui.small_button("Folder above").on_hover_text("Move <data> up one folder.").clicked() {
+                        if can_up && ui.add(theme::button(theme::Kind::Regular, "Folder above").small()).on_hover_text("Move <data> up one folder.").clicked() {
                             up = true;
                         }
                     });
@@ -6993,10 +7754,10 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Cancel").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                             cancel = true;
                         }
-                        if ui.button("OK").on_hover_text("Copies the ticked files into the mods folder. The game Data folder is not used.").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "OK")).on_hover_text("Copies the ticked files into the mods folder. The game Data folder is not used.").clicked() {
                             ok = true;
                         }
                     });
@@ -7222,109 +7983,109 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
-        if can_undo && ui.button("Undo last drag").clicked() {
+        if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo last drag")).clicked() {
             *act = Some(ModAct::Undo);
             ui.close();
         }
         if separator {
-            if ui.button("Separator above").on_hover_text("Puts a named separator above this row.").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Separator above")).on_hover_text("Puts a named separator above this row.").clicked() {
                 *act = Some(ModAct::Separator(index, true));
                 ui.close();
             }
-            if ui.button("Separator below").on_hover_text("Puts a named separator below this row.").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Separator below")).on_hover_text("Puts a named separator below this row.").clicked() {
                 *act = Some(ModAct::Separator(index, false));
                 ui.close();
             }
-            if ui.button("Make mod below").on_hover_text("Turns loose files in Overwrite into a mod under this row. The game folder is not used.").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Make mod below")).on_hover_text("Turns loose files in Overwrite into a mod under this row. The game folder is not used.").clicked() {
                 *act = Some(ModAct::MakeBelow(index));
                 ui.close();
             }
-            if ui.button(if folded { "Expand separator" } else { "Collapse separator" }).on_hover_text("Or click the arrow on the row.").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, if folded { "Expand separator" } else { "Collapse separator" })).on_hover_text("Or click the arrow on the row.").clicked() {
                 *act = Some(ModAct::Fold(index));
                 ui.close();
             }
             Self::fold_all_items(ui, fold_all, act);
-            if ui.button("Colour…").on_hover_text("This separator's own colour. Default is the page's gold.").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Colour…")).on_hover_text("This separator's own colour. Default is the page's gold.").clicked() {
                 *act = Some(ModAct::Colour(index));
                 ui.close();
             }
-            if ui.button("Rename…").on_hover_text("Or double-click the separator.").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Rename…")).on_hover_text("Or double-click the separator.").clicked() {
                 *act = Some(ModAct::RenameSeparator(index));
                 ui.close();
             }
-            if ui.button("Remove…").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Remove…")).clicked() {
                 *act = Some(ModAct::Recycle(index));
                 ui.close();
             }
             return;
         }
-        if ui.button("Enable selected").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Enable selected")).clicked() {
             *act = Some(ModAct::SetSelected(true));
             ui.close();
         }
-        if ui.button("Disable selected").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Disable selected")).clicked() {
             *act = Some(ModAct::SetSelected(false));
             ui.close();
         }
-        if ui.button(if filtering { "Show all plugins" } else { "Show only its plugins" }).on_hover_text("Limits the Plugins tab to the plugins in this mod's folder.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, if filtering { "Show all plugins" } else { "Show only its plugins" })).on_hover_text("Limits the Plugins tab to the plugins in this mod's folder.").clicked() {
             *act = Some(ModAct::FilterPlugins(index));
             ui.close();
         }
-        if ui.button("Rename mod…").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Rename mod…")).clicked() {
             *act = Some(ModAct::Rename(index));
             ui.close();
         }
-        if ui.button("Remove mod…").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Remove mod…")).clicked() {
             *act = Some(ModAct::Recycle(index));
             ui.close();
         }
-        if ui.button("Create backup").on_hover_text("A dated copy of the mod list and the load order. The mod files stay.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Create backup")).on_hover_text("A dated copy of the mod list and the load order. The mod files stay.").clicked() {
             *act = Some(ModAct::Backup);
             ui.close();
         }
-        if ui.button("Open in Explorer").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Open in Explorer")).clicked() {
             *act = Some(ModAct::Open(index));
             ui.close();
         }
         ui.separator();
-        if ui.add_enabled(index > 0, egui::Button::new("Move to top")).clicked() {
+        if ui.add_enabled(index > 0, theme::button(theme::Kind::Regular, "Move to top")).clicked() {
             *act = Some(ModAct::Top(index));
             ui.close();
         }
-        if ui.add_enabled(index + 1 < count, egui::Button::new("Move to bottom")).clicked() {
+        if ui.add_enabled(index + 1 < count, theme::button(theme::Kind::Regular, "Move to bottom")).clicked() {
             *act = Some(ModAct::Bottom(index));
             ui.close();
         }
-        if ui.button("Show conflicts").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Show conflicts")).clicked() {
             *act = Some(ModAct::Overwrites);
             ui.close();
         }
-        if ui.add_enabled(shared, egui::Button::new("Copy conflict paths")).clicked() {
+        if ui.add_enabled(shared, theme::button(theme::Kind::Regular, "Copy conflict paths")).clicked() {
             ui.ctx().copy_text(paths.to_string());
             *act = Some(ModAct::Copied(paths.lines().count()));
             ui.close();
         }
-        if ui.button(if locked { "Unlock" } else { "Lock" }).on_hover_text("A locked row stays where it is when another row is dragged.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, if locked { "Unlock" } else { "Lock" })).on_hover_text("A locked row stays where it is when another row is dragged.").clicked() {
             *act = Some(ModAct::Lock(index));
             ui.close();
         }
-        if ui.button("Note…").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Note…")).clicked() {
             *act = Some(ModAct::Note(index));
             ui.close();
         }
-        if ui.button("Tags…").on_hover_text("This mod's own labels. They are kept by the launcher, in one file for every profile.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Tags…")).on_hover_text("This mod's own labels. They are kept by the launcher, in one file for every profile.").clicked() {
             *act = Some(ModAct::Tags(index));
             ui.close();
         }
-        if ui.button("Make mod below").on_hover_text("Turns loose files in Overwrite into a mod under this row. The game folder is not used.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Make mod below")).on_hover_text("Turns loose files in Overwrite into a mod under this row. The game folder is not used.").clicked() {
             *act = Some(ModAct::MakeBelow(index));
             ui.close();
         }
-        if ui.button("Separator above").on_hover_text("A named line in the mod list. Not a mod.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Separator above")).on_hover_text("A named line in the mod list. Not a mod.").clicked() {
             *act = Some(ModAct::Separator(index, true));
             ui.close();
         }
-        if ui.button("Separator below").on_hover_text("A named line in the mod list. Not a mod.").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Separator below")).on_hover_text("A named line in the mod list. Not a mod.").clicked() {
             *act = Some(ModAct::Separator(index, false));
             ui.close();
         }
@@ -7336,11 +8097,11 @@ impl App {
     /// any separator is open (collapse) and whether any is collapsed (expand); an item that
     /// would change nothing is greyed. Both act on the whole list, filtered-out rows too.
     fn fold_all_items(ui: &mut egui::Ui, can: (bool, bool), act: &mut Option<ModAct>) {
-        if ui.add_enabled(can.0, egui::Button::new("Collapse all separators")).on_hover_text("Every separator in the list, also the ones a filter hides.").clicked() {
+        if ui.add_enabled(can.0, theme::button(theme::Kind::Regular, "Collapse all separators")).on_hover_text("Every separator in the list, also the ones a filter hides.").clicked() {
             *act = Some(ModAct::FoldAll(true));
             ui.close();
         }
-        if ui.add_enabled(can.1, egui::Button::new("Expand all separators")).on_hover_text("Every separator in the list, also the ones a filter hides.").clicked() {
+        if ui.add_enabled(can.1, theme::button(theme::Kind::Regular, "Expand all separators")).on_hover_text("Every separator in the list, also the ones a filter hides.").clicked() {
             *act = Some(ModAct::FoldAll(false));
             ui.close();
         }
@@ -7481,10 +8242,10 @@ impl App {
         };
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.mod_rename_text).hint_text(&current).desired_width(ui.available_width() - 150.0));
-            if ui.button("Rename").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Rename")).clicked() {
                 self.rename_mod_at(index);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                 self.mod_rename = None;
             }
         });
@@ -7505,8 +8266,8 @@ impl App {
                 self.mod_rows[index].colour = Some(self.sep_colour_edit);
                 self.mods_dirty = true;
             }
-            default = ui.button("Default colour").on_hover_text("Back to the page's gold.").clicked();
-            if ui.button("Close").clicked() {
+            default = ui.add(theme::button(theme::Kind::Regular, "Default colour")).on_hover_text("Back to the page's gold.").clicked();
+            if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
                 self.sep_colour_for = None;
             }
         });
@@ -7528,18 +8289,18 @@ impl App {
             let many = self.mod_selected.len() > 1 && self.mod_selected.contains(&name);
             if many {
                 ui.label(RichText::new(format!("Move {} selected mods to {BIN}?", self.mod_selected.len())).small().color(theme::p().bad));
-                if ui.button("Move").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Move")).clicked() {
                     self.remove_selected_mods();
                 }
             } else {
                 let gone = self.mod_missing.contains(&name.to_ascii_lowercase());
                 let question = if gone { format!("Remove {name} from the list?") } else { format!("Move {name} to {BIN}?") };
                 ui.label(RichText::new(question).small().color(theme::p().bad));
-                if ui.button(if gone { "Remove" } else { "Move" }).clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, if gone { "Remove" } else { "Move" })).clicked() {
                     self.recycle_mod_at(index);
                 }
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                 self.mod_recycle = None;
             }
         });
@@ -7731,28 +8492,28 @@ impl App {
 
     fn plugin_row_menu(ui: &mut egui::Ui, name: &str, on: bool, base: bool, index: usize, has_origin: bool, act: &mut Option<PluginAct>) {
         let _ = on;
-        if ui.add_enabled(!base, egui::Button::new("Enable selected")).clicked() {
+        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Enable selected")).clicked() {
             *act = Some(PluginAct::Selected(true));
             ui.close();
         }
-        if ui.add_enabled(!base, egui::Button::new("Disable selected")).clicked() {
+        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Disable selected")).clicked() {
             *act = Some(PluginAct::Selected(false));
             ui.close();
         }
-        if ui.add_enabled(!base, egui::Button::new("Enable all")).on_hover_text("Turns on every plugin except FalloutNV.esm.").clicked() {
+        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Enable all")).on_hover_text("Turns on every plugin except FalloutNV.esm.").clicked() {
             *act = Some(PluginAct::All(true));
             ui.close();
         }
-        if ui.add_enabled(!base, egui::Button::new("Disable all")).on_hover_text("Turns off every plugin except FalloutNV.esm.").clicked() {
+        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Disable all")).on_hover_text("Turns off every plugin except FalloutNV.esm.").clicked() {
             *act = Some(PluginAct::All(false));
             ui.close();
         }
-        if ui.add_enabled(has_origin, egui::Button::new("Open Origin in Explorer")).on_hover_text("Opens the folder the Origin column names.").clicked() {
+        if ui.add_enabled(has_origin, theme::button(theme::Kind::Regular, "Open Origin in Explorer")).on_hover_text("Opens the folder the Origin column names.").clicked() {
             *act = Some(PluginAct::Show(index));
             ui.close();
         }
         ui.separator();
-        if ui.button("Copy name").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Copy name")).clicked() {
             ui.ctx().copy_text(name.to_string());
             *act = Some(PluginAct::Copy(name.to_string()));
             ui.close();
@@ -7760,19 +8521,19 @@ impl App {
     }
 
     fn profile_menu(ui: &mut egui::Ui, owned: bool, act: &mut Option<ProfileAct>) {
-        if ui.button("Open folder").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Open folder")).clicked() {
             *act = Some(ProfileAct::Open);
             ui.close();
         }
-        if ui.add_enabled(owned, egui::Button::new("Duplicate")).on_hover_text("Copies the four list files. A dropped folder is left as it was.").clicked() {
+        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Duplicate")).on_hover_text("Copies the four list files. A dropped folder is left as it was.").clicked() {
             *act = Some(ProfileAct::Duplicate);
             ui.close();
         }
-        if ui.add_enabled(owned, egui::Button::new("Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
+        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
             *act = Some(ProfileAct::Rename);
             ui.close();
         }
-        if ui.add_enabled(owned, egui::Button::new("Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
+        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
             *act = Some(ProfileAct::DeleteAsk);
             ui.close();
         }
@@ -7932,17 +8693,17 @@ impl App {
                 if name_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.ask_new_profile();
                 }
-                if ui.button("Add profile").on_hover_text("Saves this mod list and load order under that name, in the profiles folder next to mods. Nothing is copied into Data.").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Add profile")).on_hover_text("Saves this mod list and load order under that name, in the profiles folder next to mods. Nothing is copied into Data.").clicked() {
                     self.ask_new_profile();
                 }
             });
             if let Some(name) = self.profile_replace.clone() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{name} already has a mod list.")).small().color(theme::p().bad));
-                    if ui.button("Replace").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Replace")).clicked() {
                         self.write_profile_named(&name);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         self.profile_replace = None;
                     }
                 });
@@ -7954,7 +8715,7 @@ impl App {
             }
             let mut load = false;
             for (name, owned) in &rows {
-                let resp = ui.selectable_label(self.profile_pick.as_deref() == Some(name.as_str()), name);
+                let resp = ui.add(theme::selectable(theme::Kind::Regular,self.profile_pick.as_deref() == Some(name.as_str()), name));
                 if resp.clicked() {
                     self.profile_pick = Some(name.clone());
                     self.profile_name = name.clone();
@@ -7973,19 +8734,19 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 let picked = self.profile_pick.is_some();
-                if ui.add_enabled(picked, egui::Button::new("Load")).on_hover_text("Puts that profile's mod list and load order on the page. Files stay in the mods folder.").clicked() {
+                if ui.add_enabled(picked, theme::button(theme::Kind::Regular, "Load")).on_hover_text("Puts that profile's mod list and load order on the page. Files stay in the mods folder.").clicked() {
                     load = true;
                 }
-                if ui.add_enabled(picked, egui::Button::new("Open folder")).clicked() {
+                if ui.add_enabled(picked, theme::button(theme::Kind::Regular, "Open folder")).clicked() {
                     act = Some(ProfileAct::Open);
                 }
-                if ui.add_enabled(pick_owned, egui::Button::new("Duplicate")).on_hover_text("Copies the four list files. A dropped folder is left as it was.").clicked() {
+                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Duplicate")).on_hover_text("Copies the four list files. A dropped folder is left as it was.").clicked() {
                     act = Some(ProfileAct::Duplicate);
                 }
-                if ui.add_enabled(pick_owned, egui::Button::new("Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
+                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
                     act = Some(ProfileAct::Rename);
                 }
-                if ui.add_enabled(pick_owned, egui::Button::new("Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
+                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
                     act = Some(ProfileAct::DeleteAsk);
                 }
             });
@@ -8002,10 +8763,10 @@ impl App {
                 let name = self.profile_pick.clone().unwrap_or_default();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Delete profile {name}?")).small().color(theme::p().bad));
-                    if ui.button("Delete").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Delete")).clicked() {
                         self.delete_picked_profile();
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         self.profile_delete_ask = false;
                     }
                 });
@@ -8513,10 +9274,10 @@ impl App {
             ui.label(RichText::new(line).small().color(theme::p().weak));
         }
         ui.horizontal(|ui| {
-            if ui.button("Install anyway").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Install anyway")).clicked() {
                 self.confirm_held();
             }
-            if ui.button("Cancel install").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Cancel install")).clicked() {
                 self.clear_held();
                 self.message = Some(("Install cancelled. Nothing was copied.".into(), false));
             }
@@ -8542,11 +9303,11 @@ impl App {
         ui.label(RichText::new("Which folder holds the plugin or the meshes?").small().color(theme::p().weak));
         ui.horizontal_wrapped(|ui| {
             for (i, label) in labels.iter().enumerate() {
-                if ui.button(label).clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, label)).clicked() {
                     self.pick_root(i);
                 }
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                 self.cancel_root();
             }
         });
@@ -8557,10 +9318,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Note for {name}")).small().color(theme::p().weak));
             ui.add(egui::TextEdit::singleline(&mut self.mod_note).desired_width((ui.available_width() - 140.0).max(80.0)));
-            if ui.button("Save note").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Save note")).clicked() {
                 self.save_mod_note();
             }
-            if ui.button("Close").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
                 self.mod_note_for = None;
             }
         });
@@ -8730,10 +9491,10 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Tags for {name}")).small().color(theme::p().weak));
             ui.add(egui::TextEdit::singleline(&mut self.tags_edit).hint_text("tag, tag").desired_width((ui.available_width() - 220.0).max(80.0)));
-            if ui.button("Save tags").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Save tags")).clicked() {
                 self.save_mod_tags();
             }
-            if ui.button("Close").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
                 self.tags_for = None;
             }
         });
@@ -8746,7 +9507,7 @@ impl App {
                 if fnv_install::mod_tags::split_tags(&self.tags_edit).iter().any(|t| t.eq_ignore_ascii_case(tag)) {
                     continue;
                 }
-                if ui.add(egui::Button::new(RichText::new(tag).small().color(theme::p().weak)).frame(false)).on_hover_text("This mod's files suggest the tag. Click to add it.").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, RichText::new(tag).small().color(theme::p().weak)).frame(false)).on_hover_text("This mod's files suggest the tag. Click to add it.").clicked() {
                     let mut tags = fnv_install::mod_tags::split_tags(&self.tags_edit);
                     tags.push(tag.to_string());
                     self.tags_edit = tags.join(", ");
@@ -8827,7 +9588,7 @@ impl App {
         egui::ScrollArea::both().id_salt("save-rows").auto_shrink([false, false]).show(ui, |ui| {
             for (i, save) in self.saves.iter().enumerate() {
                 let on = current.as_ref().is_some_and(|p| p == &save.path);
-                if ui.selectable_label(on, format!("{} · {}", save.name, save.detail)).clicked() {
+                if ui.add(theme::selectable(theme::Kind::Regular,on, format!("{} · {}", save.name, save.detail))).clicked() {
                     pick = Some(i);
                 }
             }
@@ -9252,16 +10013,16 @@ impl App {
             egui::ComboBox::from_id_salt("plugin-backup-which").selected_text(shown).show_ui(ui, |ui| {
                 for path in &files {
                     let label = backup_label(path);
-                    if ui.selectable_label(self.backup_pick.as_deref() == Some(label.as_str()), &label).clicked() {
+                    if ui.add(theme::selectable(theme::Kind::Regular,self.backup_pick.as_deref() == Some(label.as_str()), &label)).clicked() {
                         self.backup_pick = Some(label);
                     }
                 }
             });
-            if ui.add_enabled(self.backup_pick.is_some(), egui::Button::new("Load backup")).on_hover_text("Writes a profile from this backup. Nothing is linked into Data.").clicked() {
+            if ui.add_enabled(self.backup_pick.is_some(), theme::button(theme::Kind::Regular, "Load backup")).on_hover_text("Writes a profile from this backup. Nothing is linked into Data.").clicked() {
                 self.load_dated_backup();
             }
             let can_backup = self.mods.is_some() || !self.mod_rows.is_empty();
-            if ui.add_enabled(can_backup, egui::Button::new("Save backup")).on_hover_text("Keeps a dated copy of the mod list and the load order.").clicked() {
+            if ui.add_enabled(can_backup, theme::button(theme::Kind::Regular, "Save backup")).on_hover_text("Keeps a dated copy of the mod list and the load order.").clicked() {
                 self.save_dated_backup();
             }
         });
@@ -9312,10 +10073,10 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("Play anyway").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Play anyway")).clicked() {
                         answer = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         answer = Some(false);
                     }
                 });
@@ -9350,10 +10111,10 @@ impl App {
                 ui.label(format!("Keep at most {n} backups?"));
                 ui.label(RichText::new(format!("Delete the {extra} oldest backups? A backup is a copy of the mod list and the load order. The mods in the mods folder stay.")).small().color(theme::p().weak));
                 ui.horizontal(|ui| {
-                    if ui.button("Delete oldest").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Delete oldest")).clicked() {
                         answer = Some(true);
                     }
-                    if ui.button("Don't delete").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Don't delete")).clicked() {
                         answer = Some(false);
                     }
                 });
@@ -9414,7 +10175,7 @@ impl App {
                 if ui.add(gold_button("OK", true)).clicked() {
                     done = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                     done = Some(false);
                 }
             });
@@ -9559,8 +10320,17 @@ impl App {
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
+        // A first setup looks for the modlist by itself, once.
+        if !self.first_look && !self.folder_known() && self.mo2_scan.is_none() && self.mo2_found.is_none() && self.shot.is_none() {
+            self.first_look = true;
+            self.find_modlists();
+        }
         ui.heading(theme::heading_text("Game folder"));
-        ui.label(RichText::new("Your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(theme::p().weak));
+        ui.label(RichText::new("NUCLEAR SUNSET AND OTHER MODLISTS").small().strong().color(theme::p().gold_text));
+        self.mo2_card(ui);
+        ui.add_space(12.0);
+        ui.label(RichText::new("WITHOUT A MODLIST").small().strong().color(theme::p().gold_text));
+        ui.label(RichText::new("Only for the game without Nuclear Sunset: your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(theme::p().weak));
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -9568,7 +10338,7 @@ impl App {
                 // Browse… and Save everywhere; Find game folder off Windows too.
                 let reserve = if cfg!(windows) { 190.0 } else { 450.0 };
                 ui.add(egui::TextEdit::singleline(&mut self.game_edit).desired_width(ui.available_width() - reserve));
-                if ui.button("Browse…").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Browse…")).clicked() {
                     if cfg!(windows) {
                         if let Some(d) = pick_folder("Your Fallout: New Vegas folder") {
                             self.game_edit = d.display().to_string();
@@ -9577,7 +10347,7 @@ impl App {
                         self.ask_path(PathBox::new("Your Fallout: New Vegas folder", PathKind::Folder, PathFor::GameFolder).with_text(&self.game_edit));
                     }
                 }
-                if !cfg!(windows) && ui.button("Find game folder").clicked() {
+                if !cfg!(windows) && ui.add(theme::button(theme::Kind::Regular, "Find game folder")).clicked() {
                     match Self::game_folders().as_slice() {
                         [] => self.message = Some(("No Fallout: New Vegas folder in Steam, GOG, or Epic.".into(), true)),
                         [one] => {
@@ -9596,7 +10366,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button(RichText::new("Save").strong()).clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, RichText::new("Save").strong())).clicked() {
                     self.save_game_folder();
                 }
             });
@@ -9616,16 +10386,22 @@ impl App {
                 }
                 Err(_) => {}
             }
+            let picked = PathBuf::from(self.game_edit.trim());
+            if let Some(words) = self.known_modlist().and_then(|c| launch::picked_folder_words(&picked, &c)) {
+                ui.label(RichText::new(words).color(theme::p().bad));
+                self.offer_modlist(ui);
+            }
         });
+        ui.label(RichText::new("Forever Sunset is not made by the Nuclear Sunset team. Please ask us for help with it, not them.").small().color(theme::p().weak));
         ui.add_space(12.0);
         ui.label(RichText::new("PROGRAM").small().strong().color(theme::p().gold_text));
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             match &self.exe {
                 Some(p) => ui.label(format!("Starts {}", p.display())),
-                None => ui.label(RichText::new(format!("{} was not found beside the launcher.", launch::GAME_EXE)).color(theme::p().bad)),
+                None => ui.label(RichText::new(format!("{} was not found with the launcher.", launch::GAME_EXE)).color(theme::p().bad)),
             };
-            if ui.button("Choose the game program…").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Choose the game program…")).clicked() {
                 if cfg!(windows) {
                     if let Some(f) = pick_file("nvforever") {
                         self.set_launcher_key("Exe", &f.display().to_string());
@@ -9649,13 +10425,27 @@ impl App {
                     nightly_badge(ui, 12.0);
                 }
             });
-            self.channel_row(ui);
+            // Nuclear Sunset fork: upstream's nightlies are not this fork's builds, so the
+            // Stable / Nightly switch is not offered (`fork.rs`).
+            if crate::fork::NIGHTLIES {
+                self.channel_row(ui);
+            }
             let install = install_dir(self.game().as_ref());
+            #[cfg(windows)]
+            if let Ok(dir) = &install {
+                let b = ui.add(theme::button(theme::Kind::Regular, "Add to Start menu and desktop"));
+                if b.on_hover_text("Puts a Forever Sunset shortcut on your desktop and one in your Start menu. Delete them like any other shortcut.").clicked() {
+                    self.message = Some(match crate::shortcuts::add(&update::launcher_program(dir)) {
+                        Ok(()) => (format!("{} is on your desktop and in your Start menu.", crate::fork::NAME), false),
+                        Err(e) => (format!("The shortcuts could not be made: {e}"), true),
+                    });
+                }
+            }
             let kept = install.as_ref().ok().and_then(|d| update::previous_version(d));
             match (&install, kept) {
                 (Ok(dir), Some((v, _))) => {
                     let busy = !matches!(self.upd, Upd::Idle | Upd::Failed(_));
-                    let b = ui.add_enabled(!busy, egui::Button::new(format!("Roll back to {}", shown_version(&v))));
+                    let b = ui.add_enabled(!busy, theme::button(theme::Kind::Regular, format!("Roll back to {}", shown_version(&v))));
                     if b.on_hover_text("Put the version the last update replaced back (this one is kept in its place). Saves, settings and mods are not touched.").clicked() {
                         self.roll_back(dir.clone(), ui.ctx());
                     }
@@ -9669,7 +10459,7 @@ impl App {
             }
             if Channel::this() == Channel::Nightly && install.is_ok() {
                 let busy = !matches!(self.upd, Upd::Idle | Upd::Failed(_));
-                let b = ui.add_enabled(!busy, egui::Button::new("Choose a nightly…"));
+                let b = ui.add_enabled(!busy, theme::button(theme::Kind::Regular, "Choose a nightly…"));
                 if b.on_hover_text("Any nightly still published (the newest 7): download it and run it in place of this one.").clicked() {
                     self.open_pick();
                 }
@@ -9683,7 +10473,7 @@ impl App {
         if let Some(h) = self.home.clone() {
             ui.horizontal_wrapped(|ui| {
                 for (name, dir) in [("Saves", h.saves()), ("Logs", h.logs()), ("Screenshots", h.screenshots()), ("Settings", h.root.clone())] {
-                    if ui.button(name).clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, name)).clicked() {
                         let _ = std::fs::create_dir_all(&dir);
                         launch::open_folder(&dir);
                     }
@@ -9714,11 +10504,11 @@ impl App {
             }
             let env = choice.source == fnv_install::home_location::HomeSource::Env;
             ui.horizontal(|ui| {
-                if ui.add_enabled(!env && !busy, egui::Button::new("Change…")).clicked() {
+                if ui.add_enabled(!env && !busy, theme::button(theme::Kind::Regular, "Change…")).clicked() {
                     act = Some(HomeAct::Change);
                 }
                 let reset = choice.source == fnv_install::home_location::HomeSource::Chosen || choice.missing.is_some();
-                if ui.add_enabled(!env && !busy && reset, egui::Button::new("Reset to default")).clicked() {
+                if ui.add_enabled(!env && !busy && reset, theme::button(theme::Kind::Regular, "Reset to default")).clicked() {
                     act = Some(HomeAct::Reset);
                 }
             });
@@ -9734,10 +10524,10 @@ impl App {
                 ui.radio_value(&mut p.copy, true, "Copy my settings, load order, saves and mods there (files already there are kept; the old folder is left as it is)");
                 ui.radio_value(&mut p.copy, false, "Start empty there");
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new(RichText::new("Move").strong())).clicked() {
+                    if ui.add_enabled(!busy, theme::button(theme::Kind::Regular, RichText::new("Move").strong())).clicked() {
                         act = Some(HomeAct::Move);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         act = Some(HomeAct::Cancel);
                     }
                 });
@@ -9892,7 +10682,7 @@ impl App {
             ui.label(RichText::new(format!("Switching builds: {e}")).small().color(theme::p().weak));
         }
         if this == Channel::Stable && nightly_installed {
-            let b = ui.add_enabled(!busy, egui::Button::new("Remove Nightly"));
+            let b = ui.add_enabled(!busy, theme::button(theme::Kind::Regular, "Remove Nightly"));
             if b.on_hover_text("Delete the nightly build and its cache. Its saves stay in saves\\Nightly.").clicked() {
                 self.remove_nightly_ask = true;
             }
@@ -9981,7 +10771,7 @@ impl App {
                                 self.upd_new_nightly = true;
                                 self.start_update(ui.ctx());
                             }
-                            if ui.button("Cancel").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                                 self.switch_open = false;
                             }
                         });
@@ -9994,7 +10784,7 @@ impl App {
                             egui::ProgressBar::new(0.0).animate(true).text(phase.words())
                         };
                         ui.add(bar);
-                        if phase == Phase::Downloading && ui.button("Cancel").clicked() {
+                        if phase == Phase::Downloading && ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                             self.upd_cancel.store(true, Ordering::Relaxed);
                         }
                     }
@@ -10006,7 +10796,7 @@ impl App {
                     }
                     Upd::Failed(e) => {
                         ui.label(RichText::new(format!("The nightly was not installed: {e}")).color(theme::p().bad));
-                        if ui.button("Close").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
                             self.switch_open = false;
                         }
                     }
@@ -10046,7 +10836,7 @@ impl App {
                     if ui.add(gold_button("Remove", true)).clicked() {
                         answer = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         answer = Some(false);
                     }
                 });
@@ -10120,10 +10910,10 @@ impl App {
                                 if l.version == version() {
                                     ui.label(RichText::new("Running now").small().color(theme::p().good));
                                 } else if kept.as_deref() == Some(l.version.as_str()) {
-                                    if ui.button("Roll back").on_hover_text("Kept on this computer: no download.").clicked() {
+                                    if ui.add(theme::button(theme::Kind::Regular, "Roll back")).on_hover_text("Kept on this computer: no download.").clicked() {
                                         back = true;
                                     }
-                                } else if ui.button("Install").clicked() {
+                                } else if ui.add(theme::button(theme::Kind::Regular, "Install")).clicked() {
                                     chosen = Some(l.clone());
                                 }
                                 ui.end_row();
@@ -10132,7 +10922,7 @@ impl App {
                     }
                 }
                 ui.add_space(12.0);
-                if ui.button("Close").clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
                     open = false;
                 }
             });
@@ -10344,7 +11134,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("NVForever {}", shown_version(&l.version))).size(22.0).strong().color(theme::p().accent_text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("×").size(24.0).color(theme::p().weak)).frame(false)).on_hover_text("Close").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, RichText::new("×").size(24.0).color(theme::p().weak)).frame(false)).on_hover_text("Close").clicked() {
                             open = false;
                         }
                     });
@@ -10376,13 +11166,13 @@ impl App {
                         ui.label(RichText::new(note).small().color(theme::p().weak));
                         ui.horizontal(|ui| {
                             let go = if picked { "Install it" } else { "Update now" };
-                            if install.is_ok() && (ui.button(RichText::new(go).strong()).clicked() || (!picked && std::mem::take(&mut self.upd_auto))) {
+                            if install.is_ok() && (ui.add(theme::button(theme::Kind::Regular, RichText::new(go).strong())).clicked() || (!picked && std::mem::take(&mut self.upd_auto))) {
                                 self.start_update(ui.ctx());
                             }
-                            if ui.button("Later").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Later")).clicked() {
                                 self.upd_open = false;
                             }
-                            if ui.button("Release page").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Release page")).clicked() {
                                 launch::open_url(&l.url);
                             }
                         });
@@ -10395,7 +11185,7 @@ impl App {
                             egui::ProgressBar::new(0.0).animate(true).text(phase.words())
                         };
                         ui.add(bar);
-                        if phase == Phase::Downloading && ui.button("Cancel").clicked() {
+                        if phase == Phase::Downloading && ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                             self.upd_cancel.store(true, Ordering::Relaxed);
                         }
                     }
@@ -10413,10 +11203,10 @@ impl App {
                         ui.label(RichText::new(format!("The update did not go in: {e}")).color(theme::p().bad));
                         ui.label(RichText::new("Try again, or download it from the release page.").small().color(theme::p().weak));
                         ui.horizontal(|ui| {
-                            if install.is_ok() && ui.button("Try again").clicked() {
+                            if install.is_ok() && ui.add(theme::button(theme::Kind::Regular, "Try again")).clicked() {
                                 self.start_update(ui.ctx());
                             }
-                            if ui.button("Release page").clicked() {
+                            if ui.add(theme::button(theme::Kind::Regular, "Release page")).clicked() {
                                 launch::open_url(&l.url);
                             }
                         });
@@ -10589,6 +11379,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_list_row_with_more_after_its_choice_keeps_it() {
+        let c = |n: &str| menu::Choice { name: n.into(), label: n.into() };
+        let hdr = vec![c("Off"), c("On")];
+        assert_eq!(list_choice(&hdr, "On;peak=600;paper=80").map(|c| c.name.as_str()), Some("On"));
+        assert_eq!(list_choice(&hdr, "off").map(|c| c.name.as_str()), Some("Off"));
+        assert!(list_choice(&hdr, "Maybe").is_none());
+        assert!(menu_fits(&menu::Kind::List { choices: hdr }, "On;peak=600;paper=80"));
+        assert_eq!(with_list_choice("On;peak=600;paper=80", "Off"), "Off;peak=600;paper=80");
+        assert_eq!(with_list_choice("Quality", "Balanced"), "Balanced");
+    }
+
+    #[test]
+    fn the_ini_is_read_again_only_when_it_changed_and_is_whole() {
+        assert!(!changed_elsewhere("[Launcher]\nNews=1\n", "[Launcher]\nNews=1\n"));
+        assert!(changed_elsewhere("[Launcher]\nNews=1\n", "[Launcher]\nNews=0\n"));
+        assert!(changed_elsewhere("", "[Launcher]\nNews=0\n"), "written for the first time");
+        assert!(!changed_elsewhere("[Launcher]\nNews=1\n", ""), "being written");
+    }
+
+    #[test]
     fn a_listed_mod_without_a_folder_keeps_its_row_and_a_new_folder_starts_off() {
         let root = std::env::temp_dir().join(format!("nvf-missing-rows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -10739,6 +11549,23 @@ mod tests {
         assert!(!auto_update(Some("later"), true, args(&[])));
         assert!(!auto_update(Some("now"), true, args(&["--updated"])), "the started launcher does not update again");
         assert!(!auto_update(Some("now"), true, args(&["--rolled-back"])));
+    }
+
+    #[test]
+    fn the_pad_is_looked_at_again_after_every_redraw() {
+        let ctx = egui::Context::default();
+        for pass in 0..6 {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                look_again(ui.ctx(), Some(Duration::from_millis(30)));
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+                if pass == 0 {
+                    ui.ctx().request_repaint();
+                }
+            });
+            let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            out.drop_without_applying_deltas();
+            assert!(delay <= Duration::from_millis(30), "pass {pass}: {delay:?}");
+        }
     }
 
     #[test]
@@ -11137,10 +11964,10 @@ mod tests {
             assert!(!rule_holds(&rule("glow", &[]), Some(&menu::Kind::Switch), off, off), "{off}");
         }
         // The shared rules of #3009's rows under Physical lighting (built in, by the value): the
-        // lamp shadows and the bounce light outdoors greyed, the look not (it sets the bounce's
+        // bounce light outdoors greyed, the lamp shadows and the look not (it sets the bounce's
         // gain there).
         let live_under_physical = |key: &str| nvf_settings_layout::needs(key).into_iter().filter(|r| r.parent == "physical-pbr").all(|r| rule_holds(&menu::Rule::of(r, |w| w.to_string()), None, "1", "1"));
-        assert!(!live_under_physical("rt-lamp-shadows"), "greyed under Physical lighting");
+        assert!(live_under_physical("rt-lamp-shadows"), "live under Physical lighting");
         assert!(!live_under_physical("rt-bounce-light-outdoors"), "greyed under Physical lighting");
         let live_without_physical = |key: &str| nvf_settings_layout::needs(key).into_iter().filter(|r| r.parent == "physical-pbr").all(|r| rule_holds(&menu::Rule::of(r, |w| w.to_string()), None, "0", "0"));
         assert!(live_without_physical("rt-lamp-shadows") && live_without_physical("rt-bounce-light-outdoors"), "live with Physical lighting off");
@@ -11196,6 +12023,49 @@ mod tests {
         assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_))));
         // The test never draws, so the font atlas is unused. egui panics if it is dropped dirty.
         out.textures_delta.clear();
+    }
+
+    /// The plate over a theme's button picture is only as solid as the button's label needs, so
+    /// both lines of a big button have to read on it, not only the first (#7134).
+    #[test]
+    fn both_lines_of_a_big_button_read_over_a_picture() {
+        use crate::button_look::{self as look, Look, Pic};
+        let range = crate::theme_picture::Range { lo: [0; 3], hi: [255; 3], alpha_lo: 255, alpha_hi: 255 };
+        let dressed = Look { normal: Pic { id: egui::TextureId::Managed(7), range }, hover: None, pressed: None };
+        for t in theme::THEMES {
+            theme::set_palette(t.palette);
+            for primary in [true, false] {
+                look::set([Some(dressed); 3]);
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 200.0))),
+                    ..Default::default()
+                };
+                let mut out = egui::Context::default().run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| big_button(ui, "Play", "new game", primary, 58.0));
+                });
+                look::set([None; 3]);
+                out.textures_delta.clear();
+                let (plate, ink) = if primary { (t.palette.gold, t.palette.on_gold) } else { (t.palette.button, t.palette.text) };
+                let (dark, light) = look::shown_bounds(range, None);
+                let alpha = look::plate_alpha(dark, light, plate, ink);
+                let lines: Vec<Color32> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(line) => Some(line.galley.job.sections[0].format.color),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(lines.len(), 2, "{}: a big button has two lines", t.id);
+                for (n, line) in lines.into_iter().enumerate() {
+                    for back in [dark, light] {
+                        let under = crate::readable::over(back, plate, alpha);
+                        let ratio = theme::contrast(under.blend(line), under);
+                        assert!(ratio >= look::TEXT_RATIO, "{} primary {primary} line {}: {ratio} over {under:?}", t.id, n + 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1565,7 +1565,7 @@ impl Plugin for ConsolePlugin {
                 .after(bevy::input::InputSystems)
                 .after(crate::pad::PlatformInputSystems::Remember)
                 .before(crate::script_input::ScriptInputSet))
-            .add_systems(Update, (feed_observe_job, toggle, typing, search_ready, replies, script_lines, panel_pointer, click, draw, outline).chain().in_set(PlaySet::Ui).in_set(ConsoleSet))
+            .add_systems(Update, (feed_observe_job, toggle, typing, search_ready, replies, script_lines, hunt_lines, panel_pointer, click, draw, outline).chain().in_set(PlaySet::Ui).in_set(ConsoleSet))
             .add_systems(OnExit(PlayState::Menu), close_on_exit);
     }
 }
@@ -1804,6 +1804,19 @@ fn script_lines(mut c: ResMut<Console>, mut script: Option<ResMut<crate::script:
     }
 }
 
+/// The bug hunter's lines (`crate::bug_hunt`).
+fn hunt_lines(mut c: ResMut<Console>, hunt: Option<ResMut<crate::bug_hunt::BugHunt>>, room: Option<ResMut<crate::test_room::TestRoom>>) {
+    for line in hunt.map(|mut h| std::mem::take(&mut h.out)).unwrap_or_default() {
+        c.print(line);
+    }
+    // The test room's lines too (`crate::test_room`).
+    if let Some(mut room) = room {
+        for line in std::mem::take(&mut room.out) {
+            c.print(line);
+        }
+    }
+}
+
 fn close_on_exit(
     mut c: ResMut<Console>,
     mut commands: Commands,
@@ -1849,7 +1862,7 @@ fn typing(
     (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::poker::OpenPoker>, Option<Res<crate::Location>>),
     (mut saves, mut loads, save_cfg, mut save_log): (MessageWriter<crate::save::SaveRequest>, MessageWriter<crate::save::LoadRequest>, Res<crate::save::SaveConfig>, ResMut<crate::save::SaveLog>),
     (pipboy, data, player): (Option<Res<crate::pipboy::data::DataState>>, Option<Res<nvf_assets::GameData>>, Option<Res<crate::player::Player>>),
-    (mut view, mut editor, mut phys): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, Option<ResMut<PhysState>>),
+    (mut view, mut editor, mut phys, mut hunt, mut room): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, Option<ResMut<PhysState>>, Option<ResMut<crate::bug_hunt::BugHunt>>, Option<ResMut<crate::test_room::TestRoom>>),
 ) {
     let typed: Vec<_> = typed.read().collect();
     // Where the scripts this system runs reach the world (`crate::script::with_script_world`).
@@ -2053,7 +2066,7 @@ fn typing(
                     c.print("help <text>: records and functions whose name or Editor ID contains it (not case sensitive); \"two words\" for a phrase, several words must all match");
                     c.print("prid <ref>, coc <cell>, cow <world> <x> <y>, coe <x> <y>, tgm, cls, save <name>, load [name], saves, set <var> to <value>, editor (editor mode on/off), editor select|move|turn|place|delete|undo, editor save <Name.esp>, editor why [topic] (why the selected actor says what it says). Click something to select it; calls without a reference run on it.");
                     c.print("Quests and info: sq, sqt, movetoqt [n], sqs <quest>, sqv <quest>, sv, caqs, inv, getavinfo <av>, setgs <setting> <value>, cam, qqq, advlevel (level up), poker [casino] (a poker table)");
-                    c.print("Toggles: tcl (collision), tai (actors' AI), tdetect, tgm, tscr (scripts), tg (grass), ts (sky), tws (water), tt (trees), tlv (leaves), ToggleLODLand, ToggleNavmesh, tlik (head tracking), temo (emotions), tcg [radius] (collision shapes)");
+                    c.print("Toggles: tcl (collision), tai (actors' AI), tdetect, tgm, tscr (scripts), tg (grass), ts (sky), tws (water), tt (trees), tlv (leaves), ToggleLODLand, ToggleNavmesh, tlik (head tracking), temo (emotions), tcg [radius] (collision shapes), bughunt [radius|notes|show|off] (collision and clipping report), bughunt ui [seconds] (HUD texts drawn over each other or off the screen)");
                     c.print("bat <file> (console lines from a text file), rbat [file] (record lines for bat), scof [file] (write the console to a file), slpm [1-5] (a practice lock), [ref.]mfg expression|phoneme|modifier <id> <0-100>, mfg reset");
                     c.print("plm <x> <y> <z> [name] [0-9] (a marker seen through walls), clm (clear them), s1st (first-person model in third person), [ref.]setvel x|y|z <speed>, tst <global>, prc, tlv (tree leaves), ClearScreenBlood");
                 } else {
@@ -2163,6 +2176,25 @@ fn typing(
                     c.print(view.state());
                 }
                 Some(_) => c.print("tcg [radius]: the collision shapes within radius game units of the camera"),
+            },
+            // The bug hunter (`crate::bug_hunt`): collision and clipping problems round the
+            // player or the Bug Log's notes, to a report.
+            "bughunt" => match crate::bug_hunt::Ask::parse(rest) {
+                Ok(a) => {
+                    if let Some(hunt) = hunt.as_mut() {
+                        c.print("Hunting...");
+                        hunt.asked.push(a);
+                    }
+                }
+                Err(e) => c.print(format!("{e}; bughunt [radius] | notes [radius] | ui [seconds] | show | off")),
+            },
+            "testroom" => match crate::test_room::Ask::parse(rest) {
+                Ok(a) => {
+                    if let Some(room) = room.as_mut() {
+                        room.asked.push(a);
+                    }
+                }
+                Err(e) => c.print(format!("{e}; testroom [weapons|armor|aid|ammo|misc|books|keys|notes|mods|all] [page] | find <text> [page] | clear | shell <cell>")),
             },
             "click" => {
                 let xy: Vec<f32> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
@@ -2320,6 +2352,9 @@ fn replies(
         if let Some(id) = r.select {
             select(&mut c, id, &play.0, &sim, st.rt.as_mut());
         }
+        // Saves asked for before a load in the same batch: their files come later
+        // (`handoff::leave` waits for them).
+        let mut saving: Vec<std::path::PathBuf> = Vec::new();
         for q in r.requests {
             match q {
                 ConsoleRequest::Select(id) => select(&mut c, id.0, &play.0, &sim, st.rt.as_mut()),
@@ -2341,12 +2376,13 @@ fn replies(
                 }
                 ConsoleRequest::Save(name) => match fnv_save::check_manual_name(&name) {
                     Ok(n) => {
+                        saving.extend(save_cfg.path_of(n).ok());
                         saves.write(crate::save::SaveRequest { name: n.to_string(), kind: fnv_save::SaveKind::Manual });
                     }
                     Err(e) => c.print(e.to_string()),
                 },
                 ConsoleRequest::Load(name) => match save_cfg.path_of(if name.is_empty() { fnv_save::QUICK_NAME } else { &name }) {
-                    Ok(p) if p.exists() => {
+                    Ok(p) if p.exists() || saving.contains(&p) => {
                         c.print(format!("Loading {}", p.display()));
                         loads.write(crate::save::LoadRequest { path: p });
                     }

@@ -35,6 +35,9 @@ impl Phase {
 pub enum DisplaySync {
     Off,
     Vsync,
+    Strict,
+    Timed,
+    Newest,
     Variable,
 }
 
@@ -43,6 +46,9 @@ impl DisplaySync {
         match self {
             Self::Off => "off",
             Self::Vsync => "vsync",
+            Self::Strict => "strict",
+            Self::Timed => "timed",
+            Self::Newest => "newest",
             Self::Variable => "variable",
         }
     }

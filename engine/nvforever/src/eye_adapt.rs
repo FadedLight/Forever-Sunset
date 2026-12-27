@@ -16,6 +16,11 @@
 //! with the world lifted those views by several EV once our night sky was as dark as the
 //! original's; world.md §6 "Eye adaptation"].
 //!
+//! A picture that is nearly all sky is not brightened for the little world in it
+//! ([`lift_share`]): a windmill seen 60° up against the night sky, black in the original
+//! (levels 0, 0, 1), alone set the average and was lifted to (10, 27, 131) [hypothesis:
+//! the original's meter counts the sky in some way the mask does not; world.md §6].
+//!
 //! How fast the view adapts follows the image space's Eye Adapt Speed ([`adapt_speed`]),
 //! and an image space modifier that changes Target LUM (the poison stings' doubling, the
 //! Big MT's X-8 experiment) shifts the whole picture's exposure by that change
@@ -200,6 +205,16 @@ pub fn reference_ev(target_lum: f32) -> f32 {
 /// How many EV a picture of average log2 luminance `avg` is brightened.
 pub fn lift(avg: f32, target_lum: f32) -> f32 {
     (LIFT_SLOPE * (reference_ev(target_lum) - avg)).clamp(0.0, MAX_LIFT)
+}
+
+/// The share of the lift a picture keeps when `world` (0 to 1) of it is the world and the
+/// rest the sky dome: none up to a tenth, all of it from three tenths [engineering choice;
+/// the vendored `auto_exposure.wesl` `nvf_lift_share`, which works the world's share out of
+/// the mask's weights].
+#[cfg(test)]
+fn lift_share(world: f32) -> f32 {
+    let t = ((world - 0.1) / 0.2).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// How many EV a picture of average log2 luminance `avg` is exposed under physical PBR:
@@ -638,6 +653,25 @@ mod tests {
         // Explicit clear (inactive pass / camera despawn) drops all cached handles.
         cache.clear();
         assert!(cache.scope.is_none() && cache.slots.iter().all(Option::is_none));
+    }
+
+    /// A dark object alone against the night sky is not lifted; a view with ground in it is,
+    /// and the point the shader fades to has no lift under either curve.
+    #[test]
+    fn a_picture_that_is_nearly_all_sky_is_not_lifted() {
+        assert_eq!(lift_share(0.05), 0.0);
+        assert!((lift_share(0.2) - 0.5).abs() < 1e-6);
+        assert_eq!((lift_share(0.3), lift_share(1.0)), (1.0, 1.0));
+        for target in [1.0, 1.4, 4.2] {
+            assert_eq!(lift(-3.0, target), 0.0);
+            assert_eq!(physical_exposure(-3.0, target), 0.0);
+        }
+        let shader = include_str!("../../vendor/bevy_post_process/src/auto_exposure/auto_exposure.wesl");
+        assert!(shader.contains("smoothstep(0.1, 0.3, (mean_weight - 1.0) / 15.0)"));
+        assert!(shader.contains("let ordinary = -3.0;"));
+        // The mask's two weights as the shader reads them back from its 8 bits.
+        let read = |w: f32| ((w * 255.0).round() / 255.0 * 16.0) as u32;
+        assert_eq!((read(1.0), read(SKY_WEIGHT)), (16, 1));
     }
 
     #[test]

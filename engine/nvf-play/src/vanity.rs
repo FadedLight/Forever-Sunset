@@ -19,7 +19,7 @@
 //!   back to first person, after this camera and after Toggle POV held
 //!   ([`end_view`]).
 //!
-//! **The vanity camera on a key** (Gameplay › Camera › Vanity camera on a key, off by
+//! **The vanity camera on a key** (Camera › Third Person › Vanity camera on a key, off by
 //! default [owner 2026-12-07, #6536]), NVForever's own:
 //!
 //! - **Start**: in third person, a double tap of the Vanity Camera key (Z by default, the
@@ -106,7 +106,7 @@ pub struct KeyOrbit {
     pub swing: Vec2,
 }
 
-/// The Gameplay › Camera rows of the vanity camera on a key (module notes).
+/// The Camera › Third Person rows of the vanity camera on a key (module notes).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct VanityKey {
     /// `vanity-camera-key`: a double tap of the Vanity Camera key orbits the camera.
@@ -142,7 +142,7 @@ pub fn swing(delta: Vec2, vanity: Option<&Vanity>, stick: bool) -> Vec2 {
 
 /// What the Vanity Camera binding's Controls row says while its switch is off
 /// (`crate::stance::binding_greyed`).
-pub const KEY_OFF: &str = "Turn on Vanity Camera on a Key in Gameplay > Camera first.";
+pub const KEY_OFF: &str = "Turn on Vanity Camera on a Key in Camera > Third Person first.";
 
 /// Why the Vanity Camera binding is greyed now (its switch is off); `None`: it is not, or no
 /// switch is registered (a test app).

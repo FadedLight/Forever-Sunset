@@ -1077,8 +1077,8 @@ medium_air_compose.rs `pixel_mirror` over medium_air.rs's functions):
    sample's own share. *Follows from the fog.*
 6. **The blend** `t = t_d + (1 - t_d) g` between the world's rule (0) and the sky's (1), the same t
    in the correction and in its budget (below). **The far blend** t_d: 1 for cleared depth, else
-   `smoothstep(0.6 S, S, d)`, S sky.rs
-   `SKY_DEPTH_FROM` (157,500 units): 0 near, 1 for the sky, continuous in value and slope between,
+   `smoothstep(0.6 S, S, d)`, S medium_air.rs
+   `AIR_SKY_FROM` (157,500 units): 0 near, 1 for the sky, continuous in value and slope between,
    so far terrain (which lies beyond S too) reaches the sky's form with no step on a hillside
    [design]. The sky dome's samples have depth beyond S, so they
    reach t = 1 by their distance, as far terrain does; only cleared depth takes t = 1 as such.
@@ -1113,7 +1113,7 @@ medium_air_compose.rs `pixel_mirror` over medium_air.rs's functions):
    dome only within the fog colour's budget (with `C' = 0` not at all), while cleared sky would
    take the full modulation. The dome cannot be told from far terrain by depth: its mesh is the
    weather's own `atmosphere.nif` scaled to `DOME_RADIUS` (sky.rs), so its distance varies with
-   the direction and with the data, and distant terrain reaches beyond `SKY_DEPTH_FROM` [design; known limits].
+   the direction and with the data, and distant terrain reaches beyond `AIR_SKY_FROM` [design; known limits].
    *SKY and SKYPHASE are artistic weights; the budget, the floors and the display space follow
    from the fog.*
 8. **The bright hold**: a gain (`corr_t` above 0) on a pixel that is already bright pushed a lit
@@ -1177,7 +1177,7 @@ weather and the size were not kept].
 
 An engineering choice of the enhanced look, never a parity claim (solid_cores.rs,
 nif_spawn.rs `solid_core_rules`, `solid_core`). One class is drawn with the light off too, for
-another reason (#4290): a shape whose texture is nearly all solid and that has no environment map
+another reason (#4290): a shape whose texture is three quarters solid or more and that has no environment map
 ("Always drawn" below; docs/spec-notes/nif.md, "Solid shapes that blend").
 
 **Why.** The composite tells each pixel's distance from the depth prepass, which holds no blended
@@ -1212,14 +1212,24 @@ look; the cause read from the code and the texture's numbers, not checked in a r
 texel in the core is 225: the glass is out, the tank's border texels (226 to 244) are in [engineering
 choice]. Glass of 0.88 and above in a mostly solid texture would still hide what is inside it.
 
-**Always drawn** (#4290). Where nine tenths of all the texels of the texture's top level are at 250 of 255 or
-above (`SolidTexels::Whole`; the tank's 96 %) and the shape has no environment map, the core is
+**Always drawn** (#4290, #8960). Where three quarters or more of all the texels of the texture's top level are at 250 of 255 or
+above (`SolidTexels::Surface` from three quarters, `SolidTexels::Whole` from nine tenths, the water tank's 96 %;
+`SolidTexels::core_at_all_times`) and the shape has no environment map, the core is
 drawn whether or not the light is, indoors and at night too, and is not hidden when the gate closes. What it
 fixes is the shape's own order: without depth its triangles paint in their stored order. The rest of this section holds for it.
 A cut-out edge is the core's hard one behind the blend's soft one. Of 33 models placed alone and turned four ways, old build against new, the
 Gomorrah lanterns (`spherelight.nif`, `moroccanlanternorange.nif`) and the antique Mr Handy's saws changed most, and each towards the original captured beside them:
 the lattice's dots apart, no far rim through the front, the saws' hubs shown [observed, by eye, 2026-11-25; the light and the ground differ]
 [design; a texture whose alpha cannot be read here (BC7) is not of it].
+The line was nine tenths until #8960. The Marigold Station mutagen tank (`ms04mutagentank01.nif`, one shape for box,
+frame, inner panels and glass tubes; flags 4333, threshold 0, ZBuffer_Write, no environment map) draws from an atlas with
+a glass pane, `MS04Mutagen01.dds`, 87.9 % solid: indoors it had no core, and from the north its far faces and inner panels
+painted over its front like milky glass, from the east it looked solid [observed: player report on 0.10.0]. At three quarters
+its core is drawn there too at the 0.88 cut; the pane (alpha 139 to 224 but for 2,067 texels between 225 and 249
+[observed: Fallout 3's own `MS04Mutagen01.dds`, its DXT5 alpha counted, 2026-12-24]) stays the blend's. The lamp post of
+#9783 above (86.9 % solid) is of this class too: its core is drawn by day and indoors as well, its globe (0.851) left out. A texture with a see-through part of more than a quarter keeps its core for the light alone. Only `Whole` makes an
+environment-mapped shape write depth in the main pass (`blend_writes_depth`, #6174): that draw has no cut at 0.88, so
+a pane's depth would hide what is behind it. Observer check 8960-mutagen-tank-from-every-side asks the original.
 
 **The colour is close, not the same.** Where the texture's alpha is between 0.88 and 1 the
 blend let up to 12 % of the background through; that part is now the core's colour (the first cut, 0.98,
@@ -1598,6 +1608,16 @@ wind direction that is not leaves the dust the velocity it had.
 (docs/spec-notes/world.md §6): the weather's Rainy flag cuts the dust there; those activators'
 drops are not counted. A fade redirected away from a wet weather that has no model may lower the
 amount within a second with no rain to see.
+
+## Dust in lamplight (Nuclear Sunset fork)
+
+With Volumetric light and Physical lighting on, a lamp's glow in the air is weighted by drifting
+clumps of dust (`ground_dust.wesl` `lamp_dust`), about 170 and 75 units across, instead of being an
+even ball of light [design: Light 2026-12-27, volumetric fog looked over once more]. Its mean is
+about 1, so a lamp glows as strongly as before; it fades out between 900 and 2,600 units, where a
+grid cell holds many clumps. Outdoors the clumps go with the trees' wind, indoors with a slow
+draught. Not looked at in the game yet. Still missing: a lamp's glow has no shadows, so a lamp
+close behind a thin wall also lights the air on this side.
 
 ## Ground dust: the shared density (#7083)
 

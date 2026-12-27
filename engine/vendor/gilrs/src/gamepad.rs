@@ -178,32 +178,50 @@ impl Gilrs {
     ) -> Option<Event> {
         use crate::ev::filter::{axis_dpad_to_button, deadzone, Filter, Jitter};
 
-        let ev = if self.default_filters {
-            let jitter_filter = Jitter::new();
-            loop {
-                let ev = self
-                    .next_event_priv(is_blocking, blocking_timeout)
-                    .filter_ev(&axis_dpad_to_button, self)
-                    .filter_ev(&jitter_filter, self)
-                    .filter_ev(&deadzone, self);
+        // NVForever patch (sony pads): events from a pad the engine reads itself are
+        // dropped, with no state kept for them (`crate::nvf_hidden`).
+        loop {
+            let ev = if self.default_filters {
+                let jitter_filter = Jitter::new();
+                loop {
+                    let ev = self
+                        .next_event_priv(is_blocking, blocking_timeout)
+                        .filter_ev(&axis_dpad_to_button, self)
+                        .filter_ev(&jitter_filter, self)
+                        .filter_ev(&deadzone, self);
 
-                // Skip all dropped events, there is no reason to return them
-                match ev {
-                    Some(ev) if ev.is_dropped() => (),
-                    _ => break ev,
+                    // Skip all dropped events, there is no reason to return them
+                    match ev {
+                        Some(ev) if ev.is_dropped() => (),
+                        _ => break ev,
+                    }
+                }
+            } else {
+                self.next_event_priv(is_blocking, blocking_timeout)
+            };
+
+            if ev.as_ref().is_some_and(|ev| self.nvf_hidden(ev.id)) {
+                continue;
+            }
+
+            if self.update_state {
+                if let Some(ref ev) = ev {
+                    self.update(ev);
                 }
             }
-        } else {
-            self.next_event_priv(is_blocking, blocking_timeout)
-        };
 
-        if self.update_state {
-            if let Some(ref ev) = ev {
-                self.update(ev);
-            }
+            break ev;
         }
+    }
 
-        ev
+    /// NVForever patch (sony pads): whether pad `id` is one the engine reads itself
+    /// (`crate::nvf_hidden`), by its vendor and product id.
+    fn nvf_hidden(&self, id: GamepadId) -> bool {
+        crate::nvf_hidden::any()
+            && self
+                .inner
+                .gamepad(id.0)
+                .is_some_and(|g| crate::nvf_hidden::is_hidden(g.vendor_id(), g.product_id()))
     }
 
     /// Returns next pending event.
@@ -257,6 +275,31 @@ impl Gilrs {
                         return self.next_event_priv(is_blocking, blocking_timeout);
                     }
 
+                    // NVForever diagnostic (2026-12-04): Light's PlayStation pad, without
+                    // DS4Windows, sends only its d-pad; the first raw events of a run are
+                    // logged with the native code, what the mapping makes of it and the
+                    // pad's UUID, to write a mapping that fits.
+                    {
+                        static RAW_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        let code = match &event_type {
+                            RawEventType::ButtonPressed(nec) => Some((*nec, 1.0f32, "press")),
+                            RawEventType::AxisValueChanged(v, nec) => Some((*nec, *v as f32, "axis")),
+                            _ => None,
+                        };
+                        if let Some((nec, v, kind)) = code {
+                            if (kind == "press" || v.abs() > 0.0) && RAW_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 120 {
+                                let pad = self.gamepad(id);
+                                info!(
+                                    "gilrs raw: pad {} uuid {} source {:?}: {kind} code {:?} value {v} -> {:?}",
+                                    id.0,
+                                    uuid::Uuid::from_bytes(pad.uuid()),
+                                    pad.mapping_source(),
+                                    Code(nec),
+                                    pad.axis_or_btn_name(Code(nec))
+                                );
+                            }
+                        }
+                    }
                     let event = match event_type {
                         RawEventType::ButtonPressed(nec) => {
                             let nec = Code(nec);
@@ -307,8 +350,39 @@ impl Gilrs {
                             }
                         }
                         RawEventType::AxisValueChanged(val, nec) => {
+                            // NVForever fix (2026-12-11): phantom/virtual pads (the endless
+                            // Pip-Boy menu scroll with Light's PS4 pad, with or without
+                            // DS4Windows) emit raw axis integers far outside their range -
+                            // e.g. -8454143. `axis_value` below normalizes and clamps them
+                            // to -1.0, so Bevy sees the stick held fully over forever, and
+                            // a d-pad reported as an axis latches a button at 1.0 the same
+                            // way. Drop the event before normalization; the pad's axes keep
+                            // their last sane value (0.0 if never sane). The range is the
+                            // axis's own: Windows.Gaming.Input gives an Xbox pad's sticks
+                            // and triggers in the whole of an i32, so a fixed limit dropped
+                            // every push of them (Light's 8BitDo, 2026-12-25).
+                            //
                             // Let's trust at least our backend code
                             let axis_info = *self.gamepad(id).inner.axis_info(nec).unwrap();
+                            if outside_range(&axis_info, val) {
+                                // Warned once per pad id (a held stick sends many events).
+                                static AXIS_WARNED: std::sync::atomic::AtomicU64 =
+                                    std::sync::atomic::AtomicU64::new(0);
+                                let bit = 1u64 << id.0.min(63);
+                                if AXIS_WARNED.fetch_or(bit, std::sync::atomic::Ordering::Relaxed)
+                                    & bit
+                                    == 0
+                                {
+                                    warn!(
+                                        "Dropped garbage axis event on gamepad {}: raw {} for \
+                                         code {:?} (outside any physical range); its later \
+                                         axis events are dropped quietly",
+                                        id.0, val, nec
+                                    );
+                                }
+                                return self.next_event_priv(is_blocking, blocking_timeout);
+                            }
+
                             let nec = Code(nec);
 
                             match self.gamepad(id).axis_or_btn_name(nec) {
@@ -802,7 +876,12 @@ impl<'a> Iterator for ConnectedGamepadsIterator<'a> {
                 return None;
             }
 
-            if let Some(gp) = self.0.connected_gamepad(GamepadId(self.1)) {
+            // NVForever patch (sony pads): a pad the engine reads itself is not listed.
+            if let Some(gp) = self
+                .0
+                .connected_gamepad(GamepadId(self.1))
+                .filter(|_| !self.0.nvf_hidden(GamepadId(self.1)))
+            {
                 let idx = self.1;
                 self.1 += 1;
                 return Some((GamepadId(idx), gp));
@@ -1228,6 +1307,14 @@ impl Display for GamepadId {
     }
 }
 
+/// Whether a raw value lies far outside the range its axis has (NVForever): past it by more than
+/// half its width. A little over is a worn stick and is clamped.
+fn outside_range(info: &AxisInfo, val: i32) -> bool {
+    let (min, max, val) = (i64::from(info.min), i64::from(info.max), i64::from(val));
+    let over = (max - min) / 2;
+    val < min - over || val > max + over
+}
+
 fn axis_value(info: &AxisInfo, val: i32, axis: Axis) -> f32 {
     let mut range = info.max as f32 - info.min as f32;
     let mut val = val as f32 - info.min as f32;
@@ -1306,7 +1393,7 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
-    use super::{axis_value, btn_value, Axis, AxisInfo};
+    use super::{axis_value, btn_value, outside_range, Axis, AxisInfo};
 
     #[test]
     fn axis_value_documented_case() {
@@ -1317,6 +1404,22 @@ mod tests {
         };
         let axis = Axis::LeftStickY;
         assert_eq!(0., axis_value(&info, 127, axis));
+    }
+
+    #[test]
+    fn only_values_outside_the_axis_own_range_are_garbage() {
+        let of = |min, max| AxisInfo { min, max, deadzone: None };
+        let (short, whole, trigger) = (of(-32768, 32767), of(i32::MIN, i32::MAX), of(0, i32::MAX));
+        // A phantom pad on 16-bit axes; the ends and a little past them are the stick.
+        assert!(outside_range(&short, -8_454_143) && outside_range(&short, i32::MAX));
+        assert!(!outside_range(&short, -32768) && !outside_range(&short, 32768));
+        // An Xbox pad by Windows.Gaming.Input: raw values from the log of the dead look stick.
+        for v in [-33_522_176, 1_006_615_550, i32::MAX, i32::MIN + 1, 0] {
+            assert!(!outside_range(&whole, v), "{v}");
+        }
+        assert_eq!(1.0, axis_value(&whole, i32::MAX, Axis::RightStickX));
+        assert!((axis_value(&whole, 1_006_615_550, Axis::RightStickX) - 0.46875).abs() < 1e-3);
+        assert!(!outside_range(&trigger, i32::MAX) && !outside_range(&trigger, 0));
     }
 
     #[test]

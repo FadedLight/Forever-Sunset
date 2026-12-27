@@ -184,6 +184,18 @@ pub struct Graphics {
     /// `--ambient-occlusion`; ssao.rs `AoLevel`): Quality in every preset.
     pub ambient_occlusion_level: AoLevel,
     pub fine_shadows: bool,
+    /// Soft sun shadows (`soft-sun-shadows`): the sun's shadow edges widen with the distance
+    /// from what casts them, without Physical lighting (sky.rs `physical_sun_pcss_size`).
+    /// Off in both looks: an addition of our own [design].
+    pub soft_sun_shadows: bool,
+    /// Ground detail (`ground-detail`): broad patches, cliff bands and sand grain in the
+    /// landscape from noise (nvf_assets terrain_macro.rs). Read once at the start. Off in both
+    /// looks: an addition of our own [design].
+    pub ground_detail: bool,
+    /// Metal and rust (`metal-rust`) and Rim light (`rim-light`): nvf_assets nif_material.wesl.
+    /// Read once at the start, off in both looks: additions of our own [design].
+    pub metal_rust: bool,
+    pub rim_light: bool,
     pub bloom: bool,
     /// Light glow from the image space's HDR values (on in vanilla; see the module notes).
     pub glow: bool,
@@ -193,6 +205,15 @@ pub struct Graphics {
     /// Strip's neon at night, `post.rs` `BrightPass`; on in vanilla).
     pub neon_glow: bool,
     pub sharpen: bool,
+    /// Clarity (Nuclear Sunset fork, `post.rs` [`crate::post::CLARITY`]).
+    pub clarity: bool,
+    /// Local contrast and bump detail (Nuclear Sunset fork, `post.rs`).
+    pub local_contrast: bool,
+    pub bump_detail: bool,
+    /// Ambient light, the wider clarity and depth cues (Nuclear Sunset fork, `post.rs`).
+    pub ambient_light: bool,
+    pub clarity_wide: bool,
+    pub depth_cues: bool,
     pub anisotropic: bool,
     pub screen_aa: ScreenAa,
     /// The requested temporal upscaler (`upscaler.rs`), the one setting for FSR and DLSS. What
@@ -304,6 +325,12 @@ pub struct Graphics {
     pub rt_bounce_look: crate::rt_settings::Look,
     /// The ray-traced lamp shadows (off in every preset) [design, #3009].
     pub rt_lamp_shadows: bool,
+    /// Characters cast them too (off in every preset) [design].
+    pub rt_character_shadows: bool,
+    /// Those characters built as clusters where the GPU can (off in every preset) [design].
+    pub rt_clusters: bool,
+    /// Depth-tested replacements for interior window cards [design, #4698].
+    pub interior_beams: bool,
 }
 
 /// The settings key of the Authored materials row (#2981).
@@ -351,9 +378,10 @@ impl Reflections {
 /// The keys of `--graphics-only`: the settings page's switches and the anti-aliasing,
 /// shadow-filter, full-detail, distant-object, cloud-level, reflection and bounce-look choices
 /// that are not vanilla's, in the order of [`Graphics::describe`].
-pub const KEYS: [&str; 42] = [
+pub const KEYS: [&str; 49] = [
     "ambient-occlusion",
     "fine-shadows",
+    "soft-sun-shadows",
     "bloom",
     "sharpen",
     "anisotropic",
@@ -368,6 +396,9 @@ pub const KEYS: [&str; 42] = [
     "shadow-filter-temporal",
     "terrain-height-blend",
     "terrain-anti-tiling",
+    "ground-detail",
+    "metal-rust",
+    "rim-light",
     "terrain-parallax",
     "cloud-shadows",
     "terrain-shadows",
@@ -381,6 +412,7 @@ pub const KEYS: [&str; 42] = [
     "volumetric-clouds-performance",
     "volumetric-clouds-high",
     "volumetric-light",
+    "interior-beams",
     "aerial-perspective",
     "night-sky-detail",
     "physical-pbr",
@@ -394,6 +426,8 @@ pub const KEYS: [&str; 42] = [
     "rt-bounce-look-softer",
     "rt-bounce-look-pronounced",
     "rt-lamp-shadows",
+    "rt-character-shadows",
+    "rt-clusters",
 ];
 
 impl Graphics {
@@ -416,11 +450,23 @@ impl Graphics {
             ambient_occlusion: on,
             ambient_occlusion_level: AoLevel::Quality,
             fine_shadows: on,
+            soft_sun_shadows: false,
+            ground_detail: false,
+            metal_rust: false,
+            rim_light: false,
             bloom: on,
             glow: true,
             eye_adaptation: true,
             neon_glow: true,
             sharpen: on,
+            // The old, finer Clarity is not part of the enhanced look: Clarity (the wide
+            // one) is [the owner, 2026-12-03].
+            clarity: false,
+            local_contrast: on,
+            bump_detail: on,
+            ambient_light: on,
+            clarity_wide: on,
+            depth_cues: on,
             anisotropic: on,
             // Anti-aliasing after the picture is the other choice to multisampling, not
             // part of the enhanced look: temporal softens textures while the view moves,
@@ -493,6 +539,10 @@ impl Graphics {
             rt_bounce_outdoors: false,
             rt_bounce_look: crate::rt_settings::Look::Faithful,
             rt_lamp_shadows: false,
+            rt_character_shadows: false,
+            rt_clusters: false,
+            // Off in every preset: an addition of our own [design, #4698].
+            interior_beams: false,
         }
     }
 
@@ -519,12 +569,22 @@ impl Graphics {
         Some(match key {
             "ambient-occlusion" => &mut self.ambient_occlusion,
             "fine-shadows" => &mut self.fine_shadows,
+            "soft-sun-shadows" => &mut self.soft_sun_shadows,
+            "ground-detail" => &mut self.ground_detail,
+            "metal-rust" => &mut self.metal_rust,
+            "rim-light" => &mut self.rim_light,
             "bloom" => &mut self.bloom,
             "glow" => &mut self.glow,
             "eye-adaptation" => &mut self.eye_adaptation,
             "neon-glow" => &mut self.neon_glow,
             "water-mirror" => &mut self.water_mirror,
             "sharpen" => &mut self.sharpen,
+            "clarity" => &mut self.clarity,
+            "local-contrast" => &mut self.local_contrast,
+            "bump-detail" => &mut self.bump_detail,
+            "ambient-light" => &mut self.ambient_light,
+            "clarity-wide" => &mut self.clarity_wide,
+            "depth-cues" => &mut self.depth_cues,
             "anisotropic" => &mut self.anisotropic,
             "light-shafts" => &mut self.light_shafts,
             "water-reflections" => &mut self.water_reflections,
@@ -550,6 +610,9 @@ impl Graphics {
             crate::rt_settings::BOUNCE_KEY => &mut self.rt_bounce_light,
             crate::rt_settings::OUTDOORS_KEY => &mut self.rt_bounce_outdoors,
             crate::rt_settings::LAMP_SHADOWS_KEY => &mut self.rt_lamp_shadows,
+            crate::rt_settings::CHARACTERS_KEY => &mut self.rt_character_shadows,
+            crate::rt_settings::CLUSTERS_KEY => &mut self.rt_clusters,
+            "interior-beams" => &mut self.interior_beams,
             _ => return None,
         })
     }
@@ -609,6 +672,7 @@ impl Graphics {
         let names = [
             (self.ambient_occlusion, "ambient occlusion"),
             (self.fine_shadows, "longer shadows"),
+            (self.soft_sun_shadows, "soft sun shadows"),
             (self.bloom, "bloom"),
             (self.glow, "light glow"),
             ((self.glow || self.physical_pbr) && !self.eye_adaptation, "no eye adaptation"),
@@ -627,6 +691,9 @@ impl Graphics {
             (self.shadow_filter == ShadowFilteringMethod::Temporal, "temporal shadow filtering"),
             (self.terrain_height_blend, "terrain height blending"),
             (self.terrain_anti_tiling, "terrain anti-tiling"),
+            (self.ground_detail, "ground detail"),
+            (self.metal_rust, "metal and rust"),
+            (self.rim_light, "rim light"),
             (self.terrain_parallax, "terrain parallax"),
             (self.cloud_shadows, "cloud shadows"),
             (self.terrain_shadows, "terrain shadows"),
@@ -639,6 +706,7 @@ impl Graphics {
             (self.distant_objects != crate::distant_objects::DistantObjects::Off, self.distant_objects.describe()),
             (self.volumetric_clouds, "volumetric clouds"),
             (self.volumetric_light, "volumetric light"),
+            (self.interior_beams, "interior beams"),
             (self.aerial_perspective, "aerial perspective"),
             (self.night_sky_detail, "night sky detail"),
             (self.physical_pbr, "physical PBR lighting"),
@@ -653,6 +721,8 @@ impl Graphics {
             // The look and the lamp shadows need the bounce light (rt_settings.rs `Choice::any`).
             (self.rt_bounce_light && self.rt_bounce_look != crate::rt_settings::Look::Faithful, self.rt_bounce_look.describe()),
             (self.rt_bounce_light && self.rt_lamp_shadows, "ray-traced lamp shadows"),
+            (self.rt_bounce_light && self.rt_lamp_shadows && self.rt_character_shadows, "ray-traced character shadows"),
+            (self.rt_bounce_light && self.rt_lamp_shadows && self.rt_character_shadows && self.rt_clusters, "ray tracing clusters"),
         ];
         let mut on: Vec<&str> = names.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect();
         if self.fsr().is_some() {
@@ -924,6 +994,14 @@ pub const SHADOW_FILTERS: [(&str, ShadowFilteringMethod); 3] = [
     ("Temporal", ShadowFilteringMethod::Temporal),
 ];
 
+/// The shadow filter the cameras draw with. Temporal turns its samples by a new noise every
+/// frame, which only an anti-aliasing with a history (TAA, or an upscaler that keeps one)
+/// averages out; without one the shadows crawl with grain, so they are drawn Smooth. The
+/// setting itself is kept, for when the history is back.
+fn drawn_shadow_filter(asked: ShadowFilteringMethod, history: bool) -> ShadowFilteringMethod {
+    if asked == ShadowFilteringMethod::Temporal && !history { ShadowFilteringMethod::Gaussian } else { asked }
+}
+
 /// `--msaa`'s samples as a word for the log.
 fn msaa_name(m: Msaa) -> &'static str {
     match m {
@@ -1033,10 +1111,17 @@ impl Plugin for GraphicsPlugin {
             .insert_resource(MsaaSetting(self.1))
             .insert_resource(DirectionalLightShadowMap { size: SHADOW_MAP })
             .add_plugins((crate::ssao::SsaoPlugin, crate::ssgi::SsgiPlugin, crate::post::PostPlugin, crate::taa::TaaPlugin, crate::shafts::ShaftsPlugin, crate::heat_haze::HeatHazePlugin, crate::upscaler::prep::PrepPlugin, crate::fsr::FsrPlugin, crate::dlss::DlssPassPlugin, crate::upscaler::sgsr2::Sgsr2Plugin, crate::upscaler::scale::ScalePlugin))
+            .add_plugins((crate::motion_check::MotionCheckPlugin, crate::frame_warp::FrameWarpPlugin))
+            .add_plugins((crate::hot_tune::HotTunePlugin, crate::nvr_look::NvrLookPlugin, crate::height_fog::HeightFogPlugin, crate::cinema::CinemaPlugin))
             .add_systems(Startup, |g: Res<Graphics>| info!("graphics: {}", g.describe()))
             .add_systems(Update, (crate::upscaler::follow_request, apply, sun_shadow_key.pipe(sun_shadow_quality).after(crate::sky::update_sky)).chain())
             .add_systems(Update, crate::upscaler::announce_missing_files.after(crate::upscaler::follow_request))
             .add_systems(PostUpdate, log_shadow_map.before(bevy::light::SimulationLightSystems::UpdateDirectionalLightCascades));
+        #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+        app.add_plugins(crate::hot_shaders::HotShadersPlugin);
+        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render_app.add_systems(bevy::render::ExtractSchedule, extract_shadow_far_fade);
+        }
         if let Some(ft) = self.2.clone().filter(|f| f.every > 0.0) {
             // GPU time per render pass (timestamp queries), logged with the frame time.
             ensure_render_diagnostics(app);
@@ -1242,6 +1327,47 @@ fn apply_shadow_step(commands: &mut Commands, sky: &SkyState, start: (bool, f32,
 /// 2026-11-02 (#1369): by night the light is dimmer and softer and the dark hides the far
 /// shadows; by day's settings they cost about 2.5 ms on the Strip at 22:00, RTX 4070].
 pub const MOON_SHADOW_DISTANCE: f32 = 3_000.0;
+/// On the sun while it casts the moon's shadows (#8996): its one cascade fades to unshadowed
+/// over the outer part of [`MOON_SHADOW_DISTANCE`] ([`far_fade_span`]) instead of ending in
+/// a hard edge across the facades 3,000 units away [engineering choice]. Mirrored onto the
+/// render world as bevy_pbr's `NvfShadowFarFade` ([`extract_shadow_far_fade`]), which
+/// the vendored `shadows.wesl` `fetch_directional_shadow` reads. Not by day: the day's
+/// last cascade hands on to the terrain's shadow-height map past its far bound
+/// (sun_visibility.rs), and the day's look is left as it was.
+#[derive(Component, Clone, Copy, Default, Debug, PartialEq)]
+pub struct ShadowFarFade;
+
+/// Where a far-fading light's last cascade starts to fade and where it is unshadowed, in
+/// game units from the camera, for its cascades `config` (the vendored `shadows.wesl`
+/// `fetch_directional_shadow` computes the same on the GPU): over the same outer share of
+/// the last far bound over which a cascade blends into the next (`overlap_proportion`).
+/// The moon's: 2,400 to 3,000.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn far_fade_span(config: &CascadeShadowConfig) -> Option<(f32, f32)> {
+    let far = *config.bounds.last()?;
+    Some(((1.0 - config.overlap_proportion) * far, far))
+}
+
+/// Mirror [`ShadowFarFade`] onto the render-world entity of each [`Sun`] as bevy_pbr's
+/// `NvfShadowFarFade` (the way ssao_lighting.rs mirrors the primary key light).
+#[allow(clippy::type_complexity)]
+fn extract_shadow_far_fade(
+    mut commands: Commands,
+    suns: bevy::render::Extract<Query<(bevy::render::sync_world::RenderEntity, Has<ShadowFarFade>), With<Sun>>>,
+    marked: Query<Entity, With<bevy::pbr::NvfShadowFarFade>>,
+) {
+    for e in &marked {
+        if !suns.iter().any(|(s, fade)| fade && s == e) {
+            commands.entity(e).try_remove::<bevy::pbr::NvfShadowFarFade>();
+        }
+    }
+    for (e, fade) in &suns {
+        if fade && !marked.contains(e) {
+            commands.entity(e).try_insert(bevy::pbr::NvfShadowFarFade);
+        }
+    }
+}
+
 /// Below this share of its strength (the fade at the horizon) the sun or moon casts no
 /// shadows at all: its maps are not drawn [engineering choice: at a tenth of the light the
 /// shadow is too faint to see go].
@@ -1306,6 +1432,11 @@ impl SunShadowKey {
             SunShadows::Day => Some(crate::sky::shadow_cascades(self.distance, self.reach, self.cascades, self.map)),
         }
     }
+    /// Whether the sun's last cascade fades out under this key ([`ShadowFarFade`]): while
+    /// it casts the moon's shadows.
+    fn far_fade(&self) -> bool {
+        self.phase == SunShadows::Moon && self.wanted().is_some()
+    }
 }
 
 /// The phase for the sun's height now (the day's indoors; none indoors with the No sun
@@ -1341,13 +1472,13 @@ fn sun_shadow_quality(
     In(key): In<SunShadowKey>,
     mut commands: Commands,
     new_suns: Query<(), Added<Sun>>,
-    mut suns: Query<(Entity, &mut DirectionalLight, Option<&mut CascadeShadowConfig>), With<Sun>>,
+    mut suns: Query<(Entity, &mut DirectionalLight, Option<&mut CascadeShadowConfig>, Has<ShadowFarFade>), With<Sun>>,
     mut done: Local<Option<SunShadowKey>>,
 ) {
     if suns.is_empty() {
         return;
     }
-    let replaced = !new_suns.is_empty() || suns.iter_mut().any(|(_, _, c)| c.is_some_and(|c| c.is_changed()));
+    let replaced = !new_suns.is_empty() || suns.iter_mut().any(|(_, _, c, _)| c.is_some_and(|c| c.is_changed()));
     if !replaced && *done == Some(key) {
         return;
     }
@@ -1360,9 +1491,15 @@ fn sun_shadow_quality(
     // on or a shadow distance of 0% (the menu overhaul): [`SunShadowKey::wanted`].
     let want = key.wanted();
     let on = want.is_some();
-    for (e, mut light, cascades) in &mut suns {
+    let fade = key.far_fade();
+    for (e, mut light, cascades, faded) in &mut suns {
         if light.shadow_maps_enabled != on {
             light.shadow_maps_enabled = on;
+        }
+        if fade && !faded {
+            commands.entity(e).insert(ShadowFarFade);
+        } else if !fade && faded {
+            commands.entity(e).remove::<ShadowFarFade>();
         }
         if let Some(want) = want.clone() {
             match cascades {
@@ -1405,9 +1542,19 @@ fn apply(
     mut done: Local<Option<(Graphics, Msaa, bool, UpscalerChoice, Vec<Entity>, bool, bool, Option<UVec2>)>>,
     scale_wanted: Option<Res<crate::upscaler::scale::RenderScaleWanted>>,
     scaled: Query<&crate::upscaler::scale::RenderScale, With<FlyCam>>,
-    work: Option<ResMut<crate::quality_probe::Work>>,
-    air: Option<Res<crate::medium_air_demand::AirWanted>>,
+    (work, air): (Option<ResMut<crate::quality_probe::Work>>, Option<Res<crate::medium_air_demand::AirWanted>>),
+    // The post passes' strengths (post.rs `PostStrength`: the strength sliders and the live
+    // tune file) and the player's colour grade (`ColourGrade`: the Colour Grading sliders); a
+    // change re-applies as a switch does.
+    (strength, mut last_strength, colour, mut last_colour): (
+        Option<Res<crate::post::PostStrength>>,
+        Local<Option<crate::post::PostStrength>>,
+        Option<Res<crate::post::ColourGrade>>,
+        Local<Option<crate::post::ColourGrade>>,
+    ),
 ) {
+    let strength = strength.as_deref().copied().unwrap_or_default();
+    let colour = colour.as_deref().copied().unwrap_or_default();
     let cam_count = cams.iter().count();
     if cam_count == 0 {
         return;
@@ -1465,9 +1612,11 @@ fn apply(
     // counts as off. Track `hdr` so live Display-page HDR switches re-apply `Hdr` (#5065).
     let air = air.is_some_and(|a| a.0);
     let hdr = crate::hdr::on();
-    if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr, _)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr && done_scale(&done) == scale) {
+    if aa_matches && done.as_ref().is_some_and(|(d, m, supported, effective, previous, was_air, was_hdr, _)| *d == *g && *m == msaa.0 && *supported == fsr_support.0 && *effective == upscaler && *previous == entities && *was_air == air && *was_hdr == hdr && done_scale(&done) == scale) && *last_strength == Some(strength) && *last_colour == Some(colour) {
         return;
     }
+    *last_strength = Some(strength);
+    *last_colour = Some(colour);
     let first = done.is_none();
     let msaa_changed = done.as_ref().is_some_and(|(previous, saved, _, effective, .., previous_scale)| {
         let previous_effective = if previous.screen_aa == ScreenAa::Off && *effective == UpscalerChoice::Off && previous_scale.is_none() { *saved } else { Msaa::Off };
@@ -1492,9 +1641,10 @@ fn apply(
         // has no sharpening of its own here, so the separate pass runs for it as it does natively
         // [design].
         let post_sharpen = g.sharpen && upscaler.fsr().is_none();
-        if g.bloom || post_sharpen {
-            let fx = PostEffects::new_with_hdr_glow(g.bloom, post_sharpen, nvf_assets::authored::physical_pbr() && g.glow);
+        if g.bloom || post_sharpen || g.clarity || g.local_contrast || g.bump_detail || g.ambient_light || g.clarity_wide || g.depth_cues || !colour.is_neutral() {
+            let fx = PostEffects::new_with_hdr_glow(g.bloom, post_sharpen, nvf_assets::authored::physical_pbr() && g.glow).with_clarity(g.clarity).with_detail(g.local_contrast, g.bump_detail).with_look(g.ambient_light, g.clarity_wide, g.depth_cues).scaled(&strength).with_colour(&colour);
             e.insert((fx, crate::post::PostEffectsBase(fx.params)));
+            info!("graphics: post passes on camera {cam:?}: bloom {}, sharpen {}, clarity {}, local contrast {}, bump detail {}, ambient light {}, wide clarity {}, depth cues {}; strengths {strength:?}; colour grade {colour:?}", g.bloom, post_sharpen, g.clarity, g.local_contrast, g.bump_detail, g.ambient_light, g.clarity_wide, g.depth_cues);
         } else {
             e.remove::<(PostEffects, crate::post::PostEffectsBase)>();
         }
@@ -1514,10 +1664,13 @@ fn apply(
         // tonemapping (medium.rs, volumetric_clouds.rs), so its row keeps the view HDR whatever
         // the glow and the upscaler say [design, #3032 decision 10]; the light in the air of
         // stage 3 likewise.
+        // The Interior light beams row (room_beam_pass.rs) composes its shafts into the HDR
+        // picture; on High it keeps the view HDR indoors and outdoors alike, so the camera is
+        // not reconfigured at every door [design, #4698; docs/design/room-beams.md].
         // Physical lighting works on linear light up to the tonemapper (§3.25).
         // The screen-space reflections (#6151) read the surface buffer, which HDR views alone get
         // (surface_buffer.rs `decide`), and add to the picture in linear light.
-        if temporal || g.volumetric_clouds || scale.is_some() || bilinear.is_some() || hdr || air || nvf_assets::authored::physical_pbr() || crate::ssgi::effective_enabled(g.ssgi) || crate::surface_buffer::reflect::running() {
+        if temporal || g.volumetric_clouds || scale.is_some() || bilinear.is_some() || hdr || air || g.interior_beams || nvf_assets::authored::physical_pbr() || crate::ssgi::effective_enabled(g.ssgi) || crate::surface_buffer::reflect::running() {
             e.insert(bevy::camera::Hdr);
         }
         // Eye adaptation (eye_adapt.rs) and the bright pass need the HDR view; each has
@@ -1602,16 +1755,22 @@ fn apply(
             e.remove::<Smaa>();
         }
         // Without the component Bevy filters as Gaussian: vanilla leaves the camera as it was.
-        if g.shadow_filter == ShadowFilteringMethod::Gaussian {
-            e.remove::<ShadowFilteringMethod>();
-        } else {
-            e.insert(g.shadow_filter);
+        match drawn_shadow_filter(g.shadow_filter, taa_on || temporal) {
+            ShadowFilteringMethod::Gaussian => {
+                e.remove::<ShadowFilteringMethod>();
+            }
+            method => {
+                e.insert(method);
+            }
         }
         if g.light_shafts {
             e.insert(LightShafts::default());
         } else {
             e.remove::<LightShafts>();
         }
+        // Height fog: strength from the load order's NVR settings (none without them,
+        // height_fog.rs); needs the depth prepass, so nothing is drawn on a camera without one.
+        e.insert(crate::height_fog::HeightFog::default());
         if g.heat_haze {
             e.insert(crate::heat_haze::HeatHaze::default());
         } else {
@@ -2044,6 +2203,33 @@ mod tests {
         app.world().get::<CascadeShadowConfig>(e).expect("cascades").bounds.clone()
     }
 
+    /// #8996: by night the moon's one cascade fades out over its outer fifth, 2,400 to 3,000
+    /// units, and only by night: the sun carries the marker under the moon's key, loses it
+    /// by day, with the shadows off and with the light faded at the horizon.
+    #[test]
+    fn the_moons_cascade_fades_out_and_the_days_do_not() {
+        let moon = crate::sky::shadow_cascades(MOON_SHADOW_DISTANCE, 1.0, crate::sky::CascadeLayout::Spaced(1), 2048);
+        assert_eq!(far_fade_span(&moon), Some((2_400.0, 3_000.0)));
+        // A shorter shadow distance shortens the moon's cascade and its fade with it.
+        let short = SunShadowKey { phase: SunShadows::Moon, shadows: true, distance: 1600.0, reach: 1.0, cascades: crate::sky::CascadeLayout::Quality, map: 2048 };
+        assert_eq!(far_fade_span(&short.wanted().unwrap()), Some((1_280.0, 1_600.0)));
+        assert_eq!(far_fade_span(&CascadeShadowConfig { bounds: vec![], overlap_proportion: 0.2, minimum_distance: 5.0 }), None);
+
+        let mut app = shadow_app(SunShadows::Moon);
+        let sun = spawn_day_sun(&mut app);
+        app.update();
+        assert!(app.world().get::<ShadowFarFade>(sun).is_some(), "the moon's cascade fades out");
+        for (phase, shadows) in [(SunShadows::Day, true), (SunShadows::Moon, false), (SunShadows::Faded, true)] {
+            let key = app.world().resource::<TestKey>().0;
+            app.world_mut().resource_mut::<TestKey>().0 = SunShadowKey { phase, shadows, ..key };
+            app.update();
+            assert!(app.world().get::<ShadowFarFade>(sun).is_none(), "{phase:?} with shadows {shadows}: no fade");
+            app.world_mut().resource_mut::<TestKey>().0 = SunShadowKey { phase: SunShadows::Moon, shadows: true, ..key };
+            app.update();
+            assert!(app.world().get::<ShadowFarFade>(sun).is_some(), "back to the moon after {phase:?}");
+        }
+    }
+
     #[test]
     fn a_new_sun_or_new_cascades_get_the_phase_again() {
         let mut app = shadow_app(SunShadows::Moon);
@@ -2332,6 +2518,16 @@ mod tests {
     }
 
     #[test]
+    fn temporal_shadows_are_drawn_smooth_without_a_history() {
+        use ShadowFilteringMethod::{Gaussian, Hardware2x2, Temporal};
+        assert_eq!(drawn_shadow_filter(Temporal, false), Gaussian);
+        for asked in [Gaussian, Hardware2x2, Temporal] {
+            assert_eq!(drawn_shadow_filter(asked, true), asked);
+        }
+        assert_eq!(drawn_shadow_filter(Hardware2x2, false), Hardware2x2);
+    }
+
+    #[test]
     fn every_key_is_a_switch_and_enhanced_leaves_taa_off() {
         let all = Graphics::only(&KEYS.map(String::from)).expect("keys");
         // Of the three anti-aliasings, the two shadow filters, the two full-detail sizes, the
@@ -2515,6 +2711,21 @@ mod tests {
     }
 
     #[test]
+    fn soft_sun_shadows_is_off_in_both_looks_and_has_its_own_key() {
+        assert!(!Graphics::preset(Preset::Vanilla).soft_sun_shadows && !Graphics::preset(Preset::Enhanced).soft_sun_shadows);
+        assert!(!Graphics::preset(Preset::Vanilla).ground_detail && !Graphics::preset(Preset::Enhanced).ground_detail);
+        assert!(Graphics::only(&["ground-detail".into()]).expect("ground-detail").ground_detail);
+        for p in [Preset::Vanilla, Preset::Enhanced] {
+            assert!(!Graphics::preset(p).metal_rust && !Graphics::preset(p).rim_light);
+        }
+        let both = Graphics::only(&["metal-rust".into(), "rim-light".into()]).expect("both");
+        assert!(both.metal_rust && both.rim_light && !both.ground_detail);
+        let on = Graphics::only(&["soft-sun-shadows".into()]).expect("soft-sun-shadows");
+        assert!(on.soft_sun_shadows && !on.fine_shadows && !on.physical_pbr);
+        assert!(on.describe().contains("soft sun shadows"), "{}", on.describe());
+    }
+
+    #[test]
     fn terrain_anti_tiling_is_off_in_both_looks_and_has_its_own_key() {
         assert!(!Graphics::preset(Preset::Vanilla).terrain_anti_tiling && !Graphics::preset(Preset::Enhanced).terrain_anti_tiling);
         let on = Graphics::only(&["terrain-anti-tiling".into()]).expect("terrain-anti-tiling");
@@ -2629,6 +2840,28 @@ mod tests {
         bevy::render::view::window::NVF_HDR_SURFACE.store(false, Relaxed);
         app.update();
         assert!(!app.world().entity(camera).contains::<bevy::camera::Hdr>(), "live HDR output off must remove Hdr");
+    }
+
+    /// The Interior light beams row composes in the HDR picture: on High it alone keeps the
+    /// main view HDR with Light glow off and no upscaler, outdoors as well as indoors (no
+    /// interior is loaded in this app), and Off takes the HDR view away again (#4698).
+    #[test]
+    fn interior_beams_keep_the_view_hdr_everywhere_while_high() {
+        let _hdr = crate::hdr::test_lock();
+        assert!(!Graphics::preset(Preset::Vanilla).interior_beams && !Graphics::preset(Preset::Enhanced).interior_beams);
+        for selected in [ScreenAa::Off, ScreenAa::Taa] {
+            let (mut app, camera) = aa_app(selected, true);
+            app.world_mut().resource_mut::<Graphics>().glow = false;
+            app.update();
+            assert!(!app.world().entity(camera).contains::<bevy::camera::Hdr>(), "{selected:?}: row off: not HDR");
+            app.world_mut().resource_mut::<Graphics>().interior_beams = true;
+            app.update();
+            assert!(app.world().entity(camera).contains::<bevy::camera::Hdr>(), "{selected:?}: High makes the view HDR with no interior loaded");
+            assert!(!app.world().entity(camera).contains::<bevy::post_process::bloom::Bloom>(), "{selected:?}: and nothing else of the glow");
+            app.world_mut().resource_mut::<Graphics>().interior_beams = false;
+            app.update();
+            assert!(!app.world().entity(camera).contains::<bevy::camera::Hdr>(), "{selected:?}: off again: not HDR");
+        }
     }
 
     #[test]

@@ -381,6 +381,12 @@ pub fn asked_turn(delta: Vec2, sensitivity: f32, invert_y: bool) -> [f32; 2] {
     [delta.x * sensitivity, dy * sensitivity]
 }
 
+/// The look turn's hand-over to the scripts: after the scripts' moves, before they run (#7899).
+/// It empties [`LookTurn`], so whoever else reads the turn does it before [`MoveStep::Scripts`].
+pub fn look_turn_to_scripts(app: &mut App) {
+    app.init_resource::<LookTurn>().add_systems(Update, tell_look_turn.after(mouse_look).after(MoveStep::Scripts).before(PlaySet::Scripts));
+}
+
 /// Tell the scripts the frame's look turn ([`LookTurn`]), after [`mouse_look`] set it.
 /// It is taken, so a frame the look does not run on (a menu) tells no turn.
 fn tell_look_turn(mut turned: ResMut<LookTurn>, mut script: Option<ResMut<crate::script::ScriptState>>, mut told: Local<u32>) {
@@ -583,11 +589,9 @@ impl Plugin for PlayerPlugin {
             .init_resource::<NoClip>()
             .insert_resource(NearAid::from_env())
             .add_systems(Startup, (init_player, crate::control::init_settings))
+            .add_systems(PreUpdate, crate::control::init_settings.run_if(crate::sim::settings_changed))
             .add_systems(Update, (grab_cursor, read_input, crate::control::read_controls, mouse_look).chain().in_set(PlaySet::Input))
-            .init_resource::<LookTurn>()
-            // A hand-over to the scripts: after the scripts' moves, before they run (#7899).
-            .add_systems(Update, tell_look_turn.after(mouse_look).after(MoveStep::Scripts).before(PlaySet::Scripts))
-            .add_plugins(crate::vanity::VanityPlugin)
+            .add_plugins((look_turn_to_scripts, crate::vanity::VanityPlugin))
             .init_resource::<RunPace>()
             .init_resource::<PerkSpeed>()
             .init_resource::<StatSpeed>()
@@ -868,7 +872,7 @@ fn init_player(mut commands: Commands, d: Res<PlayWorld>, sim: Res<SimState>, mu
         (feet, heading) = (spot.feet, spot.heading);
     }
     commands.insert_resource(Player { heading, pitch: d.pitch_deg.to_radians(), eye_height: EYE_HEIGHT, feet, body_eye: None, body_view: None, placed: None });
-    let settings = MoveSpeeds::from_settings(sim.forms.setting_f32("fMoveBaseSpeed"), sim.forms.setting_f32("fMoveRunMult"));
+    let settings = MoveSpeeds::from_settings(sim.world.setting_f32("fMoveBaseSpeed"), sim.world.setting_f32("fMoveRunMult"));
     let speeds = MoveSpeeds::OBSERVED;
     info!(
         "player speeds: walk {:.1}, run {:.0} units/s (measured in game; fMoveBaseSpeed and fMoveRunMult give {:.0} and {:.0})",
@@ -1248,6 +1252,7 @@ type StepSettings<'w> = (
     Option<ResMut<'w, PlayerControl>>,
     Option<Res<'w, crate::coop_hold::CoopHold>>,
     Option<Res<'w, crate::phys::deferred::PhysStepOffChain>>,
+    Option<Res<'w, crate::control::ControlSettings>>,
 );
 
 /// What slows or speeds the player's steps: crippled legs, a two-handed weapon's run, the
@@ -1811,11 +1816,22 @@ struct Net {
     /// A `Travel`, a seamless crossing or a script's move within the interior arrived:
     /// check its destination once the character is there.
     check_arrival: bool,
-    /// Lowest z of the interior's static collision, for (cell, cells loaded so far).
-    floor: Option<(u32, usize, Option<f32>)>,
+    /// Lowest z of the interior's static collision, for what it was read from.
+    floor: Option<(FloorKey, Option<f32>)>,
     /// This interior offered no door arrival with footing.
     hopeless: Option<u32>,
+    /// Where a character with nowhere to stand is held.
+    held: Option<[f32; 3]>,
 }
+
+/// What an interior's lowest collision was read from: the cell, the cells loaded so far,
+/// and the revision of which references have collision. The last, because collision also
+/// comes and goes without a cell loading: created references (a save's, put back after the
+/// start; the test room's building) stood the player's floor up under them while the old
+/// value stayed, and the character was held thousands of units over it [observed: Light's
+/// log 2026-12-05 06:58, TestDance, "fell out of the interior (lowest collision z 6912)"
+/// at z 2048, the church then built there].
+type FloorKey = (u32, usize, u64);
 
 /// Put the player on the nearest door arrival into interior `cell` where they can stand
 /// ([`safe`]), logging why and what replaced `from`. `None` (and a warning) when the cell
@@ -1877,14 +1893,17 @@ fn interior_net(
     if travel.read().count() + swaps.read().count() > 0 || within {
         net.last_grounded = None;
         net.check_arrival = true;
+        net.held = None;
     }
     // ToggleCollision: it may fly below the floor; where it stood is not where it flies.
     if noclip.0 {
         net.last_grounded = None;
+        net.held = None;
         return;
     }
     let Space::Interior(cell) = phys.space else {
         net.check_arrival = false;
+        net.held = None;
         return;
     };
     let Some((feet, grounded)) = phys.player.as_ref().map(|c| (c.feet, c.grounded)) else { return };
@@ -1903,16 +1922,23 @@ fn interior_net(
     if grounded {
         net.last_grounded = Some(feet);
     }
-    let key = (cell, phys.stats.cells_loaded);
+    let key: FloorKey = (cell, phys.stats.cells_loaded, phys.ref_cell_or_created_rev());
     let floor = match net.floor {
-        Some((c, n, z)) if (c, n) == key => z,
+        Some((k, z)) if k == key => z,
         _ => {
             let z = phys.world.fixed_bounds().map(|b| b.0[2]);
-            net.floor = Some((key.0, key.1, z));
+            net.floor = Some((key, z));
             z
         }
     };
-    let Some(floor) = floor.filter(|&z| safe::fell_out(feet[2], z)) else { return };
+    let Some(floor) = floor.filter(|&z| safe::fell_out(feet[2], z)) else {
+        // Something was made under a held character: it stands on it, as one arriving
+        // does (a hold a little under the new floor would otherwise start inside it).
+        if let Some(at) = net.held.take() {
+            player.feet = phys.arrive_player(at).feet;
+        }
+        return;
+    };
     let back = net.last_grounded.and_then(|g| safe::stand(&mut phys, g, None));
     match back {
         Some(g) => {
@@ -1922,17 +1948,22 @@ fn interior_net(
             );
             phys.place_player(g, 1.0, 100.0);
             player.feet = phys.player.as_ref().map_or(g, |c| c.feet);
+            net.held = None;
         }
         None => {
             let why = format!("player fell out of the interior (lowest collision z {floor:.0})");
             let found = if net.hopeless == Some(cell) { None } else { rescue(&mut phys, &sim, cell, feet, &why) };
             match found {
-                Some((spot, at)) => (player.feet, player.heading) = (at, spot.heading),
+                Some((spot, at)) => {
+                    (player.feet, player.heading) = (at, spot.heading);
+                    net.held = None;
+                }
                 None => {
                     // Nowhere to stand: hold the character where the rule caught it (warned
-                    // once per cell).
+                    // once per cell), until something is built under it.
                     net.hopeless = Some(cell);
-                    phys.place_player([feet[0], feet[1], floor - safe::INTERIOR_FELL_THROUGH], 0.0, 0.0);
+                    let at = *net.held.get_or_insert_with(|| safe::held_at(feet, floor));
+                    phys.place_player(at, 0.0, 0.0);
                     player.feet = phys.player.as_ref().map_or(feet, |c| c.feet);
                 }
             }
@@ -2068,7 +2099,7 @@ fn step(
     (mut seat, mut landed, mut p2b_hooks, root_motion): StepHooks,
     (mut blocks, noclip, mut inertia, vats, mut watch): StepHolds,
     (mut falls, mut fell, mut lunge): (Option<ResMut<crate::falls::Falls>>, MessageWriter<crate::falls::Fell>, ResMut<Lunge>),
-    (tweaks, mut control, hold, off_chain): StepSettings,
+    (tweaks, mut control, hold, off_chain, control_settings): StepSettings,
     mut jump_events: jump_event::JumpEvents,
 ) {
     let _timed = crate::waits::PHYSICS.enter();
@@ -2367,6 +2398,8 @@ fn step(
             let k = k * reload_pace.as_deref().map_or(1.0, |p| p.0);
             // Speed Mult and the body armour's class, as people's (`StatSpeed`).
             let k = k * stat_pace.as_deref().map_or(1.0, |p| p.0);
+            // `fMoveSneakMult` as a script changed it (#9723): `velocity` has the masters' value.
+            let k = if intent.sneak { k * control_settings.as_deref().map_or(1.0, |s| s.sneak_share()) } else { k };
             // The player's tweak: wading slows the player, the deeper the more [design: docs/design/tweaks.md].
             let wade = tweaks.as_deref().map_or(1.0, |t| t.wading_pace);
             let k = if wade < 1.0 && !c.swimming {

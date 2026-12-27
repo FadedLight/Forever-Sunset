@@ -25,8 +25,8 @@ import bevy_render::maths::{E, powsafe};
 // NVForever light loop hooks (#6219; engine/vendor/README.md, bevy_pbr "Light loop hooks"):
 // nvforever lights.rs sets NVF_LIGHTS_DISPLAY (the display-value sum, with the reflection gate)
 // or NVF_LIGHTS_PHYSICAL (Physical lighting) on this shader for the run, with NVF_LIGHTS_SSS
-// (subsurface scattering), NVF_LIGHTS_RT_SHADOWS (the RT lamp shadows' hard arm, display-value
-// only) and NVF_LIGHTS_PAIRING (Physical lighting's reflection pairing) where the run has them.
+// (subsurface scattering), NVF_LIGHTS_RT_SHADOWS (the RT lamp shadows' hard arm, in
+// either loop) and NVF_LIGHTS_PAIRING (Physical lighting's reflection pairing) where the run has them.
 // Without them the lighting is Bevy's (apply_pbr_lighting calls nvf_apply_pbr_lighting
 // with weights of 1, which only the hooks read).
 // NVForever RT lamp shadows (nvforever rt_shadows.rs).
@@ -51,7 +51,7 @@ import bevy_render::maths::{E, powsafe};
 @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::{nvf_ambient_visibility, nvf_ao_debug, nvf_ao_multibounce_linear, nvf_lamp_visibility, nvf_physical_bent_normal, nvf_physical_occlusion, nvf_shadowed_lamp_visibility};
 @if(NVF_LIGHTS_PHYSICAL && NVF_AMBIENT_OCCLUSION) import nvforever::ssao_lighting::nvf_cube_spec_ao;
 // NVForever sun visibility (nvforever sun_visibility.rs).
-@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode};
+@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode, nvf_wetness, nvf_wet_tint};
 
 @if(STANDARD_MATERIAL_SPECULAR_TRANSMISSION) import package::transmission;
 
@@ -506,12 +506,24 @@ fn nvf_apply_pbr_lighting(
     nvf_weights: vec2<f32>,
 ) -> vec4<f32> {
     var output_color: vec4<f32> = in.material.base_color;
+    // NVForever Wet World (nvforever sun_visibility.rs `wet`, Nuclear Sunset fork): what
+    // faces up gets darker by the wet colour and glossier while the world is wet.
+    @if(NVF_SUN_VISIBILITY)
+    let nvf_wet = nvf_wetness(in.N);
+    @if(NVF_SUN_VISIBILITY)
+    if nvf_wet > 0.0 {
+        output_color = vec4<f32>(output_color.rgb * mix(vec3<f32>(1.0), nvf_wet_tint(), nvf_wet), output_color.a);
+    }
 
     let emissive = in.material.emissive;
 
     // calculate non-linear roughness from linear perceptualRoughness
     let metallic = in.material.metallic;
+    @if(!NVF_SUN_VISIBILITY)
     let perceptual_roughness = in.material.perceptual_roughness;
+    // NVForever Wet World: wet surfaces are glossier.
+    @if(NVF_SUN_VISIBILITY)
+    let perceptual_roughness = mix(in.material.perceptual_roughness, min(in.material.perceptual_roughness, 0.2), nvf_wet);
     let roughness = lighting::perceptualRoughnessToRoughness(perceptual_roughness);
     let ior = in.material.ior;
     let thickness = in.material.thickness;
@@ -861,15 +873,15 @@ fn nvf_apply_pbr_lighting(
         if nvf_display { nvf_direct += nvf_point_display(light_id, in.world_position.xyz, in.N) * shadow * mix(nvf_ao_lamps, nvf_ao_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)); }
         @if(NVF_LIGHTS_DISPLAY && !NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION)
         if nvf_display { direct_light -= light_contrib * (max(shadow, 0.0) * (1.0 - mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)))); }
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
         if nvf_display { nvf_direct += nvf_point_display(light_id, in.world_position.xyz, in.N) * shadow * mix(nvf_ao_lamps, nvf_ao_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)); }
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
         if nvf_display { direct_light -= light_contrib * (max(shadow, 0.0) * (1.0 - mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)))); }
         // NVForever RT lamp shadows (nvforever rt_shadows.rs): a slotted lamp on a receiver is a
         // shadowed lamp here, its shadow in full (no ALC fade).
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
         if nvf_display { nvf_direct += nvf_point_display(light_id, in.world_position.xyz, in.N) * shadow * mix(nvf_ao_lamps, nvf_ao_shadowed, select(0.0, select(shadows::nvf_shadow_fade(light_id), 1.0, nvf_rt_slot < 4u), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && ((view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u || nvf_rt_slot < 4u))); }
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
         if nvf_display { direct_light -= light_contrib * (max(shadow, 0.0) * (1.0 - mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, select(shadows::nvf_shadow_fade(light_id), 1.0, nvf_rt_slot < 4u), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && ((view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u || nvf_rt_slot < 4u))))); }
         // NVForever Physical lighting (nvforever lights.rs, lights/display_shader.rs): the lamp's whole
         // linear light with the shadow held to 0, the lamps' ambient occlusion factor in a world
@@ -877,8 +889,13 @@ fn nvf_apply_pbr_lighting(
         // shapes (#5133).
         @if(NVF_LIGHTS_PHYSICAL && !FIRST_PERSON_DEPTH && !NVF_AMBIENT_OCCLUSION)
         direct_light += light_contrib * max(shadow, 0.0); // nvf_physical_point
-        @if(NVF_LIGHTS_PHYSICAL && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION)
+        @if(NVF_LIGHTS_PHYSICAL && !NVF_LIGHTS_RT_SHADOWS && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION)
         direct_light += light_contrib * max(shadow, 0.0) * select(vec3(1.0), select(nvf_ao_lamps, nvf_ao_shadowed, (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u), nvf_display);
+        @if(NVF_LIGHTS_PHYSICAL && NVF_LIGHTS_RT_SHADOWS && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
+        direct_light += light_contrib * max(shadow, 0.0) * select(vec3(1.0), select(nvf_ao_lamps, nvf_ao_shadowed, (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u), nvf_display);
+        // NVForever RT lamp shadows: a slotted lamp on a receiver is a shadowed lamp here too.
+        @if(NVF_LIGHTS_PHYSICAL && NVF_LIGHTS_RT_SHADOWS && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
+        direct_light += light_contrib * max(shadow, 0.0) * select(vec3(1.0), select(nvf_ao_lamps, nvf_ao_shadowed, (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && ((view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u || nvf_rt_slot < 4u)), nvf_display);
         @if(NVF_LIGHTS_PHYSICAL && FIRST_PERSON_DEPTH)
         var nvf_fp_contrib = light_contrib;
         @if(NVF_LIGHTS_PHYSICAL && FIRST_PERSON_DEPTH)
@@ -1057,15 +1074,15 @@ fn nvf_apply_pbr_lighting(
         if nvf_display { nvf_direct += nvf_spot_display(light_id, in.world_position.xyz, in.N) * shadow * mix(nvf_ao_lamps, nvf_ao_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)); }
         @if(NVF_LIGHTS_DISPLAY && !NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION)
         if nvf_display { direct_light -= light_contrib * (max(shadow, 0.0) * (1.0 - mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)))); }
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
         if nvf_display { nvf_direct += nvf_spot_display(light_id, in.world_position.xyz, in.N) * shadow * mix(nvf_ao_lamps, nvf_ao_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)); }
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
         if nvf_display { direct_light -= light_contrib * (max(shadow, 0.0) * (1.0 - mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, shadows::nvf_shadow_fade(light_id), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u)))); }
         // NVForever RT lamp shadows (nvforever rt_shadows.rs): a slotted lamp on a receiver is a
         // shadowed lamp here, its shadow in full (no ALC fade).
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
         if nvf_display { nvf_direct += nvf_spot_display(light_id, in.world_position.xyz, in.N) * shadow * mix(nvf_ao_lamps, nvf_ao_shadowed, select(0.0, select(shadows::nvf_shadow_fade(light_id), 1.0, nvf_rt_slot < 4u), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && ((view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u || nvf_rt_slot < 4u))); }
-        @if(NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
+        @if(NVF_LIGHTS_DISPLAY && NVF_LIGHTS_RT_SHADOWS && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
         if nvf_display { direct_light -= light_contrib * (max(shadow, 0.0) * (1.0 - mix(nvf_ao_spec, nvf_ao_spec_shadowed, select(0.0, select(shadows::nvf_shadow_fade(light_id), 1.0, nvf_rt_slot < 4u), (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && ((view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u || nvf_rt_slot < 4u))))); }
         // NVForever Physical lighting (nvforever lights.rs, lights/display_shader.rs): the lamp's whole
         // linear light with the shadow held to 0, the lamps' ambient occlusion factor in a world
@@ -1073,8 +1090,13 @@ fn nvf_apply_pbr_lighting(
         // shapes (#5133).
         @if(NVF_LIGHTS_PHYSICAL && !FIRST_PERSON_DEPTH && !NVF_AMBIENT_OCCLUSION)
         direct_light += light_contrib * max(shadow, 0.0); // nvf_physical_spot
-        @if(NVF_LIGHTS_PHYSICAL && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION)
+        @if(NVF_LIGHTS_PHYSICAL && !NVF_LIGHTS_RT_SHADOWS && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION)
         direct_light += light_contrib * max(shadow, 0.0) * select(vec3(1.0), select(nvf_ao_lamps, nvf_ao_shadowed, (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u), nvf_display);
+        @if(NVF_LIGHTS_PHYSICAL && NVF_LIGHTS_RT_SHADOWS && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION && !NVF_RT_SHADOWS)
+        direct_light += light_contrib * max(shadow, 0.0) * select(vec3(1.0), select(nvf_ao_lamps, nvf_ao_shadowed, (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && (view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u), nvf_display);
+        // NVForever RT lamp shadows: a slotted lamp on a receiver is a shadowed lamp here too.
+        @if(NVF_LIGHTS_PHYSICAL && NVF_LIGHTS_RT_SHADOWS && !FIRST_PERSON_DEPTH && NVF_AMBIENT_OCCLUSION && NVF_RT_SHADOWS)
+        direct_light += light_contrib * max(shadow, 0.0) * select(vec3(1.0), select(nvf_ao_lamps, nvf_ao_shadowed, (in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u && ((view_bindings::clustered_lights.data[light_id].flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u || nvf_rt_slot < 4u)), nvf_display);
         @if(NVF_LIGHTS_PHYSICAL && FIRST_PERSON_DEPTH)
         var nvf_fp_contrib = light_contrib;
         @if(NVF_LIGHTS_PHYSICAL && FIRST_PERSON_DEPTH)

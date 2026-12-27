@@ -31,7 +31,7 @@ mod tests {
         for physical in [false, true] {
             for sss in [false, true] {
                 for other in [false, true] {
-                    let run = PbrFunctionsRun { physical, sss, rt_hard: other && !physical, pairing: other && physical };
+                    let run = PbrFunctionsRun { physical, sss, rt_hard: other, pairing: other && physical };
                     let text = hooked(run);
                     assert!(!text.contains("@if(NVF_LIGHTS_") && !text.lines().any(|l| l.contains("@if(") && l.contains("NVF_LIGHTS_")), "{run:?} left a run def");
                     assert_eq!(text.matches('{').count(), text.matches('}').count(), "{run:?}");

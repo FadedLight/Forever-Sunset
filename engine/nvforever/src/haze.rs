@@ -763,7 +763,7 @@ mod tests {
         // The fog uniform's far as the sky writes it (sky.rs apply_cell_fog_scaled).
         let be_y = |fog_density: f32| {
             let mut fog = DistanceFog::default();
-            crate::sky::apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, fog_density, 1.0, 1.0);
+            crate::sky::apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, fog_density, 1.0, 1.0, 1.0);
             match fog.falloff {
                 FogFalloff::Atmospheric { extinction, .. } => extinction.y,
                 FogFalloff::Linear { end, .. } => end,

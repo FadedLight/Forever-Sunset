@@ -211,6 +211,11 @@ type UpParts<'a> = (Option<&'a ChildOf>, Option<&'a RefVisual>, Has<ActorRig>, H
 /// Used for RT effects parts and for the active sequence of a watched emissive blend.
 type Rigs<'w, 's> = Query<'w, 's, RigParts>;
 type RigParts = (Has<crate::doors::DoorRig>, Has<crate::activators::ActivatorRig>, Has<crate::swing_traps::TrapRig>, Has<crate::wrecks::WreckRig>, Option<&'static crate::object_anims::GroupRig>, Has<nvf_assets::anim_play::Playing>);
+/// A lamp of no cell that an exterior's window takes all the same: the war show's
+/// (benchmark/battle.rs), which hang in the open. Nothing of a played game has it.
+#[derive(Component)]
+pub(crate) struct WindowLamp;
+
 type LampParts<'a> = (
     Entity,
     &'a GlobalTransform,
@@ -219,7 +224,7 @@ type LampParts<'a> = (
     Option<&'a SpotLight>,
     Option<&'a MovingLight>,
     Option<&'a RenderLayers>,
-    (Has<PlayerFlashlight>, Has<PhotoLightSource>, Has<OnActor>, Option<&'a ShadowSource>, Option<&'a LightEmittance>),
+    (Has<PlayerFlashlight>, Has<PhotoLightSource>, Has<OnActor>, Option<&'a ShadowSource>, Option<&'a LightEmittance>, Has<WindowLamp>),
 );
 type Lamps<'w, 's> = Query<'w, 's, LampParts<'static>, Or<(With<PointLight>, With<SpotLight>)>>;
 type SunParts<'a> = (&'a DirectionalLight, &'a GlobalTransform, &'a InheritedVisibility, Option<&'a RenderLayers>, Has<ArmsShade>);
@@ -498,13 +503,13 @@ impl Lighting<'_, '_> {
     /// display sum's mark, a lamp too deep below its root, and the limit. A lamp under another cell
     /// than the interior (one left from the cell before, for a frame) is none of it.
     pub(crate) fn seen(&self, interior: Entity, most: usize) -> Result<LightSeen, String> {
-        self.seen_where(|cell| cell.is_none_or(|c| c == interior), |_| true, most, usize::MAX)
+        self.seen_where(|cell, _| cell.is_none_or(|c| c == interior), |_| true, most, usize::MAX)
     }
 
     /// The light of a window of the exterior (#3009, the exterior window's sun) [design], as it
     /// shines in this frame, at most `most` lamps and directionals: the ambient and the directionals
     /// as [`Lighting::seen`] reads them, and the lamps under the window's loaded exterior cells
-    /// (those of no cell, a script's, are not: as the window's shapes) whose sphere meets the
+    /// (those of no cell, a script's, are not: as the window's shapes; but [`WindowLamp`]s are) whose sphere meets the
     /// scope's box. Refused as `seen` refuses, or if the scan visits more than `candidates` lamps.
     pub(crate) fn seen_window(&self, scope: &WindowScope, most: usize, candidates: usize) -> Result<LightSeen, String> {
         let b = scope.bounds;
@@ -513,7 +518,7 @@ impl Lighting<'_, '_> {
             let d = p.clamp(b.min, b.max) - p;
             d.length_squared() <= l.range * l.range
         };
-        self.seen_where(|cell| cell.is_some_and(|c| scope.cells.contains(&c)), meets, most, candidates)
+        self.seen_where(|cell, open| cell.map_or(open, |c| scope.cells.contains(&c)), meets, most, candidates)
     }
 
     /// The ambient and the directionals alone, as [`Lighting::seen`] reads them, in this frame: what
@@ -536,8 +541,8 @@ impl Lighting<'_, '_> {
         Ok((e, cam_layers, LightSeen { ambient: rgb(self.ambient.color, self.ambient.brightness * e), ..default() }))
     }
 
-    /// [`Lighting::seen`] of the lamps whose cell `under` takes and that `near` takes.
-    fn seen_where(&self, under: impl Fn(Option<Entity>) -> bool, near: impl Fn(&LampSeen) -> bool, most: usize, candidates: usize) -> Result<LightSeen, String> {
+    /// [`Lighting::seen`] of the lamps whose cell (and [`WindowLamp`] mark) `under` takes and that `near` takes.
+    fn seen_where(&self, under: impl Fn(Option<Entity>, bool) -> bool, near: impl Fn(&LampSeen) -> bool, most: usize, candidates: usize) -> Result<LightSeen, String> {
         let mut known = HashMap::new();
         let (e, cam_layers, mut out) = self.base()?;
         let world = RenderLayers::layer(0);
@@ -550,7 +555,7 @@ impl Lighting<'_, '_> {
         // mode's (photo_lights.rs), and a script's attached to an actor or the player
         // (nif_mirror.rs).
         // Fixtures that flicker or pulse are, at their mean.
-        for (index, (lamp, at, shown, point, spot, moving, layers, (pip_boy, photo, on_actor, source, emittance))) in self.lamps.iter().enumerate() {
+        for (index, (lamp, at, shown, point, spot, moving, layers, (pip_boy, photo, on_actor, source, emittance, open))) in self.lamps.iter().enumerate() {
             if index >= candidates {
                 return Err(format!("more than {candidates} candidate lamps"));
             }
@@ -558,7 +563,7 @@ impl Lighting<'_, '_> {
                 continue;
             }
             let up = self.up(lamp, &mut known, None)?;
-            if !under(up.cell) {
+            if !under(up.cell, open) {
                 continue;
             }
             // A light a script hangs on an actor or the player goes with them (marked when it is

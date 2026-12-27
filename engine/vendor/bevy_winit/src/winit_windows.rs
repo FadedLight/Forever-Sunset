@@ -313,7 +313,9 @@ impl WinitWindows {
             let _ = attempt_grab(&winit_window, cursor_options.grab_mode);
         }
 
-        winit_window.set_cursor_visible(cursor_options.visible);
+        if !mouse_left_alone() {
+            winit_window.set_cursor_visible(cursor_options.visible);
+        }
 
         // Do not set the cursor hittest on window creation if it's false, as it will always fail on
         // some platforms and log an unfixable warning.
@@ -432,6 +434,29 @@ fn pointer_supported() -> Result<bool, ExternalError> {
     .unwrap_or(false))
 }
 
+/// Set by [`leave_mouse_alone`].
+static MOUSE_LEFT_ALONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// NVForever: this process never holds, moves or hides the mouse, whatever its windows ask
+/// for (a test run out of sight, while somebody uses the computer). Called before the app
+/// runs; for the whole process.
+pub fn leave_mouse_alone() {
+    MOUSE_LEFT_ALONE.store(true, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// NVForever: winit's own helper window stays hidden for Windows, which otherwise counts it as
+/// visible though nothing is drawn in it (a test run out of sight). Called before the app is
+/// built; for the whole process. Only Windows has that window.
+pub fn keep_helper_window_hidden() {
+    #[cfg(windows)]
+    winit::platform::windows::keep_event_target_hidden();
+}
+
+/// Whether [`leave_mouse_alone`] was called.
+pub(crate) fn mouse_left_alone() -> bool {
+    MOUSE_LEFT_ALONE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn attempt_grab(
     _winit_window: &WinitWindow,
@@ -448,6 +473,9 @@ pub(crate) fn attempt_grab(
     winit_window: &WinitWindow,
     grab_mode: CursorGrabMode,
 ) -> Result<(), ExternalError> {
+    if mouse_left_alone() {
+        return Ok(());
+    }
     // Do not attempt to grab on web if unsupported (e.g. mobile)
     #[cfg(target_arch = "wasm32")]
     if !pointer_supported()? {

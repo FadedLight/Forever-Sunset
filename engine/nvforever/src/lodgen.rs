@@ -1,6 +1,9 @@
 //! Generated distant terrain: LOD chunks built from the user's own LAND records at a
 //! higher resolution than the game's level-4 LOD (docs/design/generated-lod.md).
 //!
+//! A chunk whose distant ground a mod ships ([`mods_own_ground`]) is not generated: the
+//! mod's own chunk is drawn.
+//!
 //! Pure parts (no ECS): gathering a chunk's landscape, the mesh, the diffuse and normal
 //! bakes, mip chains, BC1 + DDS encoding and the cache. `lod.rs` schedules and draws.
 //! Generated data is game-derived: it is only ever written to NVForever's cache.
@@ -26,6 +29,7 @@ const CHUNK_SIZE: f32 = CHUNK_CELLS as f32 * CELL_SIZE;
 const SKIRT: f32 = 256.0;
 /// Colour where a base texture cannot be loaded (as terrain.rs draws it, sRGB).
 pub(crate) const NO_BASE_SRGB: [f32; 3] = [0.45, 0.42, 0.38];
+
 
 /// Generation parameters (also part of the cache key).
 #[derive(Clone, Debug)]
@@ -341,14 +345,23 @@ pub const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Cache key over the generator version, parameters, worldspace and load order (file
 /// name, size and modification time of each plugin), plus a human-readable manifest.
+#[cfg(test)]
 pub fn cache_key(params: &GenParams, world: &str, data_dir: &Path, plugins: &[String]) -> (String, String) {
+    cache_key_with(params, world, plugins, &|p| Some(fnv_install::child_ci(data_dir, p).unwrap_or_else(|| data_dir.join(p))))
+}
+
+/// [`cache_key`] with the plugins found by `locate` (the run's file system, so a plugin in
+/// an MO2 mod folder counts with its own size and time, not as a missing file of 0 bytes
+/// whose edits would leave stale chunks in the cache [observed: Light's cache manifest,
+/// 2026-12-04, plugins listed with size 0 and time 0]).
+pub fn cache_key_with(params: &GenParams, world: &str, plugins: &[String], locate: &dyn Fn(&str) -> Option<PathBuf>) -> (String, String) {
     let mut manifest = format!(
         "NVForever generated LOD (docs/design/generated-lod.md). Game-derived: do not share.\n\
          generator {GENERATOR_VERSION}\nres {}\ntile {}\nworld {world}\n",
         params.res, params.tile
     );
     for p in plugins {
-        let meta = std::fs::metadata(fnv_install::child_ci(data_dir, p).unwrap_or_else(|| data_dir.join(p))).ok();
+        let meta = locate(p).and_then(|path| std::fs::metadata(path).ok());
         let size = meta.as_ref().map_or(0, |m| m.len());
         let mtime = meta
             .and_then(|m| m.modified().ok())
@@ -855,6 +868,23 @@ mod tests {
         assert_ne!(a, cache_key(&p, "Other", dir, &["A.esm".into()]).0);
         assert_ne!(a, cache_key(&p, "WastelandNV", dir, &["A.esm".into(), "B.esm".into()]).0);
         assert_eq!(a, cache_key(&p, "WastelandNV", dir, &["A.esm".into()]).0);
+    }
+
+    /// A plugin found through the run's file system (an MO2 mod folder) counts with its
+    /// own size: changing it changes the key.
+    #[test]
+    fn cache_key_reads_plugins_where_the_locator_finds_them() {
+        let tmp = std::env::temp_dir().join(format!("nvf-lodgen-key-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("A.esm");
+        let p = GenParams { res: 1024, step: 2, tile: 682.0 };
+        let locate = |name: &str| Some(tmp.join(name));
+        std::fs::write(&file, b"one").unwrap();
+        let (a, manifest) = cache_key_with(&p, "Wasteland", &["A.esm".into()], &locate);
+        assert!(manifest.contains("plugin A.esm 3 "), "{manifest}");
+        std::fs::write(&file, b"longer").unwrap();
+        assert_ne!(a, cache_key_with(&p, "Wasteland", &["A.esm".into()], &locate).0);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

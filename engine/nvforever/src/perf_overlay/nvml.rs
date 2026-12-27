@@ -1,4 +1,4 @@
-//! [design, #2249] Optional Linux NVML reader; no link-time NVIDIA requirement.
+//! [design, #2249] Optional NVML reader, Linux and Windows; no link-time NVIDIA requirement.
 //! [documented] ABI: NVIDIA NVML API Reference, Initialization and Cleanup, Device Queries,
 //! nvmlUtilization_t: https://docs.nvidia.com/deploy/nvml-api/620/api/ .
 
@@ -25,12 +25,31 @@ pub(super) struct Nvml {
     _library: Library,
 }
 
+/// The driver's own library: Windows' from the system folder alone, never from the game's
+/// folder or the search path.
+///
+/// # Safety
+/// Runs the library's initialisers (`Library::new`).
+unsafe fn library() -> Option<Library> {
+    #[cfg(windows)]
+    {
+        use libloading::os::windows::{Library as Win, LOAD_LIBRARY_SEARCH_SYSTEM32};
+        // SAFETY: the caller's contract, and a file name without a path as the flag needs.
+        unsafe { Win::load_with_flags("nvml.dll", LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok().map(Library::from)
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: the caller's contract.
+        unsafe { Library::new("libnvidia-ml.so.1") }.ok()
+    }
+}
+
 impl Nvml {
     pub(super) fn open() -> Option<Self> {
         // SAFETY: [documented] Load the vendor's NVML library and its documented C symbols.
         // [design] Copy function pointers only while retaining their owning library below.
         unsafe {
-            let library = Library::new("libnvidia-ml.so.1").ok()?;
+            let library = library()?;
             let init = *library.get::<unsafe extern "C" fn() -> c_int>(b"nvmlInit_v2\0").ok()?;
             let count = *library.get::<unsafe extern "C" fn(*mut c_uint) -> c_int>(b"nvmlDeviceGetCount_v2\0").ok()?;
             let handle = *library.get::<unsafe extern "C" fn(c_uint, *mut *mut c_void) -> c_int>(b"nvmlDeviceGetHandleByIndex_v2\0").ok()?;
@@ -72,5 +91,18 @@ impl Drop for Nvml {
     fn drop(&mut self) {
         // SAFETY: [design] Matched to one successful init, before `_library` is dropped.
         unsafe { (self.shutdown)() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With an NVIDIA driver a percentage, without one no reader; never a crash.
+    #[test]
+    fn a_reader_gives_a_percentage_or_there_is_none() {
+        if let Some(n) = Nvml::open() {
+            assert!(n.read().is_none_or(|p| (0.0..=100.0).contains(&p)));
+        }
     }
 }

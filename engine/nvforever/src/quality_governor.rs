@@ -22,7 +22,11 @@
 //! **How it decides**: each window's ratio to the target is a reading of the Android thermal
 //! policy (mobile_performance_policy.rs; [`reading`]), so it has the same hysteresis: a step
 //! down after 5 s of sustained load, two at once under heavy load, one step back up after each
-//! 60 s of continuous room. Balanced never takes the second step (switched to from Aggressive
+//! 60 s of continuous room. Aggressive takes its second step too when [`STILL_SECS`] after the
+//! first the load is still there. A game so slow that [`MIN_WINDOW_FRAMES`] would take many
+//! seconds is read after [`WINDOW_SECS`] when most of its frames are heavy load
+//! ([`Window::crawls`]) [observed: a session at 2 fps, 2026-12-26, waited 15 s for its reading, and
+//! before it a minute at 36 to 45 fps for a second step that never came]. Balanced never takes the second step (switched to from Aggressive
 //! at its second step, it holds the first). Where vertical sync holds the
 //! frames to the refresh rate the room cannot be seen, so a window on the target counts as
 //! room; a step back up that has to be undone within [`PROBE_FAIL_SECS`] holds the next one
@@ -91,6 +95,12 @@ pub const MIN_WINDOW_FRAMES: u32 = 30;
 /// Seconds not counted after a frame that did not count (module notes) [design: a travel's
 /// and a menu's first frames stream, compile and settle].
 pub const SETTLE_SECS: f64 = 3.0;
+/// The fewest frames in a reading of a game that crawls ([`Window::crawls`]) [design: a hitch is a
+/// frame or two].
+pub const MIN_CRAWL_FRAMES: u32 = 4;
+/// Load that lasts this long after the first step takes the second, in Aggressive [design: twice
+/// the policy's 5 s, so the first step's effect is in the readings].
+pub const STILL_SECS: u64 = 10;
 /// The most one frame counts for, as a share of the target's frame time [design: a single
 /// hitch of a second in a window of 16 ms frames would otherwise read as two steps of load;
 /// a GPU at a third of the target still reads as heavily loaded].
@@ -340,6 +350,15 @@ struct Window {
     /// Seconds of work: each frame less the limiter's wait, at most [`HITCH_RATIO`] targets.
     busy: f64,
     frames: u32,
+    /// Frames that were heavy load by themselves.
+    heavy: u32,
+}
+
+impl Window {
+    /// Slow all along, not one long hitch: enough frames, three in four of them heavy load.
+    fn crawls(&self) -> bool {
+        self.frames >= MIN_CRAWL_FRAMES && self.heavy * 4 >= self.frames * 3
+    }
 }
 
 /// A change of the overrides in force, and why.
@@ -377,6 +396,8 @@ pub struct Governor {
     backoff_ms: u64,
     /// Room is not counted before this (real milliseconds).
     hold_until_ms: u64,
+    /// Since when, at the first step, every reading was a load (real milliseconds).
+    still_since_ms: Option<u64>,
     in_force: Overrides,
     /// Started at a step carried over from the run before a load, not yet put in force.
     carried: bool,
@@ -433,6 +454,7 @@ impl Governor {
             if !self.ignoring {
                 self.ignoring = true;
                 self.window = Window::default();
+                self.still_since_ms = None;
                 // Neither load nor room: the policy's clocks start again after.
                 self.policy.update(now_ms, true, Some(sample(HOLD_MILLI)));
             }
@@ -462,11 +484,13 @@ impl Governor {
         let period = 1.0 / f64::from(target.fps.max(1));
         let frame = frame_secs.max(0.0);
         self.window.wall += frame;
-        self.window.busy += (frame - waited_secs.max(0.0)).clamp(0.0, HITCH_RATIO * period);
+        let busy = (frame - waited_secs.max(0.0)).clamp(0.0, HITCH_RATIO * period);
+        self.window.busy += busy;
         self.window.frames += 1;
+        self.window.heavy += u32::from(busy >= HOT_RATIO * period);
         // A long hitch can fill the window's time alone: it closes only with enough frames
         // that one capped hitch among them cannot read as a load.
-        if self.window.wall < WINDOW_SECS || self.window.frames < MIN_WINDOW_FRAMES {
+        if self.window.wall < WINDOW_SECS || (self.window.frames < MIN_WINDOW_FRAMES && !self.window.crawls()) {
             return None;
         }
         let w = std::mem::take(&mut self.window);
@@ -480,6 +504,14 @@ impl Governor {
             s.headroom_milli = HOLD_MILLI;
         }
         let before = self.policy.level;
+        if mode == Mode::Aggressive && before == Level::Warm && s.headroom_milli == WARM_MILLI {
+            let since = *self.still_since_ms.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) >= STILL_SECS * 1000 {
+                s.headroom_milli = HOT_MILLI;
+            }
+        } else {
+            self.still_since_ms = None;
+        }
         self.policy.update(now_ms, true, Some(s));
         self.after_step(before, self.policy.level, now_ms);
         Some(format!(
@@ -936,5 +968,33 @@ mod tests {
         }
         assert_eq!(Mode::named("Ludicrous"), None);
         assert_eq!(AdaptiveQuality::default().0, Mode::Off, "off by default");
+    }
+
+    /// Load that the first step does not end takes the second in Aggressive, not in Balanced.
+    #[test]
+    fn load_that_goes_on_takes_the_second_step() {
+        let (mut g, mut now) = (Governor::default(), 0);
+        let changes = play(&mut g, &mut now, Mode::Aggressive, 40, SIXTY, |_, _| 1.36);
+        let steps: Vec<u8> = changes.iter().map(|(_, c)| c.to.steps()).collect();
+        assert_eq!(steps, [1, 2]);
+        assert!(changes[1].0 - changes[0].0 <= (STILL_SECS + 5) * 1000, "{changes:?}");
+        let (mut g, mut now) = (Governor::default(), 0);
+        let changes = play(&mut g, &mut now, Mode::Balanced, 60, SIXTY, |_, _| 1.36);
+        assert_eq!(changes.len(), 1, "{changes:?}");
+    }
+
+    /// 2.5 fps is acted on within seconds; one hitch as long is not a load.
+    #[test]
+    fn a_crawling_game_is_read_soon_and_a_hitch_is_not() {
+        let (mut g, mut now) = (Governor::default(), 0);
+        let changes = play(&mut g, &mut now, Mode::Aggressive, 10, SIXTY, |_, _| 24.0);
+        assert_eq!(changes.first().map(|(_, c)| c.to.steps()), Some(2));
+        assert!(changes[0].0 <= 7000, "{changes:?}");
+        let (mut g, mut now, mut n) = (Governor::default(), 0, 0);
+        let changes = play(&mut g, &mut now, Mode::Aggressive, 40, SIXTY, |_, _| {
+            n += 1;
+            if n % 400 == 0 { 150.0 } else { 0.95 }
+        });
+        assert!(changes.is_empty(), "{changes:?}");
     }
 }

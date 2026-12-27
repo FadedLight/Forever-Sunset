@@ -15,6 +15,10 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use ureq::http::Uri;
 
+/// Sources a home that never changed its list starts with, after the official one (Nuclear
+/// Sunset fork; Light, 2026-12-26: "bundle it in the launcher"). Third parties like any other:
+/// labelled so, and they can be switched off or removed.
+const PRESET: &[&str] = &["jojokengly/NVForever-CodeMods"];
 const OFFICIAL: &str = "LootJunkieAzza/NVForever-Codemods";
 const INDEX: &str = "codemods-index.json";
 const SUMS: &str = "SHA256SUMS.txt";
@@ -24,6 +28,13 @@ const MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
 /// `capabilities::tokens`). The index schema lists the same ones: a test here compares these
 /// with it, and one in fnv-codemod compares it with the game.
 const APIS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1", "0.4"];
+/// Another spelling of a version above that the game takes (`fnv_codemod`'s `API_ALIASES`); the
+/// index schema does not name it.
+const API_ALIASES: &[&str] = &["0.4.1"];
+
+fn knows_api(list: &[&str], api: &str) -> bool {
+    list.contains(&api) || API_ALIASES.contains(&api)
+}
 const SCRIPT_APIS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1", "0.4"];
 
 const PERMISSIONS: &[(&str, &str)] = &[
@@ -536,7 +547,7 @@ impl Release {
 
     /// Why this build can't run the release. The rest of its source still works.
     fn unsupported(&self) -> Option<String> {
-        if !APIS.contains(&self.info.api.as_str()) {
+        if !knows_api(APIS, &self.info.api) {
             return Some(format!(
                 "Needs an NVForever with code-mod API {}. This one supports {}.",
                 self.info.api,
@@ -544,7 +555,7 @@ impl Release {
             ));
         }
         if matches!(self.info.runtime.as_deref(), Some("luau" | "script-host"))
-            && !SCRIPT_APIS.contains(&self.info.api.as_str())
+            && !knows_api(SCRIPT_APIS, &self.info.api)
         {
             return Some(format!(
                 "The game can't run script mods with code-mod API {}. It supports {} for scripts.",

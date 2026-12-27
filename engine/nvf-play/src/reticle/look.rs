@@ -527,7 +527,7 @@ pub fn piece_node(piece: Piece) -> Node {
 // --- The settings rows ---------------------------------------------------------------
 
 /// The crosshair's rows, whose note the preview stands beside (`crate::pause`), in the
-/// page's order (`nvf_settings_layout`'s Display > Crosshair).
+/// page's order (`nvf_settings_layout`'s Interface > Crosshair).
 pub const ROWS: [&str; 22] = [
     "dynamic-crosshair",
     "crosshair-style",

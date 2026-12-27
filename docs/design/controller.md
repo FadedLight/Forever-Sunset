@@ -33,6 +33,24 @@ bytes). Players can override or add mappings without rebuilding by placing a
 `gamecontrollerdb.txt` < `SDL_GAMECONTROLLERCONFIG_FILE` < `SDL_GAMECONTROLLERCONFIG`;
 user overrides win across all 3 tiers).
 
+### 1b. A DualShock 4 on Windows, read directly (sony pads)
+
+[design] On Windows a DualShock 4 (`054C`: `05C4`, `09CC`, `0BA0`) is read from its own HID
+input reports (`engine/nvforever/src/sony_pad.rs`), USB and Bluetooth, short and extended
+report alike ([spec notes](../spec-notes/dualshock4-input.md)), so it works with no
+DS4Windows and no Steam Input. Each pad is a `Gamepad` of its own named
+`PS4 Controller (DualShock 4)` (PlayStation names on Auto). While it is open its
+Windows.Gaming.Input copy is hidden in gilrs (`gilrs::nvf_hidden`) and a copy already
+connected is set back to rest: that copy got no input, or a stale D-pad, from a pad Steam or
+DS4Windows had switched to its extended report, and its held D-pad scrolled menus by
+itself [observed: the owner's logs and report, 2026-12-04 and 2026-12-12]. Input arrives
+only while a game window has the focus. A pad DS4Windows holds for itself (Hide DS4,
+HidHide) is not seen (one log line says so); its virtual Xbox pad works as before. With
+DS4Windows or Steam Input showing a virtual pad too, both pads send the same presses, which
+the menus and controls read once (any pad's press is the press). `NVF_DS4_NATIVE=0` turns
+the reader off. Log: `controller: PS4 Controller (DualShock 4) read directly (USB|Bluetooth,
+054C:09CC)`.
+
 [design, #2200] **Automatic Input Switching**, immediately after Input Device on the
 Controls tab, defaults to ON (`bindings::AUTOMATIC_INPUT_SWITCHING`). It is saved as
 `Automatic Input Switching=1` in `[Controls]`; `0` keeps device selection manual. Old
@@ -263,7 +281,7 @@ one by the gesture made), `bindings.rs` (`SPLITS`, `overlaps`).
 | Built in | `With Menu Mode` | a split hold still in its original control (below) |
 
 Stick directions are presses only. Start is refused as a part of any kind. The Hold time
-(0.25-0.8 s, 0.4 by default), Double-tap window (0.2-0.5 s, 0.3 by default) and Combo
+(0.15-0.6 s, 0.4 by default), Double-tap window (0.2-0.5 s, 0.3 by default) and Combo
 window (50-200 ms, 100 by default) are rows under Controls › Input with a controller, kept
 as `Hold Time`, `Double Tap Window` and `Combo Window` in `[Controller]`.
 
@@ -365,8 +383,9 @@ modifier; each is taken once every button is up. A stick direction is taken at o
   | Repair services | X Repair All |
   | Level up, traits | Y Reset, X Continue, B Back |
   | Tag skills | Y Reset, X Done |
-  | Vigor Tester, SPECIAL page (1048), traits | the left stick is the D-pad: left / right lower / raise the attribute (the Vigor Tester's review row, the SPECIAL page's row), up / down the rows; a step a push past half way (`pad::STICK_PRESS`), held up / down repeats as a held arrow key, left / right does not (`pad::menu_stick`, `key_repeat`) [documented: `love_tester_menu.xml`, `specialbookmenu.xml` give `increase_value` / `decrease_value` the left stick's picture, `trait_select_menu.xml` its Navigate hint; hypothesis: the stick works their `xleft` / `xright`; design: the trait menu, whose file names no stick, #2313] |
+  | Vigor Tester, SPECIAL page (1048), traits | the left stick is the D-pad: left / right lower / raise the attribute (the Vigor Tester's review row, the SPECIAL page's row), up / down the rows; a step a push past half way (`pad::STICK_PRESS`), held up / down repeats as a held arrow key, left / right does not: one point a push, since a repeat spent several at one (`pad::menu_stick`, `key_repeat`) [design, #3640] [documented: `love_tester_menu.xml`, `specialbookmenu.xml` give `increase_value` / `decrease_value` the left stick's picture, `trait_select_menu.xml` its Navigate hint; hypothesis: the stick works their `xleft` / `xright`; design: the trait menu, whose file names no stick, #2313] |
   | List menus [design, #6521] | the left stick is the D-pad too, pressing what the D-pad presses there (the container's and barter menu's left / right their category): the Pip-Boy's STATS, ITEMS and DATA pages but the Local and World Maps (where it moves the highlight box), barter, container, crafting, repair, repair services, item mod, level up, sleep/wait, message, a conversation's topics, the pause menu, the "How many?" box; not the tutorial, the lockpick, VATS or the companion wheel, which read the stick themselves (`pad::menu_stick`). A step a push past half way; held up / down repeats as a held arrow key, left / right does not (`key_repeat`) |
+  | Level up, skills page [#9088] | held left / right repeats too, as a held arrow key does, the one menu where it does (`pad::sideways_repeats`): the skill rows raise and lower while the key is held [documented: their `repeathorizontal`, spec-notes/levelup.md §2], and a level hands out a dozen points. That the original's held D-pad or stick repeats there is a [hypothesis] from the rows' trait (observer check 9088-levelup-held-dpad-repeat); the delay and the rate are `key_repeat`'s own (`FIRST_DELAY` 0.4 s, `INTERVAL` 0.1 s) [design]. The menu's perks page is not told apart (the open menu's code is all `pad::MenuAt` carries for it), and needs no telling: left and right do nothing there |
   | Lockpicking | X Force Lock |
   | Blackjack | A Hit, Y Double/Deal, RT Split/Raise, LT Switch/Lower, X Surrender/Max Bet, B Stay/Exit |
   | Roulette | A Place, Y Remove, X Finish, LT Lower, RT Raise, B Exit |

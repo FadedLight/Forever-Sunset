@@ -195,7 +195,7 @@ Streamline's Reflex (`sl.reflex.dll`) rather than its own calls; without them it
 
 ## Turning it on
 
-In the pause menu, **Settings > Display** (Upscaling and Anti-Aliasing), set **Upscaler** to
+In the pause menu, **Settings > Graphics** (NVIDIA, Upscaling and DirectX 12), set **Upscaler** to
 **DLSS**, and
 **Upscaling mode** to Native AA (DLSS at full resolution, also called DLAA), Quality,
 Balanced, Performance or Ultra Performance. Each mode shows the share of the screen's width and
@@ -264,8 +264,10 @@ With the four frame generation files in the `dlss` folder as well (above), **Set
 Graphics > Frame generation** offers **DLSS**: NVIDIA's DLSS Frame Generation makes frames
 between the real ones, and **Generated frames** below it chooses how many: 2x (one per real
 frame), 3x or 4x (two or three, where the graphics card offers them: the RTX 50 series). On the
-command line: `--frame-generation dlss`. Switching it on or off takes effect at once (the screen
-may blink once as the game remakes its swapchain).
+command line: `--frame-generation dlss`. Switching it off takes effect at once (the screen may
+blink once as the game remakes its swapchain). DLSS chosen while the game runs starts the next
+time the game starts, and the row says so: started in play it froze some players' games (#9543).
+When the game started with it on, switching the upscaler off and on again needs no restart.
 
 It needs:
 
@@ -286,8 +288,8 @@ It needs:
 
 When it cannot run, the DLSS choice is greyed out with the reason: "The DLSS Frame Generation
 files are missing", "Needs an NVIDIA RTX 40 series or newer", "Needs hardware-accelerated GPU
-scheduling", "Needs a newer NVIDIA driver", "Not on this GPU", "Needs an upscaler" or "Needs
-vsync off". Latency reduction turns on with it, through NVIDIA's Reflex. The HUD and menus are
+scheduling", "Needs a newer NVIDIA driver", "Not on this GPU", "Needs an upscaler", "Not with
+HDR" (HDR output: not supported yet) or "Needs vsync off". Latency reduction turns on with it, through NVIDIA's Reflex. The HUD and menus are
 not generated; menus and loading screens show real frames only. The performance overlay's frame
 rate shows the frames shown and, in brackets, the real ones. The log's `DLSS-G:` lines say what
 happened.

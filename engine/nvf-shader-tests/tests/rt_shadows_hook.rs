@@ -73,6 +73,29 @@ fn the_nif_main_pass_with_the_def_reads_the_slots_visibility_and_distances() {
     }
 }
 
+/// Physical lighting's lamp loop reads the slots' visibility too, and with the def off it is the
+/// loop of a run without the hook.
+#[test]
+fn physical_lighting_takes_the_slots_visibility() {
+    for (sss, pairing) in [(false, false), (true, false), (true, true)] {
+        let mut hooked = Compiler::for_run(true, sss, true, pairing);
+        let mut plain = Compiler::for_run(true, sss, false, pairing);
+        for extra in [&[][..], &["NVF_AMBIENT_OCCLUSION"][..], &["NVF_AMBIENT_OCCLUSION", "NVF_RTGI_VOLUME", "MAY_DISCARD"][..], &["FIRST_PERSON_DEPTH", "NVF_AMBIENT_OCCLUSION"][..]] {
+            let mut off = vec!["NVF_PHYSICAL_PBR"];
+            off.extend_from_slice(extra);
+            let on: Vec<&str> = off.iter().copied().chain(["NVF_RT_SHADOWS"]).collect();
+            let without = plain.compile(NIF, &off).wgsl.clone();
+            assert_eq!(items(&hooked.compile(NIF, &off).wgsl), items(&without), "{extra:?}: the same without the def");
+            let compiled = hooked.compile(NIF, &on);
+            if !extra.contains(&"FIRST_PERSON_DEPTH") {
+                for binding in [59, 60, 61] {
+                    assert!(fragment_reads(&compiled, (0, binding)), "{extra:?}: binding {binding}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn wet_ground_is_available_outside_faithful_bounce() {
     let mut compiler = Compiler::with_rt_shadows_hook();
@@ -311,13 +334,19 @@ fn faithful_keeps_its_composed_text() {
     // NVF_SOFT_FADE, so `placed_soft_distance` itself is stripped from the hashed text; what moves the hashes is `soft_fade`'s new
     // signature, its call and the four constants SOFT_DISTANCE, SOFT_SIZE_SHARE, SOFT_SCALE_SAME, SOFT_SCALE_UNIFORM where the composer keeps unused
     // constants (the soft-fade variant is compiled
-    // by `blended_discard.rs`)), with the four sets of definitions
+    // by `blended_discard.rs`),
+    // and for #8996, whose `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT` in vendored `mesh_view_types.wesl` and last-cascade fade in `shadows.wesl` change the composed text,
+    // and for #9699, whose only change to the composed text is `nif_material.wesl`'s vertex colours: an additive shape's
+    // are made linear by the power 2.2 (`emissive_rule.z` 2)),
+    // and for the Nuclear Sunset fork, whose `nif_material.wesl` holds an ordinary lit emitter's light to
+    // its surface colour (`emissive_rule.y` on a lit shape): with upstream v0.10.2's nif_material.wesl and nif_surface_bindings.wesl
+    // put in place of the fork's, upstream's four values came out again (2026-12-24), with the four sets of definitions
     // below. Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0x9c6e_9ec6_d6bb_11e4u64), (true, false, 0x09fe_ed55_f496_5324),
-        (false, true, 0x0601_6ff0_f438_945c), (true, true, 0xffc7_bfb9_46f8_49d0),
+        (false, false, 0x16e9_b130_be0c_7fd8u64), (true, false, 0xdfa2_447f_e221_e930),
+        (false, true, 0x449f_c618_b60d_376a), (true, true, 0xb7f1_24a7_5fed_f7ce),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }

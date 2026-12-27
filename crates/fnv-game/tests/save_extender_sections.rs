@@ -49,6 +49,62 @@ fn filled(f: &Fixture) -> GameSnapshot {
     s
 }
 
+/// Lambdas of units made at run time cannot run after a load, so a save played on for many
+/// starts does not collect them; the newest stays, which keeps its handle from being given
+/// out again. A plugin's (or any other unit's) lambda is kept as it was.
+#[test]
+fn a_save_does_not_collect_the_lambdas_of_run_time_scripts() {
+    let f = fixture();
+    let mut s = filled(&f);
+    s.lambdas.clear();
+    let units = ["ScriptRunner\\gr_mod.txt|SR 0x00000000 unit 0", "Mod.esp|SCPT 0x00000800", "CompileScript|SCPT 0x00000000 unit 0", "ScriptRunner\\gr_mod.txt|SR 0x00000000 unit 0"];
+    for (i, unit) in units.iter().enumerate() {
+        s.lambdas.push(SavedLambda { handle: Some(LAMBDA_BASE + i as u32), unit: (*unit).into(), lambda: fnv_script::ir::XExpr::Num { value: 7.0, text: "7".into() }, inst: None });
+    }
+    let restored = |s: &GameSnapshot| {
+        let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
+        fnv_extender::restore(&f.data, world, GameConfig::default(), s).unwrap()
+    };
+    let handles = |s: &GameSnapshot| s.lambdas.iter().map(|l| l.handle.unwrap() - LAMBDA_BASE).collect::<Vec<_>>();
+    let again = restored(&s).snapshot();
+    assert_eq!(handles(&again), [1, 3]);
+    // An older save names its lambdas by position: the ones kept keep those names.
+    for l in &mut s.lambdas {
+        l.handle = None;
+    }
+    assert_eq!(handles(&restored(&s).snapshot()), [1, 3]);
+}
+
+/// The arrays nothing in the save names go as it is loaded; one a variable holds stays,
+/// with those inside it.
+#[test]
+fn a_load_leaves_out_the_arrays_nothing_holds() {
+    use fnv_script::vm::{ArrayKind, XKey, XVal};
+    let f = fixture();
+    let mut s = filled(&f);
+    let mut make = |entries: Vec<(XKey, XVal)>| {
+        let id = s.ext.new_array(ArrayKind::List, entries);
+        s.ext.retain(&XVal::Array(id));
+        id
+    };
+    // IDs past the small numbers the rest of the save is full of.
+    for _ in 0..5000 {
+        make(Vec::new());
+    }
+    let inner = make(vec![(XKey::Num(0.0), XVal::Str("inside".into()))]);
+    let held = make(vec![(XKey::Num(0.0), XVal::Array(inner))]);
+    let dead = make(vec![(XKey::Num(0.0), XVal::Array(inner))]);
+    s.nx.0.entry(FormId::PLAYER_REF).or_default().fl.insert("mymod:list".into(), fnv_extender::nvse_nx::NxVar { key: "MyMod:List".into(), value: f64::from(held) });
+    assert_eq!(s.ext.array(inner).unwrap().refs, 3);
+    let lambdas = s.lambdas.clone();
+    assert!(s.drop_unheld_arrays() > 4000);
+    assert!(s.ext.array(dead).is_none());
+    assert!(s.ext.array(held).is_some());
+    assert_eq!(s.ext.array(inner).unwrap().refs, 2, "the dropped array's hold is gone too");
+    assert_eq!(s.lambdas, lambdas);
+    assert_eq!(s.drop_unheld_arrays(), 0, "a second load finds nothing more");
+}
+
 #[test]
 fn every_extender_section_survives_a_round_trip() {
     let f = fixture();

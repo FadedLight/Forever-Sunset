@@ -39,13 +39,15 @@
 //!   [hypothesis]. A record without a curve plays the default 100, 50, 20, 5, 0. A sound
 //!   with the 2D flag is played "with no 3D positioning or inner/outer radii" [documented:
 //!   GECK wiki Sound]: as loud wherever it is asked for, unless it also has the 2D Radius
-//!   flag, which keeps the radii ([`no_radii`], [`placed_gain`], #3444). What another actor
+//!   flag, which keeps the radii ([`no_radii`], [`placed_gain`], #3444). So is a script's
+//!   sound of a stereo file with neither flag (PlaySound3D; audio.md §15.6, #9507). What another actor
 //!   sounds ([`ActorSound`]) goes by the record's distances whatever its flags [design].
 //! - **Panning** [design; how the game places sounds is not known]: a sound with a place
 //!   is heard more on the side of the listener it is on ([`pan_gains`]): the ear facing
 //!   it hears it whole, the other ear loses up to [`PAN_DEPTH`] of it, by how far to the
 //!   side it is (straight ahead, behind, above or below: both ears alike). A panned sound
-//!   is played in stereo, its channels mixed to one first. The listener is the player's
+//!   is played in stereo, its channels mixed to one first. One with the 2D or the 2D Radius
+//!   flag is not panned ([`unpanned`]). The listener is the player's
 //!   eye, facing the player's heading; [`pan_sounds`] follows the listener while a sound
 //!   plays ([`SoundAt`]), and the sound's gains ease to the new ones, a whole unit over
 //!   [`PAN_EASE`] (20 ms, #2217), its first frame at them as they are, one pair of gains
@@ -114,7 +116,7 @@ use bevy::tasks::{futures::check_ready, IoTaskPool, Task, TaskPool};
 use fnv_combat::fx::{FxForms, Sound, DEFAULT_ATTENUATION_CURVE};
 use fnv_combat::rng::SplitMix;
 use fnv_sim::FormId;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZero;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -128,14 +130,18 @@ pub struct SfxSettings {
     pub volume: f32,
     /// World sounds through the acoustic space's reverb ([`crate::reverb`]).
     pub reverb: bool,
+    /// Far sounds arrive late and duller ([`Air`]).
+    pub distance: bool,
     /// Placed sounds muffled by what stands between them and the listener
     /// ([`crate::occlusion`]); off by default.
     pub occlusion: bool,
+    /// The echo from the walls around the listener ([`crate::room_echo`]); off by default.
+    pub room_echo: bool,
 }
 
 impl Default for SfxSettings {
     fn default() -> Self {
-        SfxSettings { play: true, volume: 1.0, reverb: true, occlusion: false }
+        SfxSettings { play: true, volume: 1.0, reverb: true, distance: false, occlusion: false, room_echo: false }
     }
 }
 
@@ -218,6 +224,9 @@ struct ScriptPlayed(FormId);
 pub struct ScriptSounds {
     pub plays: Vec<(u32, FormId, Option<[f32; 3]>)>,
     pub stops: Vec<(FormId, u32)>,
+    /// Requests at a reference outside the loaded cells: a stereo file with neither 2D flag
+    /// is not heard whole from there, but by its distances [design, #9507].
+    pub away: BTreeSet<u32>,
     pub heard: Vec<(u32, Option<f32>)>,
     /// Sounds made for files (`fnv_extender::nvse_jg9`, PlaySoundFromPath and the like): the
     /// id, the Data path and whether it goes round; played as SOUNs from then on.
@@ -1000,6 +1009,54 @@ impl<T: Decodable + TypePath + Clone> Decodable for Panned<T> {
     }
 }
 
+/// Game units in a metre, and the speed of sound in air at about 20 °C (m/s).
+const UNITS_PER_METRE: f32 = 70.0;
+const SPEED_OF_SOUND: f32 = 343.0;
+
+/// What the air between a one-shot and the listener does to it, NVForever's own and only
+/// with the "Distance sound" setting on [design: Light, 2026-12-05, "sound travels like
+/// realistic gunshot sounds"; step 1 of ray traced audio]: it arrives late by the time
+/// sound takes, and the high frequencies fade with the distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Air {
+    /// Seconds of silence before it, at the speed it is played.
+    pub delay: f32,
+    /// The one-pole low-pass's cutoff (Hz).
+    pub cutoff: f32,
+}
+
+impl Air {
+    /// For a sound `distance` game units away. The cutoff halves at 100 m and stops at
+    /// 1.5 kHz [design: to be tuned by ear].
+    pub fn at(distance: f32) -> Air {
+        let metres = distance.max(0.0) / UNITS_PER_METRE;
+        Air { delay: metres / SPEED_OF_SOUND, cutoff: (20_000.0 / (1.0 + metres / 100.0)).max(1_500.0) }
+    }
+}
+
+/// [`Air`] as a playing goes through it.
+#[derive(Clone, Copy, Debug)]
+struct AirRun {
+    /// Silent frames still to come, and the low-pass's share of each new sample.
+    wait: usize,
+    share: f32,
+    last: [f32; 2],
+}
+
+impl AirRun {
+    /// For a file of `rate` frames a second played `speed` times as fast.
+    fn new(air: Air, rate: u32, speed: f32) -> AirRun {
+        let share = 1.0 - (-std::f32::consts::TAU * air.cutoff / rate.max(1) as f32).exp();
+        AirRun { wait: (air.delay * speed * rate as f32) as usize, share: share.clamp(0.0, 1.0), last: [0.0; 2] }
+    }
+
+    fn filter(&mut self, l: f32, r: f32) -> (f32, f32) {
+        self.last[0] += (l - self.last[0]) * self.share;
+        self.last[1] += (r - self.last[1]) * self.share;
+        (self.last[0], self.last[1])
+    }
+}
+
 /// Decoded samples of a sound file.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct PcmSound {
@@ -1016,6 +1073,8 @@ pub struct PcmSound {
     /// This playing goes round ([`start_looping`]): from the start once, then its loop
     /// region over and over (the whole file without one), never ending.
     looped: bool,
+    /// The air it comes through, with the speed it is played at.
+    air: Option<(Air, f32)>,
 }
 
 impl PcmSound {
@@ -1077,6 +1136,7 @@ pub struct PcmDecoder {
     ease: PanEase,
     right: Option<Sample>,
     reverb: Option<Reverb>,
+    air: Option<AirRun>,
 }
 
 impl PcmDecoder {
@@ -1101,14 +1161,19 @@ impl PcmDecoder {
     /// first two channels); `None` at the end.
     fn stereo_frame(&mut self) -> Option<(Sample, Sample)> {
         let c = self.sound.channels.max(1) as usize;
+        if let Some(a) = self.air.as_mut().filter(|a| a.wait > 0) {
+            a.wait -= 1;
+            return Some((0.0, 0.0));
+        }
         self.wrap();
         let frame = self.sound.samples.get(self.at..self.at + c)?;
         self.at += c;
-        match &self.sound.pan {
-            Some(pan) => pan_frame(frame.iter().copied(), c, pan, &mut self.ease, None),
-            None if c == 1 => Some((frame[0], frame[0])),
-            None => Some((frame[0], frame[1])),
-        }
+        let (l, r) = match &self.sound.pan {
+            Some(pan) => pan_frame(frame.iter().copied(), c, pan, &mut self.ease, None)?,
+            None if c == 1 => (frame[0], frame[0]),
+            None => (frame[0], frame[1]),
+        };
+        Some(self.air.as_mut().map_or((l, r), |a| a.filter(l, r)))
     }
 }
 
@@ -1151,7 +1216,8 @@ impl Source for PcmDecoder {
             return None;
         }
         let tail = self.reverb.as_ref().map_or(0.0, Reverb::seconds_left);
-        Some(Duration::from_secs_f64(self.sound.seconds() + tail as f64))
+        let late = self.sound.air.map_or(0.0, |(a, speed)| a.delay * speed);
+        Some(Duration::from_secs_f64(self.sound.seconds() + (tail + late) as f64))
     }
 }
 
@@ -1160,7 +1226,8 @@ impl Decodable for PcmSound {
 
     fn decoder(&self) -> PcmDecoder {
         let reverb = self.reverb.as_ref().map(|p| p.reverb(self.rate));
-        PcmDecoder { sound: self.clone(), at: 0, ease: PanEase::new(self.rate), right: None, reverb }
+        let air = self.air.map(|(a, speed)| AirRun::new(a, self.rate, speed));
+        PcmDecoder { sound: self.clone(), at: 0, ease: PanEase::new(self.rate), right: None, reverb, air }
     }
 }
 
@@ -1226,7 +1293,7 @@ impl PcmSound {
 
     /// Interleaved samples (`channels` per frame, `rate` frames per second), unplaced.
     pub fn from_samples(samples: Vec<f32>, channels: u16, rate: u32) -> PcmSound {
-        PcmSound { samples: samples.into(), channels, rate, pan: None, reverb: None, loop_region: None, looped: false }
+        PcmSound { samples: samples.into(), channels, rate, pan: None, reverb: None, loop_region: None, looped: false, air: None }
     }
 
     /// The file's loop region in frames (`smpl`), when it has one.
@@ -1336,11 +1403,15 @@ pub fn distance_gain(s: &Sound, distance: f32) -> f32 {
 /// Whether a sound has no inner and outer radius, so is as loud at any distance: the 2D
 /// flag "forces playback in 2D with no 3D positioning or inner/outer radii settings in the
 /// game world" [documented: GECK wiki Sound]. One that also has 2D Radius ("with ...
-/// inner/outer radii settings", same page) keeps its radii [hypothesis: the radius flag
-/// wins; most records with both are placed loops with radii, LonesomeRoad.esm's winds and
-/// rocket, which would else be heard from anywhere].
+/// inner/outer radii settings", same page) keeps its radii [observed: audio.md §15.6].
 pub fn no_radii(s: &Sound) -> bool {
     s.has("2D") && !s.has("2D Radius")
+}
+
+/// Whether a sound at a place is heard on no side whatever its file: with the 2D flag, and
+/// with 2D Radius, which fades all the same [observed: audio.md §15.6, #9507].
+pub fn unpanned(s: &Sound) -> bool {
+    s.has("2D") || s.has("2D Radius")
 }
 
 /// The gain of a sound asked for at a place `distance` units from the listener: whole for
@@ -1675,8 +1746,8 @@ enum Wanted {
     /// [`ActorSound`]: once, at a place, by the record's distances.
     Actor([f32; 3]),
     /// A sound a script played: its id (for [`ScriptSounds::heard`]), its place, and
-    /// whether it goes round until StopSound (the Loop flag).
-    Script { id: u32, at: Option<[f32; 3]>, looping: bool },
+    /// whether it goes round until StopSound (the Loop flag); `away`: [`ScriptSounds::away`].
+    Script { id: u32, at: Option<[f32; 3]>, looping: bool, away: bool },
 }
 
 /// A request waiting for its file: the SOUN, the file picked for it (a folder's random
@@ -2510,8 +2581,9 @@ fn play(
             continue;
         }
         let looping = sfx.forms.sounds.get(&sound).is_some_and(|s| s.has("Loop"));
-        request(&mut out, sfx, vfs, &mut ss.heard, sound, Wanted::Script { id, at, looping });
+        request(&mut out, sfx, vfs, &mut ss.heard, sound, Wanted::Script { id, at, looping, away: ss.away.contains(&id) });
     }
+    ss.away.clear();
 }
 
 /// The decodes finished on the workers taken in, then the waiting requests whose file is
@@ -2843,8 +2915,15 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
     let (settings, eye) = (out.settings, out.player.map(Player::eye));
     let placed = at.zip(out.player).map(|(at, p)| SoundAt::new(at, Some(p), out.second));
     let distance = at.zip(eye).map(|(at, e)| ((at[0] - e[0]).powi(2) + (at[1] - e[1]).powi(2) + (at[2] - e[2]).powi(2)).sqrt());
+    // A script's sound (PlaySound3D) of a stereo file with neither 2D flag is as loud at any
+    // distance, on no side [observed: audio.md §15.6]; the other one-shots' as before.
+    let stereo = matches!(wanted, Wanted::Script { away: false, .. }) && !unpanned(s) && out.assets.get(&handle).is_some_and(|p| p.channels > 1);
     // Another actor's sound goes by its distances also when it is 2D ([`ActorSound`]).
-    let at_distance = |d: f32| if matches!(wanted, Wanted::Actor(_)) { distance_gain(s, d) } else { placed_gain(s, d) };
+    let at_distance = |d: f32| match wanted {
+        Wanted::Actor(_) => distance_gain(s, d),
+        _ if stereo && d.is_finite() => 1.0,
+        _ => placed_gain(s, d),
+    };
     // As loud as the nearer listener hears it ([`heard_by`]; the sound cover keeps the player's own distance),
     // but at full gain where the sound is 2D at its own place.
     let own_place = sfx.placed_2d.contains(&sound);
@@ -2863,16 +2942,21 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         }
     };
     let seconds = out.assets.get(&handle).map_or(0.0, |p| p.seconds() as f32) / speed;
-    debug!("sfx: {name} {path} gain {gain:.3}{} speed {speed:.2}", distance.map_or(String::new(), |d| format!(" at {d:.0} units")));
+    let flat = match (s.has("2D"), s.has("2D Radius")) {
+        (true, _) => ", 2D",
+        (false, true) => ", 2D Radius",
+        _ if stereo => ", stereo",
+        _ => "",
+    };
+    debug!("sfx: {name} {path} gain {gain:.3}{}{flat} speed {speed:.2}", distance.map_or(String::new(), |d| format!(" at {d:.0} units")));
     // What became of a sound key ([`KeyedSound`]): its file, gain and place.
     let log_key = |became: &str| {
         if let Wanted::Keyed(at) = wanted {
-            let flat = if s.has("2D") { ", 2D" } else { "" };
             let away = distance.map_or(String::new(), |d| format!(", {d:.0} units away"));
             info!("sfx: sound key {name} {became}: {path}, {seconds:.1} s, gain {gain:.3}{flat}, asked at ({:.0}, {:.0}, {:.0}){away}", at[0], at[1], at[2]);
         }
     };
-    // Under water a sound so flagged is not heard; a 2D one is not panned (audio.md §15.2).
+    // Under water a sound so flagged is not heard.
     if sfx.submerged && s.has("Mute When Submerged") {
         log_key("not heard (muted under water)");
         sfx.muted_submerged += 1;
@@ -2889,7 +2973,8 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         sfx.cover_notes.push((static_gain(s) * at_distance(d), d, seconds));
     }
     let placed = match placed {
-        Some(_) if s.has("2D") && !own_place => {
+        // Not panned: its file as it is, both channels (audio.md §15.6).
+        Some(_) if (unpanned(s) || stereo) && !own_place => {
             sfx.flat_2d += 1;
             None
         }
@@ -2995,7 +3080,7 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
     if reverb.is_none() && sfx.room_reverb.is_some() && settings.reverb && crate::reverb::send_of(s.reverb_attenuation_percent) <= 0.0 {
         sfx.reverb_kept_out += 1;
     }
-    if distance.is_some() && !no_radii(s) && s.attenuation_curve.is_some_and(|c| c != DEFAULT_ATTENUATION_CURVE) {
+    if distance.is_some() && !no_radii(s) && !stereo && s.attenuation_curve.is_some_and(|c| c != DEFAULT_ATTENUATION_CURVE) {
         sfx.own_curve += 1;
     }
     if let Some(ref p) = reverb {
@@ -3003,11 +3088,16 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         sfx.reverb_send_sum += p.send;
         debug!("sfx: {name} through reverb {} (send {:.2})", p.preset.name, p.send);
     }
+    // Only a sound at a place comes through the air.
+    let air = distance.filter(|_| settings.distance && placed.is_some()).map(Air::at);
+    if let (Some(a), Some(d)) = (air.filter(|a| a.delay >= 0.2), distance) {
+        info!("sfx distance: {name} {:.0} m away, {:.0} ms late, highs to {:.0} Hz", d / UNITS_PER_METRE, a.delay * 1000.0, a.cutoff);
+    }
     let needs_controls = out.pipeline.as_deref().is_some_and(|p| p.audio_mods_active)
         || params.level_db != 0.0
         || params.muffle > 0.0
         || params.lowpass_hz.is_some();
-    let own = |pcm: PcmSound, pan: Option<Pan>, reverb: Option<RoomSend>| PcmSound { pan, reverb, ..pcm };
+    let own = |pcm: PcmSound, pan: Option<Pan>, reverb: Option<RoomSend>| PcmSound { pan, reverb, air: air.map(|a| (a, speed)), ..pcm };
     let (mut e, tracked_controls) = match (placed, out.assets.get(&handle).cloned()) {
         // This playing's own asset: the samples are shared, the pan and reverb are its own.
         (Some(placed), Some(pcm)) => {
@@ -3173,6 +3263,7 @@ impl Plugin for SfxPlugin {
             .add_systems(Last, (release_files, report));
         add_late_start(app);
         crate::reverb::build(app);
+        crate::room_echo::build(app);
         crate::occlusion::build(app);
         crate::audio_decide::build(app);
     }
@@ -3181,6 +3272,21 @@ impl Plugin for SfxPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_far_sound_comes_late_and_duller() {
+        // 200 m at 70 units a metre: 0.583 s at 343 m/s.
+        let far = Air::at(200.0 * 70.0);
+        assert!((far.delay - 0.5831).abs() < 1e-3, "{far:?}");
+        assert!(far.cutoff < Air::at(10.0 * 70.0).cutoff);
+        assert_eq!(Air::at(100_000.0 * 70.0).cutoff, 1_500.0);
+        assert_eq!(Air::at(0.0).delay, 0.0);
+        // The delay is silence first, longer in file frames when the file plays faster.
+        let pcm = PcmSound { pan: Some(Pan::new([1.0, 1.0])), air: Some((Air { delay: 0.01, cutoff: 20_000.0 }, 2.0)), ..PcmSound::from_samples(vec![1.0; 4], 1, 1000) };
+        let out: Vec<f32> = pcm.decoder().collect();
+        assert_eq!(out.len(), (20 + 4) * 2);
+        assert!(out[..40].iter().all(|&s| s == 0.0) && out[40] > 0.0, "{:?}", &out[36..]);
+    }
 
     #[test]
     fn the_voice_limit_holds_back_a_crowd() {
@@ -3334,13 +3440,13 @@ mod tests {
     #[test]
     fn a_panned_sound_is_stereo() {
         let pan = Pan::new([1.0, 0.5]);
-        let mono = PcmSound { samples: vec![0.8, -0.4].into(), channels: 1, rate: 22050, pan: Some(pan.clone()), reverb: None, loop_region: None, looped: false };
+        let mono = PcmSound { samples: vec![0.8, -0.4].into(), channels: 1, rate: 22050, pan: Some(pan.clone()), reverb: None, loop_region: None, looped: false, air: None };
         let d = mono.decoder();
         assert_eq!(d.channels().get(), 2);
         assert_eq!(d.collect::<Vec<_>>(), vec![0.8, 0.4, -0.4, -0.2]);
         // Stereo in: the two channels are mixed to one, then placed; a frame cut short
         // at the end is dropped.
-        let stereo = PcmSound { samples: vec![0.2, 0.6, 1.0, 1.0, 0.5].into(), channels: 2, rate: 22050, pan: Some(pan.clone()), reverb: None, loop_region: None, looped: false };
+        let stereo = PcmSound { samples: vec![0.2, 0.6, 1.0, 1.0, 0.5].into(), channels: 2, rate: 22050, pan: Some(pan.clone()), reverb: None, loop_region: None, looped: false, air: None };
         assert_eq!(stereo.decoder().collect::<Vec<_>>(), vec![0.4, 0.2, 1.0, 0.5]);
         // Not placed: as it is.
         let plain = PcmSound { pan: None, ..mono.clone() };
@@ -3356,7 +3462,7 @@ mod tests {
     fn pan_gains_ease_in_both_decoders() {
         const RATE: u32 = 48_000;
         let step = 1.0 / (RATE as f32 * PAN_EASE.as_secs_f32());
-        let ones = |pan: Option<Pan>| PcmSound { samples: vec![1.0; RATE as usize].into(), channels: 1, rate: RATE, pan, reverb: None, loop_region: None, looped: false };
+        let ones = |pan: Option<Pan>| PcmSound { samples: vec![1.0; RATE as usize].into(), channels: 1, rate: RATE, pan, reverb: None, loop_region: None, looped: false, air: None };
         // A placed PCM sound, and another module's source panned (the same file unplaced
         // under `Panned`): a constant 1, so each frame plays its gains as they are.
         let pcm_pan = Pan::new([1.0, 0.3]);
@@ -3413,7 +3519,7 @@ mod tests {
         let samples = tone(RATE, 2000);
         let pan = Pan::new([1.0, 0.6]);
         assert_eq!(pan.muffle(), 0.0, "a new pan is not muffled");
-        let sound = PcmSound { samples: samples.clone().into(), channels: 1, rate: RATE, pan: Some(pan), reverb: None, loop_region: None, looped: false };
+        let sound = PcmSound { samples: samples.clone().into(), channels: 1, rate: RATE, pan: Some(pan), reverb: None, loop_region: None, looped: false, air: None };
         let out: Vec<f32> = sound.decoder().collect();
         let want: Vec<f32> = samples.iter().flat_map(|&x| [x, x * 0.6]).collect();
         assert_eq!(out.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), want.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "bit for bit");
@@ -3425,7 +3531,7 @@ mod tests {
         let samples = tone(RATE, RATE as usize / 2);
         let pcm_pan = Pan::new([1.0, 1.0]);
         let other_pan = Pan::new([1.0, 1.0]);
-        let plain = PcmSound { samples: samples.clone().into(), channels: 1, rate: RATE, pan: None, reverb: None, loop_region: None, looped: false };
+        let plain = PcmSound { samples: samples.clone().into(), channels: 1, rate: RATE, pan: None, reverb: None, loop_region: None, looped: false, air: None };
         let decoders: Vec<(&str, Pan, Box<dyn Iterator<Item = Sample>>)> = vec![
             ("pcm", pcm_pan.clone(), Box::new(PcmSound { pan: Some(pcm_pan.clone()), ..plain.clone() }.decoder())),
             ("panned", other_pan.clone(), Box::new(Panned::new(plain.clone(), other_pan).decoder())),
@@ -3485,7 +3591,7 @@ mod tests {
     #[test]
     fn a_sound_through_reverb_is_stereo_with_a_tail() {
         let room = crate::reverb::preset(Some("Small Room"));
-        let mono = PcmSound { samples: vec![0.5; 100].into(), channels: 1, rate: 22050, pan: None, reverb: room.map(RoomSend::full), loop_region: None, looped: false };
+        let mono = PcmSound { samples: vec![0.5; 100].into(), channels: 1, rate: 22050, pan: None, reverb: room.map(RoomSend::full), loop_region: None, looped: false, air: None };
         let d = mono.decoder();
         assert_eq!(d.channels().get(), 2);
         let tail = crate::reverb::Reverb::tail_seconds(room.unwrap());
@@ -3611,6 +3717,62 @@ mod tests {
         };
         assert_eq!(decided(FAR_2D), (1, 0));
         assert_eq!(decided(FAR_3D), (0, 1));
+    }
+
+    /// #9507, as observed in the original (audio.md §15.6): 2D Radius fades by its distances
+    /// and is on no side, whatever the file; a script's stereo sound with neither flag is
+    /// whole at any distance, on no side; a mono one fades and is panned. Other one-shots of
+    /// a stereo file fade and are panned as before.
+    #[test]
+    fn the_flags_and_the_file_decide_how_a_placed_sound_is_heard() {
+        const MONO: &str = "fx\\beep.wav";
+        const STEREO: &str = "wide\\beep.wav";
+        let play = |file: &'static str, flags: &[&str], script: bool, y: f32| {
+            let (mut app, _files) = sound_app();
+            app.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 100.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None });
+            let sound = FormId(0x21);
+            app.world_mut().resource_mut::<Sfx>().forms.sounds.insert(sound, Sound { min_distance: 200.0, max_distance: 1000.0, ..record("TestWide", Some(file), flags) });
+            let at = [y, 0.0, 100.0];
+            if script {
+                app.world_mut().resource_mut::<ScriptSounds>().plays.push((1, sound, Some(at)));
+            } else {
+                app.world_mut().write_message(PlaySound { sound, at: Some(at) });
+            }
+            run_until(&mut app, |w| {
+                let s = w.resource::<Sfx>();
+                s.played + s.silent > 0
+            });
+            let world = app.world_mut();
+            let volume = world.query::<&PlaybackSettings>().iter(world).next().map_or(0.0, |p| p.volume.to_linear());
+            ((volume * 10.0).round() / 10.0, world.query::<&SoundAt>().iter(world).count() == 1)
+        };
+        for script in [true, false] {
+            for file in [MONO, STEREO] {
+                assert_eq!(play(file, &["2D Radius"], script, 600.0), (0.2, false), "{file} {script}");
+                assert_eq!(play(file, &["2D", "2D Radius"], script, 600.0), (0.2, false), "{file} {script}");
+                assert_eq!(play(file, &["2D"], script, 5000.0), (1.0, false), "{file} {script}");
+            }
+            assert_eq!(play(MONO, &[], script, 600.0), (0.2, true), "{script}");
+        }
+        assert_eq!(play(STEREO, &[], true, 600.0), (1.0, false));
+        assert_eq!(play(STEREO, &[], true, 5000.0), (1.0, false));
+        assert_eq!(play(STEREO, &[], false, 600.0), (0.2, true));
+    }
+
+    /// A script's stereo sound at a reference outside the loaded cells is not whole: by its
+    /// distances, as before #9507.
+    #[test]
+    fn a_scripts_stereo_sound_from_an_unloaded_cell_goes_by_its_distances() {
+        let (mut app, _files) = sound_app();
+        app.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 100.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None });
+        let sound = FormId(0x21);
+        app.world_mut().resource_mut::<Sfx>().forms.sounds.insert(sound, Sound { min_distance: 200.0, max_distance: 1000.0, ..record("TestWide", Some("wide\\beep.wav"), &[]) });
+        let mut ss = app.world_mut().resource_mut::<ScriptSounds>();
+        ss.plays.push((1, sound, Some([5000.0, 0.0, 100.0])));
+        ss.away.insert(1);
+        run_until(&mut app, |w| w.resource::<Sfx>().silent > 0);
+        assert_eq!(app.world().resource::<Sfx>().played, 0);
+        assert!(app.world().resource::<ScriptSounds>().away.is_empty());
     }
 
     /// An actor rising from a chair whose clip keys a 2D SOUN (#3444): heard near, fading
@@ -3770,7 +3932,7 @@ mod tests {
 
     #[test]
     fn waiting_requests_are_dropped_and_decided_in_order() {
-        let script = |id| Wanted::Script { id, at: None, looping: false };
+        let script = |id| Wanted::Script { id, at: None, looping: false, away: false };
         let mut q = vec![waiting(1, "a", 1, Wanted::Loop), waiting(1, "a", 1, script(7)), waiting(2, "b", 2, Wanted::Loop), waiting(1, "c", 3, Wanted::Once(None))];
         // LoopSound of SOUN 1: only its own loop start goes.
         assert_eq!(cancel(&mut q, |w| w.sound == FormId(1) && w.wanted == Wanted::Loop), 1);
@@ -3830,6 +3992,9 @@ mod tests {
         let fx = dir.0.join("sound").join("fx");
         std::fs::create_dir_all(fx.join("takes")).unwrap();
         std::fs::write(fx.join("beep.wav"), half_second()).unwrap();
+        // The same in stereo.
+        std::fs::create_dir_all(dir.0.join("sound").join("wide")).unwrap();
+        std::fs::write(dir.0.join("sound").join("wide").join("beep.wav"), wav(1, 2, 22050, 16, &[0; 44100])).unwrap();
         std::fs::write(fx.join("broken.wav"), b"not a sound file").unwrap();
         std::fs::write(fx.join("takes").join("a.wav"), half_second()).unwrap();
         std::fs::write(fx.join("takes").join("b.wav"), half_second()).unwrap();

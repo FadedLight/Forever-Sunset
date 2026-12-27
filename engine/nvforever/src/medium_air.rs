@@ -29,7 +29,7 @@
 //!
 //! t = 0 for near world samples (the additive world rule, the fog colour C' as the budget), 1
 //! for cleared depth (the sky's multiplicative rule: the pixel's own display value Y' as the
-//! budget), a smoothstep between 0.6 x sky.rs `SKY_DEPTH_FROM` and it for far terrain
+//! budget), a smoothstep between 0.6 x [`AIR_SKY_FROM`] and it for far terrain
 //! ([`far_blend`]), joined with a smoothstep of F_near from `AIR_FOG_BLEND_FROM` to 1
 //! ([`fog_blend`]: a surface the fog covers takes the rule of the sky it stands against), so no
 //! distance and no fog has a step; a = clamp(s, 0, 1), the sunlit share alone ([`effective_share`], s
@@ -123,6 +123,10 @@ pub const RATIO_EMPTY: f32 = 1e-9;
 /// `GAME_FOG`, `bi.x > 0.5`]. medium_air_compose.wesl declares the same constant (tested).
 #[cfg(test)]
 pub const DISPLAY_GAMMA: f32 = 2.2;
+/// The distance from which the air treats land as it treats the sky (the end of the far blend),
+/// game units [design]. sky.rs `SKY_DEPTH_FROM` until the sky was moved behind the farthest
+/// land (2026-12-25); the far hills keep the look they had.
+pub const AIR_SKY_FROM: f32 = 157_500.0;
 /// The far blend ([`far_blend`]) starts at this share of the sky's distance [design]. Mirrored in the composite.
 #[cfg(test)]
 pub const SKY_TAPER_FROM: f32 = 0.6;
@@ -841,7 +845,7 @@ pub fn relative_lit(vbar: f32, v_ref: f32, rays: f32, lift: f32, shade: f32) -> 
 /// The far blend t of a sample: 1 for cleared depth (the
 /// sky), else the smoothstep `x^2 (3 - 2x)`, x = clamp((d - 0.6 sky_from) / (0.4 sky_from), 0,
 /// 1), of its radial distance d: 0 nearer than [`SKY_TAPER_FROM`] x `sky_from`, 1 from
-/// `sky_from` on (sky.rs `SKY_DEPTH_FROM`), value and slope continuous at both ends. A
+/// `sky_from` on ([`AIR_SKY_FROM`]), value and slope continuous at both ends. A
 /// degenerate `sky_from` (not above 0, NaN) or a NaN distance gives 1. Opaque terrain lies
 /// beyond `sky_from` too (volumetric_clouds.rs), so the class "sky" is cleared depth only and
 /// far terrain reaches the sky's form smoothly [design].
@@ -2630,7 +2634,7 @@ mod tests {
     /// a smoothstep between (1/2 halfway), monotone, continuous at both ends.
     #[test]
     fn the_far_blend_runs_from_world_to_sky() {
-        let from = crate::sky::SKY_DEPTH_FROM;
+        let from = AIR_SKY_FROM;
         assert_eq!(far_blend(0.0, false, from), 0.0);
         assert_eq!(far_blend(0.6 * from, false, from), 0.0);
         assert!((far_blend(0.8 * from, false, from) - 0.5).abs() < 1e-5);

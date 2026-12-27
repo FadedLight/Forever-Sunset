@@ -3,6 +3,8 @@
 // and the effects TLAS follows doors and movables each frame.
 var<workgroup> contact_here: atomic<u32>;
 var<private> contact_rays: u32;
+// effects.rs `CONTACT_MASK`: all but the people and creatures (characters.rs `MASK`).
+const CONTACT_MASK: u32 = 0x0fu;
 
 fn contact_block(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> f32 {
     let dir2 = dot(direction, direction);
@@ -11,7 +13,7 @@ fn contact_block(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> f32 {
     }
     var ray: ray_query;
     // Contact has no target lamp: fixtures and the other slots' housings can occlude.
-    rayQueryInitialize(&ray, scene, RayDesc(RAY_FLAG_NONE, 0xffu, 0.15, reach, origin, normalize(direction)));
+    rayQueryInitialize(&ray, scene, RayDesc(RAY_FLAG_NONE, CONTACT_MASK, 0.15, reach, origin, normalize(direction)));
     contact_rays++;
     while rayQueryProceed(&ray) {
         let c = rayQueryGetCandidateIntersection(&ray);

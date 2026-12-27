@@ -27,7 +27,7 @@ use crate::trace::EventKind;
 use fnv_sim::{clock, FormId};
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// The Editor ID of the speech challenge's failure topic (DIAL 0x000000FD in both masters)
 /// [documented: GECK wiki Topics Tab; observed: FalloutNV.esm, Fallout3.esm].
@@ -264,6 +264,14 @@ impl Link {
 /// function catalogue) (docs/spec-notes/actor-flags.md §9).
 pub(crate) const VOICE_GATE_FUNCTIONS: [u16; 6] = [0x1AB, 0x48, 0x47, 0x44, 0x45, 0x174];
 
+/// GetRandomPercent as a condition function (function index = opcode − 0x1000).
+const GET_RANDOM_PERCENT: u16 = 0x4D;
+
+/// Whether the conditions of the quests met while lines are tried in a row hold for their
+/// speaker and listener ([`Game::line_verdict_in`]).
+#[derive(Default)]
+struct QuestVerdicts(HashMap<FormId, bool>);
+
 /// A line's own condition on the subject naming who says it: GetIsID, or one of the
 /// others of [`VOICE_GATE_FUNCTIONS`] (GetInFaction, GetIsClass, GetIsRace,
 /// GetIsVoiceType, IsInList), which name a group of speakers (#2548).
@@ -411,6 +419,14 @@ impl<'a> Game<'a> {
     /// function's `is_ok`, so the editor's debugger ([`Game::explain_topic`]) can never
     /// disagree with the game (docs/design/editor.md §14.3).
     pub(crate) fn line_verdict(&mut self, speaker: FormId, listener: Option<FormId>, info: FormId, says: Says) -> Result<Vec<CondResult>, Blocked> {
+        self.line_verdict_in(speaker, listener, info, says, &mut QuestVerdicts::default())
+    }
+
+    /// [`Game::line_verdict`] for one line of many tried in a row for the same speaker and
+    /// listener: `quests` keeps what the conditions of the quests met so far gave, so the
+    /// GREETING topic's thousands of lines ask each quest once and not once a line. A quest
+    /// held back by its kept answer comes without its evaluated conditions.
+    fn line_verdict_in(&mut self, speaker: FormId, listener: Option<FormId>, info: FormId, says: Says, quests: &mut QuestVerdicts) -> Result<Vec<CondResult>, Blocked> {
         let data = self.data;
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return Err(Blocked::NotALine) };
@@ -442,9 +458,20 @@ impl<'a> Game<'a> {
             // A list a script changed (One111's SetConditionFormThree… with −1, `crate::nvse_one111`).
             let quest_conds = data.quests.get(&q).map(|d| self.condition_list(crate::ext_state::nvse_one111::ListKey::Three(q, -1, 0), &d.conditions));
             if let Some(c) = quest_conds.filter(|c| !c.is_empty()) {
-                let r = self.eval_conditions(&c, Some(speaker), listener, &format!("QUST {q} dialogue"));
-                if !crate::cond::combine_results(&r) {
-                    return Err(Blocked::QuestConditions(q, r));
+                match quests.0.get(&q) {
+                    Some(true) => {}
+                    Some(false) => return Err(Blocked::QuestConditions(q, Vec::new())),
+                    None => {
+                        let r = self.eval_conditions(&c, Some(speaker), listener, &format!("QUST {q} dialogue"));
+                        let passed = crate::cond::combine_results(&r);
+                        // A random condition is rolled again for every line, as before.
+                        if !c.iter().any(|c| c.function == GET_RANDOM_PERCENT) {
+                            quests.0.insert(q, passed);
+                        }
+                        if !passed {
+                            return Err(Blocked::QuestConditions(q, r));
+                        }
+                    }
                 }
             }
         }
@@ -512,7 +539,8 @@ impl<'a> Game<'a> {
     pub fn has_greeting(&mut self, speaker: FormId) -> bool {
         let data = self.data;
         let Some(topic) = data.greeting else { return false };
-        data.lines_tried(topic).iter().any(|&i| self.can_say(speaker, Some(FormId::PLAYER_REF), i))
+        let mut quests = QuestVerdicts::default();
+        data.lines_tried(topic).iter().any(|&i| self.line_verdict_in(speaker, Some(FormId::PLAYER_REF), i, Says::Actor, &mut quests).is_ok())
     }
 
     /// [`Game::select_line`] among the lines `keep` accepts: the others count as lines
@@ -575,11 +603,12 @@ impl<'a> Game<'a> {
         // ([`Game::line_verdict`], [`Game::conditions_target`]).
         let listener = listener.map(|l| self.conditions_target(l));
         let kept = |i: &FormId| !passed_over.contains(i) && dv.info(i).is_some_and(keep);
+        let mut quests = QuestVerdicts::default();
         let mut at = 0;
         while at < lines.len() {
             let end = group_end(&dv, lines, at);
             // A plain line is a group of one; a Random pool may be more.
-            let sayable: Vec<FormId> = lines[at..end].iter().copied().filter(|i| kept(i) && self.can_say_as(speaker, listener, *i, says)).collect();
+            let sayable: Vec<FormId> = lines[at..end].iter().copied().filter(|i| kept(i) && self.line_verdict_in(speaker, listener, *i, says, &mut quests).is_ok()).collect();
             let fresh: Vec<FormId> = sayable.iter().copied().filter(|i| !stale.contains(i)).collect();
             let sayable = if fresh.is_empty() { sayable } else { fresh };
             match sayable.len() {
@@ -2162,6 +2191,7 @@ impl<'a> Game<'a> {
         if let Some((speaker, topic)) = c.then.filter(|_| reason == ended::GOODBYE || reason == ended::NO_CHOICES) {
             let _ = self.force_greet(speaker, topic);
         }
+        crate::ui_loading::lower_menu_screen(self);
         true
     }
 
@@ -2171,7 +2201,11 @@ impl<'a> Game<'a> {
     /// talk to each other and the player overhears them [documented: GECK wiki
     /// StartConversation: it "forces a conversation between two NPCs, optionally starting
     /// with a specified topic"; Conversation Tab: a conversation is "a series of infos
-    /// that are played between two actors"]. The speaker says the line of `topic` it can
+    /// that are played between two actors"]. When `speaker == target`, it is a speech:
+    /// the speaker says the topic's line aloud to nobody in particular (holding nobody,
+    /// as SayTo to self does, [`Game::in_actor_conversation`]) and goes on through its
+    /// follow-ups and linked topics as any actor conversation does [design, observer check
+    /// 8646-self-targeted-start-conversation]. The speaker says the line of `topic` it can
     /// say to the target ([`Game::select_line`], the target as the conditions' target),
     /// HELLO when `topic` is none [hypothesis, from the Conversation Tab: random
     /// conversations start with HELLO]. Returns the line.
@@ -2192,14 +2226,11 @@ impl<'a> Game<'a> {
     /// when the speaker has no line to say [hypothesis].
     pub fn start_actor_conversation(&mut self, speaker: FormId, target: FormId, topic: Option<FormId>) -> Result<FormId, String> {
         let data = self.data;
-        if speaker == target {
-            return Err(format!("{} cannot talk to itself", data.name(speaker)));
-        }
         for who in [speaker, target] {
             if !self.present(who) || self.extra.get(&who).is_some_and(|e| e.dead) {
                 return Err(format!("{} is not there to talk", data.name(who)));
             }
-            if self.dialogue_actor() == Some(who) || self.in_actor_conversation(who) {
+            if self.dialogue_actor() == Some(who) || self.speech.iter().any(|s| s.conversation.is_some() && (s.speaker == who || s.target == Some(who))) {
                 return Err(format!("{} is already in a conversation", data.name(who)));
             }
         }
@@ -2335,10 +2366,14 @@ impl<'a> Game<'a> {
         Some(info)
     }
 
-    /// Whether an actor is saying, or listening to, a line of a conversation between
-    /// actors.
+    /// Whether an actor is saying, or listening to, a line of a conversation between two
+    /// actors. A self-targeted speech (`speaker == target`) holds nobody, as a SayTo line
+    /// to self does ([`Game::in_say_to_between_actors`]) [design, observer check
+    /// 8646-self-targeted-start-conversation].
     pub fn in_actor_conversation(&self, actor: FormId) -> bool {
-        self.speech.iter().any(|s| s.conversation.is_some() && (s.speaker == actor || s.target == Some(actor)))
+        self.speech
+            .iter()
+            .any(|s| s.conversation.is_some() && s.target != Some(s.speaker) && (s.speaker == actor || s.target == Some(actor)))
     }
 
     /// Whether `actor` says a SayTo line to another actor, or another actor says one to
@@ -2418,7 +2453,7 @@ impl<'a> Game<'a> {
         }
         let turns: &[(FormId, FormId)] = match def.next_speaker {
             1 => &[(speaker, listener)],
-            2 => &[(listener, speaker), (speaker, listener)],
+            2 if speaker != listener => &[(listener, speaker), (speaker, listener)],
             _ => &[(listener, speaker)],
         };
         let next = LineKind::Conversation(lines + 1);

@@ -73,7 +73,7 @@ impl Plugin for LocationMarkersPlugin {
         app.init_resource::<LocationMarkers>()
             .init_gizmo_group::<MarkerGizmos>()
             .add_systems(Startup, through_walls)
-            .add_systems(PostUpdate, (labels, draw).chain().before(bevy::transform::TransformSystems::Propagate));
+            .add_systems(PostUpdate, (labels, draw).chain().before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::CameraUpdateSystems));
     }
 }
 

@@ -124,6 +124,10 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: Off by default. When on, each non-player NPC (`NPC_`, including leveled `LVLN` picks) rolls once when its main weapon is outfitted for a `Min(60, Max(10, Level * 2))`% chance to attach 1-3 random weapon mods from the weapon's valid `WMI1`-`WMI3` slots, without overwriting already-modded weapons or re-rolling across ticks. Never reads `jip_nvse.ini` (`docs/design/extender-compat.md` §8.4). Follows JIP LN NVSE Plugin `57.30` (`https://www.nexusmods.com/newvegas/mods/58277`) `jip_nvse.ini` `[GamePatches]` `bNPCWeaponMods` (`uWMChancePerLevel=2`, `uWMChanceMin=10`, `uWMChanceMax=60`; no DLL or source consulted): "When enabled, all NPCs will have a chance for their main weapon to include weapon mods. The chance is based on each NPC's level - the higher the level, the greater the chance. The type of mod(s) is selected randomly from the ones available for the particular weapon. Weapons have a chance to include multiple mods, though 2 mods is rare, and a fully-modded weapon is uncommon." NVForever's deterministic per-NPC seed, multi-mod probability curve, and single-roll tracking are NVForever's own (`[design]`, `docs/spec-notes/npc-weapon-mods.md`, #3876).
 - Registered in `engine/nvf-play/src/tweaks.rs`
 
+### `enable-big-guns`: Enable Big Guns skill
+
+- Off by default. On: Big Guns is a skill again in character creation, level-up and the Pip-Boy, for mods that use it (such as S6S Perk Overhaul). Off: hidden, as in the original.
+
 ### `localized-dt-dr`: Localized armor DT/DR
 
 - On the page: On: head hits use only head armor DT/DR, body hits only body armor; explosions use all armor,
@@ -192,7 +196,117 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   never.
 - Registered in `engine/nvf-play/src/kill_cam.rs`
 
-## Gameplay › Camera
+## Gameplay › Dialogue
+
+### `dialogue-zoom`: Close In on the Speaker
+
+- On the page: On: in a conversation the view closes in on the speaker, the background out
+  of focus; the mouse moves only the cursor. Off: you can look around.
+- In full: On: in a conversation the view narrows onto the speaker, with what is behind them
+  out of focus; from third person the camera comes to the eyes. The view stays on the
+  speaker and the mouse moves only the cursor. Off: no close-up; you can look around.
+- Command-line switches: `--no-dialogue-zoom`
+- Registered in `engine/nvf-play/src/dialogue_look.rs`
+
+### `dialogue-free-camera`: Free camera in conversations
+
+- On the page: On: hold the right mouse button and move the mouse (or the right stick) to
+  circle the speaker; the wheel then zooms out. Off: the view stays put.
+- In full: On: while "Close In on the Speaker" holds the view in a conversation, the mouse
+  moved with the right button held (or the right stick) circles the camera round the
+  speaker, and the wheel with the right button held (or Page Up / Page Down, a
+  controller's bumpers) pulls it back, up to 300 units, the view widening back to your
+  field of view as it goes; the middle button or R3 puts it back on the close-up. Choosing
+  a line and scrolling the choices work as before. When the conversation ends the camera
+  comes back onto the close-up, which then eases out as usual. Off (the default): the
+  close-up stays fixed, as in the original. Needs "Close In on the Speaker".
+- Command-line switches: `--dialogue-free-camera`
+- Registered in `engine/nvf-play/src/dialogue_orbit.rs`
+
+### `dialogue-look`: Turn to Each Other
+
+- On the page: On: in a conversation the actor faces the player and the view turns to the
+  actor. Off: no turning; the close-up still aims at the speaker.
+- In full: On: at the start of a conversation the actor turns its head (and, standing, its
+  body) to the player, and the view turns to the actor's face. Off: the actor does not
+  turn, and without "Close In on the Speaker" neither does the view. With the close-up on
+  the view always turns onto the speaker's face and stays on it, whatever this setting
+  says (since 2026-11-30; before, the view narrowed wherever you happened to look).
+- Command-line switches: `--no-dialogue-look`
+- Registered in `engine/nvf-play/src/dialogue_look.rs`
+
+### `dialogue-recentre`: Bring the View Back on Choices
+
+- On the page: On: when choices appear the view returns to the speaker (with the close-up
+  off). Needs "Turn to Each Other".
+- In full: On: with "Close In on the Speaker" off, after you look away the view
+  returns to the speaker when choices appear. Needs "Turn to Each Other".
+- Command-line switches: `--dialogue-recentre`
+- Registered in `engine/nvf-play/src/dialogue_look.rs`
+
+### `menu-pause`: Freeze the picture in dialogue and menus
+
+- On the page: On: animations, wind, water and sky stand still in conversations, the
+  inventory and other menus, as in the original. Off: only game logic waits.
+- In full: On: while a conversation, the inventory, a container or a message box is open,
+  animations, wind, water and sky stand still, as in the original. Off: only game logic
+  waits and the world lives on. This menu always holds everything.
+- Command-line switches: `--menu-pause`
+- Registered in `engine/nvf-play/src/pause.rs`
+
+## Gameplay › Saving
+
+### `autosave-travel`: Autosave after travel
+
+- On the page: On: the game saves to the autosave slot after each loading screen or
+  seamless door (doors, coc, a script moving you); fast travel has its own row.
+- In full: a load door taken with the NVF Features row Seamless doors on counts as a
+  travel: the autosave waits until the door's fade has cleared.
+- Registered in `engine/nvf-play/src/save.rs`
+
+### `autosave-fast-travel`: Save on fast travel
+
+- On the page: On: the game saves to the autosave slot when a fast travel arrives.
+- Registered in `engine/nvf-play/src/save.rs`
+
+### `autosave-wait`: Save on wait
+
+- On the page: On: the game saves to the autosave slot when a wait ends with at least one
+  hour passed.
+- Registered in `engine/nvf-play/src/save.rs`
+
+### `autosave-sleep`: Save on sleep
+
+- On the page: On: the game saves to the autosave slot when the player wakes from a sleep of
+  at least one hour.
+- Registered in `engine/nvf-play/src/save.rs`
+
+### `autosave-scripts`: Save when a script asks
+
+- On the page: On: a script's Autosave saves to the autosave slot (quest milestones),
+  SystemSave to the system slot, ForceSave as a new save.
+- Registered in `engine/nvf-play/src/save.rs`
+
+## Gameplay › Bug Reports
+
+### `send-reports`: Send reports to help fix NVForever
+
+- On the page: After each session: build, hardware, settings, mod list, how it ran and the
+  log; no personal details, no saves. From the next start
+- More: docs/design/player-reports.md
+- Registered in `engine/nvforever/src/reports/mod.rs`
+
+### `reports-delete`: Reports already sent
+
+- On the page: Delete them now asks the server to delete every report this PC sent (within 7
+  days) and drops unsent ones; later reports get a new ID. A report not sent yet that could not
+  be deleted or read is counted, with the folder to remove it from by hand.
+- In full: Delete them now asks the server to delete every report this PC sent (done within
+  7 days) and drops the ones not sent yet; later reports, this session's too, get a new ID
+- More: docs/design/player-reports.md
+- Registered in `engine/nvforever/src/reports/delete.rs`
+
+## Camera › Third Person
 
 ### `detached-camera`: Detached third-person camera
 
@@ -391,6 +505,15 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   is off.
 - Registered in `engine/nvf-play/src/vanity.rs`
 
+## Camera › First Person and Aiming
+
+### `first-person-body`: Body in first person
+
+- On the page: On: in first person you see your own body and legs when you look down. Off:
+  only the arms and the weapon are drawn, as in the original.
+- Command-line switches: `--first-person-body`
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `true-iron-sights`: True iron sights
 
 - On the page: On: aiming a gun lines its sights up with your eye and hides the crosshair.
@@ -399,13 +522,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   you aim down them. Off: the gun is held low with the crosshair, as in the original. Guns
   with no sights to look down (laser rifle, minigun) aim as the original either way.
 - Command-line switches: `--no-true-iron-sights`
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `first-person-body`: Body in first person
-
-- On the page: On: in first person you see your own body and legs when you look down. Off:
-  only the arms and the weapon are drawn, as in the original.
-- Command-line switches: `--first-person-body`
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `weapon-lower`: Lower weapon near walls
@@ -421,123 +537,14 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `gore-shake`: Gore shake
 
-- On the page: On: a body part blown apart near you (a gory kill) shakes the view too. Off:
-  only real explosions shake it.
+- On the page: On: a body part blown apart right by you (a melee or point-blank kill)
+  shakes the view too; one at range never does. Off: only real explosions shake it.
 - In full: A body part blown apart or severed sets off its own small blast, which shook the
   view like an explosion's whenever it went off within about 1,400 units, so many
-  critical kills shook the screen. Off by default; real explosions shake the view either
-  way (the Tweaks tab's Scale Explosion Shake sizes that shake).
+  critical kills shook the screen. On, it is felt within 200 units (about 3 m) of you and
+  no further. Off by default; real explosions shake the view either way (the Tweaks tab's
+  Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
-
-## Gameplay › Dialogue
-
-### `dialogue-zoom`: Close In on the Speaker
-
-- On the page: On: in a conversation the view closes in on the speaker, the background out
-  of focus; the mouse moves only the cursor. Off: you can look around.
-- In full: On: in a conversation the view narrows onto the speaker, with what is behind them
-  out of focus; from third person the camera comes to the eyes. The view stays on the
-  speaker and the mouse moves only the cursor. Off: no close-up; you can look around.
-- Command-line switches: `--no-dialogue-zoom`
-- Registered in `engine/nvf-play/src/dialogue_look.rs`
-
-### `dialogue-free-camera`: Free camera in conversations
-
-- On the page: On: hold the right mouse button and move the mouse (or the right stick) to
-  circle the speaker; the wheel then zooms out. Off: the view stays put.
-- In full: On: while "Close In on the Speaker" holds the view in a conversation, the mouse
-  moved with the right button held (or the right stick) circles the camera round the
-  speaker, and the wheel with the right button held (or Page Up / Page Down, a
-  controller's bumpers) pulls it back, up to 300 units, the view widening back to your
-  field of view as it goes; the middle button or R3 puts it back on the close-up. Choosing
-  a line and scrolling the choices work as before. When the conversation ends the camera
-  comes back onto the close-up, which then eases out as usual. Off (the default): the
-  close-up stays fixed, as in the original. Needs "Close In on the Speaker".
-- Command-line switches: `--dialogue-free-camera`
-- Registered in `engine/nvf-play/src/dialogue_orbit.rs`
-
-### `dialogue-look`: Turn to Each Other
-
-- On the page: On: in a conversation the actor faces the player and the view turns to the
-  actor. Off: no turning; the close-up still aims at the speaker.
-- In full: On: at the start of a conversation the actor turns its head (and, standing, its
-  body) to the player, and the view turns to the actor's face. Off: the actor does not
-  turn, and without "Close In on the Speaker" neither does the view. With the close-up on
-  the view always turns onto the speaker's face and stays on it, whatever this setting
-  says (since 2026-11-30; before, the view narrowed wherever you happened to look).
-- Command-line switches: `--no-dialogue-look`
-- Registered in `engine/nvf-play/src/dialogue_look.rs`
-
-### `dialogue-recentre`: Bring the View Back on Choices
-
-- On the page: On: when choices appear the view returns to the speaker (with the close-up
-  off). Needs "Turn to Each Other".
-- In full: On: with "Close In on the Speaker" off, after you look away the view
-  returns to the speaker when choices appear. Needs "Turn to Each Other".
-- Command-line switches: `--dialogue-recentre`
-- Registered in `engine/nvf-play/src/dialogue_look.rs`
-
-### `menu-pause`: Freeze the picture in dialogue and menus
-
-- On the page: On: animations, wind, water and sky stand still in conversations, the
-  inventory and other menus, as in the original. Off: only game logic waits.
-- In full: On: while a conversation, the inventory, a container or a message box is open,
-  animations, wind, water and sky stand still, as in the original. Off: only game logic
-  waits and the world lives on. This menu always holds everything.
-- Command-line switches: `--menu-pause`
-- Registered in `engine/nvf-play/src/pause.rs`
-
-## Gameplay › Saving
-
-### `autosave-travel`: Autosave after travel
-
-- On the page: On: the game saves to the autosave slot after each loading screen or
-  seamless door (doors, coc, a script moving you); fast travel has its own row.
-- In full: a load door taken with the NVF Features row Seamless doors on counts as a
-  travel: the autosave waits until the door's fade has cleared.
-- Registered in `engine/nvf-play/src/save.rs`
-
-### `autosave-fast-travel`: Save on fast travel
-
-- On the page: On: the game saves to the autosave slot when a fast travel arrives.
-- Registered in `engine/nvf-play/src/save.rs`
-
-### `autosave-wait`: Save on wait
-
-- On the page: On: the game saves to the autosave slot when a wait ends with at least one
-  hour passed.
-- Registered in `engine/nvf-play/src/save.rs`
-
-### `autosave-sleep`: Save on sleep
-
-- On the page: On: the game saves to the autosave slot when the player wakes from a sleep of
-  at least one hour.
-- Registered in `engine/nvf-play/src/save.rs`
-
-### `autosave-scripts`: Save when a script asks
-
-- On the page: On: a script's Autosave saves to the autosave slot (quest milestones),
-  SystemSave to the system slot, ForceSave as a new save.
-- Registered in `engine/nvf-play/src/save.rs`
-
-## Gameplay › Bug Reports
-
-### `send-reports`: Send reports to help fix NVForever
-
-- On the page: After each session: build, hardware, settings, mod list, how it ran and the
-  log; no personal details, no saves. From the next start
-- More: docs/design/player-reports.md
-- Registered in `engine/nvforever/src/reports/mod.rs`
-
-### `reports-delete`: Reports already sent
-
-- On the page: Delete them now asks the server to delete every report this PC sent (within 7
-  days) and drops unsent ones; later reports get a new ID. A report not sent yet that could not
-  be deleted or read is counted, with the folder to remove it from by hand.
-- In full: Delete them now asks the server to delete every report this PC sent (done within
-  7 days) and drops the ones not sent yet; later reports, this session's too, get a new ID
-- More: docs/design/player-reports.md
-- Registered in `engine/nvforever/src/reports/delete.rs`
 
 ## Display › Screen
 
@@ -574,16 +581,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Command-line switches: `--size`
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `hdr-output`: HDR output
-
-- On the page: On: the game is drawn for an HDR screen (Windows HDR on). Takes effect at once.
-  Calibrate... sets the screen's peak and the brightness.
-- In full: A choice list: Off, On, Calibrate.... On draws the game in HDR on a screen with Windows
-  HDR on; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
-  Calibrate... opens the calibration pictures for the screen's peak and the brightness.
-- More: docs/design/hdr-output.md
-- Registered in `engine/nvforever/src/hdr.rs`
-
 ### `borderless`: Full screen
 
 - On the page: On: the game fills its monitor without a frame, at the full screen resolution
@@ -592,6 +589,14 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   chosen above for full screen. Off: a window of the resolution chosen for a window.
 - Command-line switches: `--window`
 - Registered in `engine/nvforever/src/settings.rs`
+
+### `pause-unfocused`: Pause when not in front
+
+- On the page: On: the pause menu opens when you switch to another window or minimize the
+  game. Off: the game goes on. Does nothing in split screen.
+- Off by default. NVForever's own. It opens after a second away, once, as Esc opens it (not
+  over the weapon wheel or photo mode), and stays open when you are back.
+- Registered in `engine/nvf-play/src/away.rs`
 
 ### `split-layout`: Split screen layout
 
@@ -630,9 +635,15 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `display-sync`: Display sync
 
-- On the page: Vertical sync: frames wait for the display (no tearing). Variable refresh:
-  for a G-Sync or FreeSync screen. Off: frames show at once (may tear).
-- In full: Vertical sync: each frame waits for the display's refresh (no tearing). Variable
+- On the page: Vertical sync: frames wait for the screen. Strict: late ones too (never
+  tears). Timed: as strict, less lag. Newest frame: no tearing, less lag. Variable refresh:
+  G-Sync, FreeSync. Off: may tear.
+- In full: Vertical sync: each frame waits for the display's refresh; one that comes late is
+  shown at once and can tear. Strict vertical sync: a late frame waits for the next refresh
+  too, so nothing tears. Timed vertical sync: the same, and each frame is begun just in time
+  for its refresh, for a screen of one fixed rate such as a 60 Hz TV; it needs Windows and a
+  game that reaches the screen's rate, and is Strict otherwise. Newest frame: at each refresh the newest finished frame, with no queue
+  of finished ones; frames the screen has no time for are drawn for nothing. Variable
   refresh: for a G-Sync or FreeSync screen, vertical sync with the frame rate held a few
   frames under the screen's refresh rate, so frames are shown as soon as they are drawn
   without tearing; with DLSS frame generation, vertical sync is off and the limit is kept
@@ -677,7 +688,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   Aggressive. On, a governor watches the mean frame time over 2 s of play (less what the
   frame limiter waited) against a target: the frame cap, else the display's refresh rate
   with vertical sync, else 60 fps (held to 30-144). A reading needs at least 30 frames and
-  one frame counts as at most three target frames, so a single long hitch is not a load.
+  one frame counts as at most three target frames, so a single long hitch is not a load; a
+  game so slow that most of its frames are 50 % over the target is read after the 2 s.
   Loading screens, the pause menu, other menus, conversations, cells loading around you,
   the game's window not in front and the 3 s after any of those do not count, nor frames
   while DLSS frame generation runs. After 5 s at 10 % or more over the target it takes one
@@ -685,7 +697,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   on), volumetric clouds a level lower and the upscaling mode a step lower (never past
   Performance, never turning an upscaler on). With the Android thermal adjustment also
   lowering FSR, each lowers your chosen mode and the lower of the two wins; they do not add
-  up. At 50 % over, Aggressive takes two steps at once (clouds and upscaling two lower);
+  up. At 50 % over, Aggressive takes two steps at once (clouds and upscaling two lower), and
+  the second too when the load is still there 10 s after the first;
   Balanced never takes the second, and switching to it from Aggressive's second step goes
   back to the first. Each minute of continuous room (15 % under the target, or
   on it while vertical sync holds the frames) gives one step back; a step back that has to
@@ -696,7 +709,274 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   benchmark run does not read this row.
 - Registered in `engine/nvforever/src/quality_governor.rs`
 
-## Display › Upscaling and Anti-Aliasing
+## Display › Anti-Aliasing and Picture
+
+### `anti-aliasing`: Anti-aliasing
+
+- On the page: Multisampling 2x, 4x or 8x (dearer each step; 2x, 8x where supported) or
+  FXAA, SMAA or TAA after. Shown with Upscaler Off or Bilinear (FXAA, SMAA).
+- In full: How edges are smoothed: multisampling Off, 2x, 4x or 8x (--msaa; the cut-out
+  edges of plants too; 2x and 8x only where the device's adapter lists that sample count
+  for the view's colour and depth formats — WebGPU guarantees only 1 and 4 — and a saved
+  or --msaa count the device lacks is lowered to the nearest it supports, logged once),
+  or the picture smoothed afterwards: FXAA (cheapest, softest), SMAA
+  (sharper, a little dearer) or TAA (over the frames; plants too, soft while moving;
+  --graphics-only fxaa, smaa or taa). Multisampling is the dearest, more at each step: at
+  1920x1080 on an RTX 4070, 2x added about 0.8 ms a frame, 4x about 1.3 ms and 8x about 2.3
+  ms (Goodsprings and Novac at noon); FXAA, SMAA and TAA cost less than 4x. Where the
+  processor sets the pace (the Strip at night) the choice costs next to nothing. While an
+  upscaler is active it handles anti-aliasing. The row is hidden while an upscaler is
+  selected, except Bilinear, which only stretches the picture: under it FXAA and SMAA still
+  apply, while multisampling and TAA step aside. Your saved choice comes back when Upscaler
+  is Off.
+- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
+  the nearest choice.
+- Command-line switches: `--msaa`, `--graphics-only`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `sharpen`: Sharpening
+
+- On the page: On: the final picture is sharpened where it has little contrast
+  (contrast-adaptive sharpening).
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `sharpen-strength`: Sharpening strength
+
+- On the page: How strongly Sharpening sharpens: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Sharpening is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity`: Clarity (old)
+
+- On the page: On: the first, finer clarity: what is darker than its surroundings is shaded
+  a little deeper. It can make cloud edges look odd; Clarity (the wider one) is the one the
+  rework look uses. Off in the enhanced look.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-strength`: Clarity (old) strength
+
+- On the page: How strongly Clarity (old) deepens the shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity (old) is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `local-contrast`: Local contrast
+
+- On the page: On: each pixel stands a little further from its surroundings where they are
+  even, so surfaces read with more detail; strong edges keep their look.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `local-contrast-strength`: Local contrast strength
+
+- On the page: How strongly Local contrast lifts surface detail: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Local contrast is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bump-detail`: Bump detail
+
+- On the page: On: flat textures get a light relief, as if lit from the upper left, so they
+  read with a little depth.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bump-detail-strength`: Bump detail strength
+
+- On the page: How strongly Bump detail adds relief: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Bump detail is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ambient-light`: Ambient light (optional)
+
+- On the page: On: a soft light gathered from the surroundings lies over the picture, more where they
+  are bright, with a little more colour in dull tones.
+- In full: Optional because Whole rework look leaves it alone: that row neither counts it
+  nor turns it on or off, so it stays as you set it (2026-12-06).
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ambient-light-strength`: Ambient light strength
+
+- On the page: How strongly Ambient light glows: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Ambient light is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-wide`: Clarity
+
+- On the page: On: a wide clarity on the mid tones, so shapes and shade read more clearly.
+  (Called Clarity 2 before 2026-12-04; the key is unchanged.)
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `clarity-wide-strength`: Clarity strength
+
+- On the page: How strongly Clarity deepens the mid tones: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Clarity is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `depth-cues`: Depth cues
+
+- On the page: On: what lies below its surroundings is shaded a little, so the edges between near and
+  far shapes read more clearly.
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `depth-cues-strength`: Depth cues strength
+
+- On the page: How strongly Depth cues shade: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Depth cues is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `whole-rework-look`: Whole rework look
+
+- On the page: On: Clarity, Local contrast, Bump detail and Depth cues all on (Clarity (old)
+  off); off: all off. Ambient light stays as you set it.
+- In full: Ambient light is optional and follows your own choice: this row neither counts it
+  nor sets it (until 2026-12-05 it was one of five). Shows on while the four are on. Each of
+  the five can still be set on its own. The key was `rework-look` until 2026-12-06: an INI
+  written before it holds that row's old value, which counted Ambient light, so the old line
+  is not read (it would have switched the four off at the next start).
+- Command-line switches: `--graphics`
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `pipboy-native-res`: Sharp Pip-Boy screen
+
+- On the page: On: with the Pip-Boy up, the world draws at display resolution so its text
+  stays sharp; costs frame rate there only. Not in the original.
+- In full: While the full Pip-Boy is raised or up on the arm, the world is drawn at display
+  resolution instead of the upscaler's lower one: SGSR 2, FSR 3.1, MetalFX and DLSS run at
+  their Native AA mode (DLAA for DLSS), and the macOS render scale stands aside. The menus'
+  image is not what blurs (it is the same size at any render scale); the text softens because
+  the world, with the screen in it, is drawn smaller and stretched back. The game stands still
+  behind the full Pip-Boy, so the cost lands there only. The live glance and the screen menu
+  are left alone (the screen menu is drawn at display resolution already). The upscaler starts
+  its history again when the Pip-Boy goes up and down. Greyed with Upscaler Off. Off by
+  default. Not in the original.
+- Command-line switches: none
+- More: issue #6619, `engine/nvforever/src/upscaler/pipboy_native.rs`
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Display › Colour Grading
+
+### `colour-saturation`: Saturation
+
+- On the page: How colourful the picture is: 100% as it is, 0% black and white, up to 200%.
+  Not in the original.
+- In full: Your own colour grade, kept apart from the game's (Colour grade, under Graphics ›
+  Light and Glow, is the game's): the finished picture is pushed toward its grey or
+  away from it, the glow included. 0 % to 200 % in steps of 5 %, 100 % (no change) by
+  default; saved as a part of the range (0.5 is 100 %).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-contrast`: Contrast
+
+- On the page: How far light and dark stand apart: 100% as it is, lower is flatter, up to 150%.
+  Not in the original.
+- In full: Your own colour grade (see Saturation). Light and dark are pushed apart or
+  together about mid grey as the screen shows it, the colours kept; light over white is
+  held at white's factor, so a bright sky is not blown up. 50 % to 150 % in steps of 5 %,
+  100 % (no change) by default; saved as a part of the range (0.5 is 100 %).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-brightness`: Brightness
+
+- On the page: How bright the whole picture is, from 50% to 150%; 100% as it is. Not in the
+  original.
+- In full: Your own colour grade (see Saturation): the whole picture times the factor, after
+  the other three. 50 % to 150 % in steps of 5 %, 100 % (no change) by default; saved as a
+  part of the range (0.5 is 100 %). The game's own exposure still adapts under it.
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `colour-warmth`: Warmth
+
+- On the page: The picture's colour temperature: 0 as it is, above 0 warmer (more orange),
+  below 0 cooler (more blue). Not in the original.
+- In full: Your own colour grade (see Saturation): red is raised and blue lowered (or the
+  reverse) at the same brightness. -100 to +100 in steps of 5, 0 (no change) by default;
+  saved as a part of the range (0.5 is 0).
+- More: NUCLEAR-SUNSET.md (Colour grading)
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Graphics › Quality
+
+### `quality`: Quality preset
+
+- On the page: Uses the game folder's low.ini to VeryHigh.ini, plus Smooth terrain (Off at
+  Low, Medium, Deck). Steam Deck: High, no sun shadows. Custom: none match.
+- In full: Sets the rows the original's quality presets cover to the values of the game
+  folder's low.ini, medium.ini, high.ini or VeryHigh.ini: Sun shadows, Shadow filtering,
+  Light glow, Mirrored reflections and the object, actor, item, shadow and grass
+  distances. It also sets Smooth terrain, a row of NVForever's own that no preset file
+  names [design, #2864]: Off at Low and Medium (on an integrated GPU 4 x 4 costs about 9 ms
+  of a 73 ms frame), 4 x 4, the default, at High and Very High; like the row itself the
+  change applies at the next start. Steam Deck [design, #3909], offered whenever high.ini
+  is read: High's values with Sun shadows Off (the original casts none from the world) and
+  Smooth terrain Off, the two that cost a Steam Deck's GPU most. A Steam Deck's first start
+  (no NVForever.ini yet, or one marked FirstStart=1 by whatever made it) takes it, and
+  Anti-aliasing SMAA (a Display row, which no preset sets); rows the command line names
+  keep its values, and so do rows NVForever.ini already holds (set in the launcher before
+  the first start): the preset is not taken when it holds Quality or a row the preset
+  sets. Custom: those rows match none of
+  them. A preset whose file is missing is not offered. Elsewhere a fresh install's default
+  stays 4 x 4 whatever the Quality row reads. Every other Graphics row is in the Look by
+  Quality table (`quality::TABLE`, #6473) or left out with its reason. In this first slice
+  no tier lowers any of them (owner decision 2026-12-13): no tier sets a most in the
+  Enhanced look, and in the Vanilla look every effect's most is Off, where the effects
+  already are. The table's second slice sets the caps for Low, Medium and Steam Deck.
+  Anti-aliasing and the upscaler keep their own rows (Display); the Enhanced effects row is
+  gone since the menu overhaul.
+- More: docs/spec-notes/quality-presets.md
+- Registered in `engine/nvforever/src/quality.rs`
+
+## Graphics › NVIDIA, Upscaling and DirectX 12
+
+### `renderer`: Renderer
+
+- On the page: Vulkan: the default, with DLSS, frame generation and low latency. DirectX 12: for
+  Windows Auto HDR; those three are not there yet. Windows only. Takes effect at the next start.
+- In full: A choice list: Vulkan, DirectX 12. DirectX 12 sets `WGPU_BACKEND=dx12` for the next
+  start (a `WGPU_BACKEND` set by hand wins). DX12 compiles shaders with `dxcompiler.dll` beside
+  the program or in the working folder. Greyed on other systems.
+- More: docs/design/dx12-renderer.md
+- Registered in `engine/nvforever/src/renderer_choice.rs`
+
+### `hdr-output`: HDR output
+
+- On the page: On: the game is drawn for an HDR screen (Windows HDR on). Takes effect at once.
+  Calibrate... sets the screen's peak and the brightness.
+- In full: A choice list: Off, On, HDR10, Calibrate.... On draws the game in HDR on a screen with Windows
+  HDR on, handed over as scRGB, which Windows turns into what the screen takes. HDR10 hands it over
+  as HDR10 itself, as NVIDIA frame generation always gets it; it may look the same, and a screen
+  that offers no HDR10 gets the other; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
+  Calibrate... opens the calibration pictures for the screen's peak and the brightness.
+- More: docs/design/hdr-output.md
+- Registered in `engine/nvforever/src/hdr.rs`
 
 ### `upscaler`: Upscaler
 
@@ -763,56 +1043,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - More: docs/design/fsr-upscaling.md
 - Registered in `engine/nvforever/src/settings.rs`
 
-### `anti-aliasing`: Anti-aliasing
-
-- On the page: Multisampling 2x, 4x or 8x (dearer each step; 2x, 8x where supported) or
-  FXAA, SMAA or TAA after. Shown with Upscaler Off or Bilinear (FXAA, SMAA).
-- In full: How edges are smoothed: multisampling Off, 2x, 4x or 8x (--msaa; the cut-out
-  edges of plants too; 2x and 8x only where the device's adapter lists that sample count
-  for the view's colour and depth formats — WebGPU guarantees only 1 and 4 — and a saved
-  or --msaa count the device lacks is lowered to the nearest it supports, logged once),
-  or the picture smoothed afterwards: FXAA (cheapest, softest), SMAA
-  (sharper, a little dearer) or TAA (over the frames; plants too, soft while moving;
-  --graphics-only fxaa, smaa or taa). Multisampling is the dearest, more at each step: at
-  1920x1080 on an RTX 4070, 2x added about 0.8 ms a frame, 4x about 1.3 ms and 8x about 2.3
-  ms (Goodsprings and Novac at noon); FXAA, SMAA and TAA cost less than 4x. Where the
-  processor sets the pace (the Strip at night) the choice costs next to nothing. While an
-  upscaler is active it handles anti-aliasing. The row is hidden while an upscaler is
-  selected, except Bilinear, which only stretches the picture: under it FXAA and SMAA still
-  apply, while multisampling and TAA step aside. Your saved choice comes back when Upscaler
-  is Off.
-- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
-  the nearest choice.
-- Command-line switches: `--msaa`, `--graphics-only`
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `sharpen`: Sharpening
-
-- On the page: On: the final picture is sharpened where it has little contrast
-  (contrast-adaptive sharpening).
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `pipboy-native-res`: Sharp Pip-Boy screen
-
-- On the page: On: with the Pip-Boy up, the world draws at display resolution so its text
-  stays sharp; costs frame rate there only. Not in the original.
-- In full: While the full Pip-Boy is raised or up on the arm, the world is drawn at display
-  resolution instead of the upscaler's lower one: SGSR 2, FSR 3.1, MetalFX and DLSS run at
-  their Native AA mode (DLAA for DLSS), and the macOS render scale stands aside. The menus'
-  image is not what blurs (it is the same size at any render scale); the text softens because
-  the world, with the screen in it, is drawn smaller and stretched back. The game stands still
-  behind the full Pip-Boy, so the cost lands there only. The live glance and the screen menu
-  are left alone (the screen menu is drawn at display resolution already). The upscaler starts
-  its history again when the Pip-Boy goes up and down. Greyed with Upscaler Off. Off by
-  default. Not in the original.
-- Command-line switches: none
-- More: issue #6619, `engine/nvforever/src/upscaler/pipboy_native.rs`
-- Registered in `engine/nvforever/src/settings.rs`
-
-## Display › Frame Generation and Latency
-
 ### `frame-generation`: Frame generation
 
 - On the page: Frames made between the real ones: smoother motion, input a little later. FSR
@@ -826,8 +1056,11 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   card, Windows' hardware-accelerated GPU scheduling and NVIDIA's frame generation files in
   the dlss folder beside nvforever.exe; frames are generated only while the game's window is in front.
   Latency reduction turns on with either. The HUD and menus are not generated; menus and
-  loading screens show real frames only. Best from 60 real frames a second. Not in the
+  loading screens show real frames only. Best from 60 real frames a second. DLSS chosen while
+  the game runs starts at the next start; Off and FSR 3.1 take effect at once. Not in the
   original.
+- In its place on the page while a DLSS choice waits (#9543): DLSS frame generation starts the
+  next time the game starts; no frames are generated until then.
 - Command-line switches: `--frame-generation`
 - More: docs/design/frame-generation.md, docs/design/dlss-frame-generation.md
 - Registered in `engine/nvforever/src/settings.rs`
@@ -858,13 +1091,1232 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Command-line switches: `--latency-reduction`
 - Registered in `engine/nvforever/src/settings.rs`
 
-## Display › Interface
+### `frame-warp`: Frame warp (experimental)
+
+- On the page: Turns each finished picture to your newest look, so looking around shows
+  sooner. The picture is a little softer. Not with frame generation. Not in the original.
+- In full: While the graphics card draws one frame, the game already reads the mouse or stick
+  for the next. This turns the finished picture to that newest direction just before the HUD
+  goes on, so looking around can reach the screen up to a frame sooner. Walking, shooting and
+  things that move are not sooner. The game draws a slightly wider view and shows its middle, so
+  the edges stay real while you turn; the same pixels then cover more, so the picture is about
+  6 % less sharp each way. A frame limit well below what the computer can do takes the gain
+  away. Greyed with frame generation, off in split screen. The gain has not been measured yet.
+  Off by default. Not in the original.
+- More: docs/design/frame-warp.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `rt-bounce-light`: Ray-traced bounce light
+
+- On the page: On: light bounces around rooms; outdoors only with its own row on (not with
+  Physical lighting yet). Needs ray tracing. Takes effect at the next start.
+- In full: Lamp and Pip-Boy light bounce around rooms. Indoors, each room's bounce light is
+  solved on the GPU by ray tracing under its loading screen (the screen waits for it up to 1.5
+  s, else the visit keeps the stock light), and a lamp switched, moved or recoloured, or the
+  Pip-Boy light, lights the room again in play. Outdoors, with Bounce light outdoors on, a
+  grid around the camera measures how much of the sky each spot sees and takes the sky's light
+  away where it is hidden (alleys, porches, under roofs); not under Physical lighting yet.
+  Needs a GPU and driver with ray queries (on one without them the four rows say so from the
+  first start, #8342); short of a limit, the run
+  keeps the stock light and the row says the reason for the rest of the run (nothing is saved
+  of it): while on it can still be turned off, and once off it is greyed, so it cannot be
+  turned on again on that GPU (the same for the other three rows). On AMD integrated graphics
+  under Windows the four rows say `Off on this graphics driver (known crash)` from the first
+  start (#8069); their note, in place of the row's own, names `rt-ignore-known-crash=1`, a
+  `[Settings]` key of the file alone (no row), which admits that adapter anyway at the
+  player's own risk (the game may crash). The launcher cannot tell an integrated AMD card from
+  a discrete one, so on its settings page the four rows carry a line naming that rule and the
+  key where it may apply: a Windows build not under Wine or Proton, the key not on, and the card
+  the game will use AMD's (the one chosen on the GPU row, or under Auto every listed card AMD's);
+  the rows are not greyed, and the line also shows for a discrete AMD card that is the only one
+  (#8367, `nvf_settings_layout::known_crash`). Under Physical lighting it acts with Reflections on
+  authored materials on or off, and leaves a pack's reflections as they are; with them on, in
+  a view with the reflection cube a NIF surface that is not an authored material gets no
+  indirect light under Physical lighting, hence no bounce either. Read at the start. Off by
+  default and in every preset; the original has no bounce light.
+- Command-line switches: `--graphics-only` (`rt-bounce-light`)
+- More: docs/design/rtgi-entry.md, docs/design/rtgi-live.md, docs/design/rtgi-volume.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-bounce-light-outdoors`: Bounce light outdoors
+
+- On the page: On: alleys, porches and spots under roofs get less of the sky's light. Not
+  with Physical lighting yet. Takes effect at the next start.
+- In full: The exterior part of Ray-traced bounce light, opt-in: off by default and in every
+  preset, and turning Ray-traced bounce light on leaves it off until it is turned on here
+  (owner decision 2026-12-11 on #4992); off, the bounce light acts indoors only. Greyed while
+  Ray-traced bounce light is off, while Physical lighting is on (its light loop keeps the sky's own light
+  outdoors, so the grid is not run there), and with the reason when the device refused it, or
+  refused Ray-traced bounce light, in this run (while off: an On row can still be turned off);
+  on a device with no ray queries, from the first start. Read at the start.
+- Command-line switches: `--graphics-only` (`rt-bounce-light-outdoors` turns it on, with
+  `rt-bounce-light`; the older `no-rt-bounce-light-outdoors` is still taken and changes nothing)
+- More: docs/design/rtgi-volume.md "The exterior window"
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-bounce-look`: Bounce light look
+
+- On the page: Softer and Pronounced deepen the shade under ledges; with Physical lighting
+  they make the bounce stronger instead. Takes effect at the next start.
+- In full: Faithful (the default) is the bounce light as first tuned and keeps each room's
+  balance. Softer and Pronounced let sheltered surfaces lose more of the cell's ambient light,
+  keep the bounced light's
+  hue, and add short ray-traced contact shadows under overhangs (the counter's lip, shelves),
+  traced at half resolution; Pronounced traces five rays where Softer traces three, and
+  makes the Pip-Boy light's bounce 40% stronger. The contact rays use the same traced scene
+  as Ray-traced lamp shadows, which they build without casting lamp shadows unless that row
+  is on too. Under Physical lighting the look sets how strong the bounce light is and nothing
+  else: Faithful adds the single bounce as solved, Softer twice it (about what further
+  bounces would add in rooms of middling colour), Pronounced four times it; no contact
+  shadows, and the Pip-Boy light's bounce scales with the rest. Greyed while Ray-traced
+  bounce light is off. Read at the start.
+- A list kept in the INI by name (`Faithful`, `Softer`, `Pronounced`).
+- Command-line switches: `--graphics-only` (`rt-bounce-look-softer`,
+  `rt-bounce-look-pronounced`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-lamp-shadows`: Ray-traced lamp shadows (experimental)
+
+- On the page: On: up to four lamps in view cast sharp shadows indoors, traced on the GPU.
+  Actors cast them only with the row below. Takes effect at the next start. Not in the
+  original.
+- In full: The four lamps that light the view most each trace a hard shadow ray a pixel at
+  half resolution, against the room with its doors and moved objects where they are now;
+  ALCS draws no maps for those lamps. Actors cast these shadows only with
+  Ray-traced character shadows. Needs
+  Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
+  off, and with the reason when the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
+  can still be turned off); on a device with no ray queries, from the first start. Read at
+  the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-character-shadows`: Ray-traced character shadows (experimental)
+
+- On the page: On: people and creatures cast the ray-traced lamp shadows too. Costs graphics
+  time with many of them near a lamp. Takes effect at the next start. Not in the original.
+- In full: The people and creatures within reach of the lamps that Ray-traced lamp shadows
+  traces are posed again on the GPU each frame they move and block those lamps' rays, the
+  player's own body included; hair and other cut-out parts block light as if they were solid,
+  see-through parts not at all. At most 200,000 triangles of them, the nearest first. Needs
+  Ray-traced lamp shadows and what that row needs, and is greyed as it is. Read at the start.
+  Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-character-shadows`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+### `rt-clusters`: Ray tracing clusters, NVIDIA (experimental)
+
+- On the page: On: NVIDIA's newer way of ray tracing moving things, for the shadows of the row above. Same picture, less graphics time. Takes effect at the next start. Not in the original.
+- In full: The people and creatures of Ray-traced character shadows are cut into clusters of 64
+  triangles and built through the Vulkan extension `VK_NV_cluster_acceleration_structure`, the
+  released form of what Microsoft previews for DirectX 12. Measured alone on an RTX 4060 Ti:
+  200,000 moving triangles in 0.25 ms instead of 0.60 ms, 8,000 in 0.10 ms instead of 0.22 ms.
+  Needs Ray-traced character shadows and what that row needs, and an NVIDIA GPU whose driver
+  has the extension; greyed otherwise. Whatever cannot be built this way is built the usual
+  way. Read at the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only` (`rt-clusters`)
+- More: docs/design/rt-shadows.md
+- Registered in `engine/nvforever/src/rt_settings.rs`
+
+## Graphics › Shadows
+
+### `sun-shadows`: Sun shadows
+
+- On the page: The sun's shadows: Off, Performance (cheaper outdoors; far moving shadows
+  update less often) or Quality. The original casts none from the world.
+- In full: The sun's shadows, out to --shadow-distance: Off; Performance (three cascades,
+  the nearest drawn every frame, the second every other frame, the farthest every fourth,
+  trees casting shadows only near you, the first-person arms taking the world's shadows:
+  saves frame time outdoors, shadows of moving things away from you update at a half or a
+  quarter of the frame rate; the nearest cascade, where you and the people near you shade
+  yourselves, is drawn every frame since #9191, `[design]`); or Quality (four cascades, the
+  farther ones drawn less often). The original casts none from the world.
+  Quality by default in the game.
+- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
+  the nearest choice.
+- Command-line switches: `--shadow-distance`, `--sun-shadows`, `--no-sun-shadows`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `shadow-filter`: Shadow filtering
+
+- On the page: How the sun's shadow edges are softened: Fast (harder, cheapest), Smooth (as
+  vanilla) or Temporal (grainy unless Anti-aliasing is TAA).
+- In full: How the edges of the sun's shadows are softened: Fast (hardware 2x2, harder
+  edges, cheapest), Smooth (as vanilla) or Temporal (soft, its grain averaged over frames by
+  TAA or an upscaler that keeps a history; without one the shadows are drawn Smooth). Under Physical lighting, Fast also keeps the sun's shadows off the softer
+  contact-hardening edges that lighting gives them otherwise.
+- Android launcher play defaults to Smooth and respects saved choices. The Battery
+  mobile preset selects Fast. Balanced and Quality select Smooth.
+- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
+  the nearest choice.
+- Command-line switches: `--graphics-only` (`shadow-filter-hardware`, `shadow-filter-temporal`)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `soft-sun-shadows`: Soft sun shadows
+
+- On the page: On: the sun's shadows are crisp where they touch and grow softer farther from
+  what casts them, as in real light. Costs some frame rate. Not in the original.
+- In full: The two nearest shadow cascades take Physical lighting's soft filter: a search for
+  what casts the shadow, then a disk as wide as its distance asks (up to 25 shadow map reads
+  a pixel). Off by default; no quality preset sets it. The softening is a noise pattern that
+  temporal anti-aliasing or an upscaler smooths; without them some grain can show. Greyed
+  under Fast shadow filtering, which leaves the path out, and under Physical lighting, which
+  always has it. Outdoors only.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `shadow-resolution`: Shadow resolution
+
+- On the page: Size of the sun's and the flashlight's shadow maps: 4096 draws sharper
+  shadows than 2048. It takes more video memory and a little frame rate.
+- In full: The side of the shadow maps of the directional lights and the shadowed spot
+  lights, in texels: 2048 (the default on desktop) or 4096, changed while the game runs;
+  on Android its choices are 1024 (the default) or 2048 (`[design, #7981]`). They share
+  one texture: the sun's cascades, the first-person arms' shade light (on Quality) and the
+  flashlight while it is on. On Sun shadows Quality the cascades are laid out for the size:
+  with 4096 and Longer sun shadows they end at 1,500, 3,500 and 7,000 of the default 8,000
+  units (blended over a wider band) and stay sharp near the player; with 4096 alone at
+  1,500, 2,400 and 4,800; with 2048 nearer (700, 2,000 and 5,000). By arithmetic 4096
+  takes about 240 MiB more video memory on Quality by day in first person (five layers of 64 MiB against 16 MiB),
+  144 MiB more on Performance, and 48 MiB more again with the flashlight on. No quality
+  preset sets this row.
+- A list of its two choices, kept in the INI by name (2048 or 4096 on desktop; 1024 or
+  2048 on Android); an older slider number in the INI still loads as the nearest choice,
+  and an existing Android INI holding `4096` falls back to the first choice (`1024`).
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `shadow-distance`: Shadow distance
+
+- On the page: How far from you the sun casts shadows, as a part of the farthest shadow
+  distance; 0%: none.
+- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
+  the nearest choice. Its choices: 0% to 100% in 20% steps; 0% casts no sun shadows.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `fine-shadows`: Longer sun shadows
+
+- On the page: On: the sun's shadows reach half as far again as the shadow distance. Costs a
+  little frame rate.
+- Command-line switches: `--shadow-distance`, `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `no-interior-sun-shadows`: No sun shadows indoors
+
+- On the page: On: in a room with its own light the sun casts no shadows, which saves frame
+  time. Off keeps them. Whether the original casts them indoors is not known yet.
+- In full: In an interior with lighting of its own (XCLL or a lighting template) the sun's
+  light is the cell's directional light. Off (the default) it casts the day's shadow cascades
+  there, as before; On it casts no shadow maps indoors, which saves the cascades' culling and
+  drawing in every interior (#5246's trace: 2.1% + 5.1% of the CPU on the Lucky 38's casino
+  floor, 0.17 ms of GPU in Doc Mitchell's house). The cell's directional light then lights
+  every surface facing it unshadowed; lamps keep their own shadows and contact shadows stay.
+  Off by default until observer check #101 says whether the original shadows from that light
+  [design: maintainer 2026-12-13]. Greyed while Sun shadows is off. No quality preset sets
+  this row.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `cloud-shadows`: Cloud shadows (experimental)
+
+- On the page: On: the weather's clouds cast soft shadows that drift over the land, only
+  where the cover is heavier than around it. Still being tuned. Not in the original.
+- In full: The weather's cloud layers, as the sky draws them (both weathers during a
+  change), are composed into one transmittance image that darkens the sun's (and at night
+  the moon's) direct light where it falls, projected along the light from a plane high
+  above the ground and drifting with the wind. The image is relative to its own clearest
+  part (its 90th percentile reads fully lit), so even cover, an overcast sky, casts nothing
+  and only the patches heavier than the rest darken. Ambient light, lamps, fog and
+  reflections are left alone. Experimental: off by default and in every preset; its
+  strength, size, height and the relative rule's reference are not calibrated yet. Switching it rebuilds the world's material pipelines (Continue waits for
+  them). Works with Sun shadows off too.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/sun-visibility.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `terrain-shadows`: Terrain shadows (experimental)
+
+- On the page: On: at a low sun, hills and mountains shade the land beyond the reach of the
+  sun's shadows. Still being tuned. Not in the original.
+- In full: A height map of the land around you (32 by 32 cells, 256 units a texel), and a
+  coarser one of the whole vista (128 by 128 cells, about 3 km each way, raised by the distant
+  object blocks: mesas, cliffs, large buildings), are
+  marched towards the sun on the GPU into shadow-height maps, which darken the sun's (and
+  at night the moon's) direct light on everything below a ridge's shadow, softened with the
+  ridge's distance. Near you the sun shadows already show the land's own shadows, and the
+  darker of the two counts; beyond their reach the terrain's shade alone, and object
+  shadows end where the sun shadows end, as with the row off. Ambient light,
+  lamps, fog and reflections are left alone. Experimental: off by default and in every
+  preset; its softness and its bias against speckle on slopes are not tuned yet. Switching
+  it rebuilds the world's material pipelines (Continue waits for them). Works with Sun
+  shadows off too.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/terrain-shadows.md, docs/design/sun-visibility.md
+
+### `light-shadows`: ALCS (experimental)
+
+- On the page: ALCS (All Lights Cast Shadows): lamps, fires and spot lights cast shadows
+  in the shadow distance; Performance casts fewer. Costs frame rate. Not in the original.
+- In full: ALCS stands for All Lights Cast Shadows; the row was called ALC shadows until
+  2026-11-24 and Lamp shadows until 2026-11-19. The INI key `light-shadows`, the switch
+  `--light-shadows` and the log lines starting `light shadows:` keep the old name, so saved
+  settings, scripts and the smoke scenarios go on working. Off (the default), Performance
+  or Quality, as Sun shadows. Every drawn placed light whose light reaches within the sun's
+  shadow distance (the Shadow distance and Longer sun shadows rows) casts, nearest first,
+  up to 32 lights on Quality and 16 on Performance; grass fires' lights and lights a script
+  attached count among them. Muzzle flashes and explosions cast too, apart from them: the
+  nearest whose light reaches within 3,000 units (about 43 m) and into view, 2 at once on
+  Quality and 1 on Performance, each drawn in the frame it appears. A light's maps are
+  drawn when it starts casting and then kept; a part of them is drawn again in the frame
+  something there moved more than about 7 mm (a shape, or any joint of an actor), appeared
+  or vanished, all of them once the light itself moved that far. Up to 8 lights redraw in
+  a frame on Quality, 3 on Performance, those that waited longest first, so a moving
+  thing's shadow moves with it. The world and your body cast, the first-person arms do
+  not; what lies within 8 units of a light casts nothing from it, and lamp housings, shades
+  and bulbs cast none from their own light. Quality also gives the point lights' shadows
+  soft edges (sharp where a thing touches the surface, a little softer away from it, by the
+  lamp's size: a candle's or a bare bulb's crisper than a shade's or a chandelier's; never
+  so wide that a shadow loses its shape) and, while TAA,
+  FSR or DLSS is on, small contact shadows where things touch; Performance smooths the
+  edges by a fixed width. A point light's maps are in two sizes on Quality: the 8 lights
+  nearest the camera take 1024², the rest 512²; a light changes size as you move, drawn anew
+  in that frame. On Performance all are 512² (1024² with Shadow resolution 4096). The video
+  memory is logged at the start (`light shadows: … cast`): about 0.25-0.3 GB on Performance
+  and 0.6-0.9 GB on Quality, the static shadow cache included [observed: #8276, Novac and
+  Lucky 38 at night]. The pools never grow past the mode's lights: lamps fading out give
+  their maps up to those arriving. When the game's GPU memory nears its budget, no more
+  lamps cast than the room left fits, and if it stays over the budget the row is lowered
+  (Quality to Performance, then Off) before the anti-aliasing (#8276). Under a loading screen every casting
+  light's maps are drawn before play, those in view first, within 3 seconds. The flashlight
+  casts as before.
+  A lamp's shadow weighs 1.1: where a lamp is blocked in full the place loses that lamp's
+  light and a tenth of it more, off the cell's ambient light and the other lamps there
+  (light_shadows.rs `SHADOW_STRENGTH`).
+  The original's placed lights cast none [design].
+- A list kept in the INI by name (`Off`, `Performance`, `Quality`).
+- Command-line switches: `--light-shadows`
+- More: docs/design/graphics-enhanced.md §3.17
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Graphics › Light and Glow
+
+### `ambient-occlusion`: Ambient occlusion
+
+- On the page: Creases, corners and the ground under things darken by how enclosed they are:
+  Off, Performance (cheaper, a little grainier) or Quality. Not in the original.
+- In full: Screen-space ambient occlusion from the depth, on the ambient light, on the lamps
+  that cast no shadow and by half on those that do (the flashlight, the ALC shadows row's
+  lamps), and on the lamps' highlights (a shiny surface no longer glints in a crease as in the
+  open): Off; Performance (one slice direction a pixel instead of two: half the horizon march,
+  the same denoise); or Quality (ground-truth ambient occlusion, 2 slices x 4 steps a side at
+  half resolution, depth-aware denoise). Under TAA, FSR or DLSS its sample pattern moves each
+  frame, so what the denoise leaves on leaves and outlines is averaged away. Quality in the
+  enhanced look.
+- Shown as a list since 2026-11-19; an INI written while it was an on/off switch (`1`/`0`,
+  true/false, on/off, yes/no) still loads as Quality or Off.
+- Command-line switches: `--graphics`, `--ambient-occlusion`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ssgi`: Screen-space bounce light (experimental)
+
+- On the page: On: sunlit surfaces, signs and lamps bounce one hop of coloured light onto
+  nearby walls, ceilings and ground seen on screen. Costs frame rate. Not in the original.
+- In full: One bounce of indirect light is gathered on the screen from the lit picture and
+  the depth, denoised, and added before bloom; weaker indoors. Only what is on the screen
+  bounces. Switches at once. Off by default and in every preset.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.27
+
+### `interior-beams`: Interior light beams (experimental)
+
+- On the page: Daylight through windows shows as soft beams in the air indoors, in place of the flat ray cards. Not in the original.
+- Choices: Off and High. Off is the default in every preset. The row takes effect in the current room.
+- In full: while the row is High, the whole view is drawn through the HDR picture (fp16),
+  indoors and outdoors alike, so going through a door does not switch the camera's picture
+  format; Off gives the view back to the other rows' choice [design, #4698]. So with High the
+  passes that run only on an HDR view (subsurface scattering's screen pass, when that row is
+  on) run outdoors too, as they do with the volumetric clouds or the light in the air.
+- Command-line switches: `--graphics-only` (`interior-beams` is High)
+- Kept in the INI by name (`interior-beams=High`).
+- More: docs/design/room-beams.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `glow`: Light glow (HDR)
+
+- On the page: On: neon, lamps, beams and fire glow softly, as the original's HDR glow does,
+  as much as the place's image space asks. Bloom adds to it.
+- In full: On: neon, lamps, glowing beams and fire glow softly into their surroundings, as
+  the original's HDR glow does; how much follows the place's image space (the Strip's neon
+  at night most). Bloom, when on, adds to it.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `neon-glow`: Neon glow
+
+- On the page: On: where the image space asks for a strong glow (the Strip at night) neon
+  burns with a wide halo, as in the original. Needs the light glow.
+- In full: On: where the place's image space asks for a strong glow (the Strip at night)
+  neon tubes and signs burn with a wide halo, as in the original. Needs the light glow.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bloom`: Bloom
+
+- On the page: On: light brighter than a sunlit white wall (the sun, lamps, windows) glows
+  into its surroundings, on top of the game's own image space.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `bloom-strength`: Bloom strength
+
+- On the page: How strongly bright light glows with Bloom on: 100% as tuned, 0% none, up to 200%.
+- 0 % to 200 % in steps of 5 %, 100 % by default; greyed while Bloom is off. Also set
+  live by the tune file (`nvforever-tune.ini`, see docs/hot-tune.md).
+- More: NUCLEAR-SUNSET.md (the owner's look as built-in passes)
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `eye-adaptation`: Eye adaptation
+
+- On the page: On: dark views brighten after a moment, as the eye gets used to the dark, by
+  the place's image space. Needs the light glow or Physical lighting.
+- In full: [design, #5135] As on the page. It runs with Light glow on, or with Physical
+  lighting as the game was started with (the view is HDR then); in the game the row is
+  greyed only while neither holds. Known limit of the launcher: it greys the row whenever
+  Light glow is off, Physical lighting or not (its shared rules cannot say "or"); the
+  game's page is right.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `tonemap-preset`: Tonemapping preset
+
+- On the page: Visual look preset: tonemapping, grading, bloom, post, lighting and
+  atmosphere. Default is the shipped look. Presets live in the Tonemapping folder. Not in
+  the original.
+- In full: Default, built-in opt-in looks (AgX Neutral, Mojave Filmic, Mojave Clarity,
+  Desert Noir), and user TOML presets found in `<NVForever home>\Tonemapping\` at the start
+  (docs/design/tonemapping-presets.md has the format). Applies tonemapping curve (under
+  Physical lighting), colour grading, bloom/halation scaling, post effects (sharpening,
+  warmth, vignette, film grain), time-of-day and interior/exterior lighting multipliers,
+  eye-adaptation bias/speed, atmosphere scaling, and an optional `.cube` 3D LUT live
+  without a restart. Editing an
+  active preset file on disk reloads it live; Toggle Visual Preset (Controls > Additional
+  Features) compares it against Default. Kept by name in `NVForever.ini`; a missing name
+  falls back to Default. HDR calibration stays the display's own.
+- Command-line switches: none
+- More: docs/design/tonemapping-presets.md (#4690)
+
+### `grade`: Colour grade
+
+- On the page: On: the picture is graded by the worldspace's, the weather's and the cell's
+  image space. Off: the picture as lit, for comparisons.
+- Command-line switches: `--no-grade`
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Graphics › Sky, Fog and Weather
+
+### `volumetric-clouds`: Volumetric clouds (experimental)
+
+- On the page: The weather's clouds drawn with depth and lit by the sun: Off, or
+  Performance, Normal or High. A prototype. Not in the original.
+- In full: The weather's own cloud layers, as Cloud shadows composes them, become a
+  layer of cloud with thickness above the world, worked out per pixel: lit by the weather's
+  sunlight (by night its night light, from the moon), bright toward the sun, darker
+  underneath, coloured by the weather's cloud colours, fading into the sky toward the
+  horizon. Thick cloud hides the sun and the moon. The clouds follow the weather's cover,
+  drift and transitions, and Cloud shadows on the ground, where that row is on, are theirs while they
+  are drawn. High draws them into a buffer of two
+  fifths of the render size, Normal a third, Performance a quarter; Normal and Performance
+  also look for cloud along each ray at twice the spacing. A prototype. The water's
+  reflection, the scope's lens and a mod's extra cameras keep the weather's flat clouds while
+  it is drawn. With Cloud shadows on, switching it rebuilds the world's material pipelines.
+  Off in every preset; not in the original. Outdoors only.
+- Shown as a list since 2026-11-23; an INI written while it was an on/off switch (`1`/`0`,
+  true/false, on/off, yes/no) still loads as Normal or Off.
+- Command-line switches: `--graphics-only` (`volumetric-clouds` is Normal;
+  `volumetric-clouds-performance`, `volumetric-clouds-high`)
+- More: docs/design/graphics-enhanced.md §3.23, docs/design/volumetric-medium.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `cloud-height`: Cloud height
+
+- On the page: How high the volumetric clouds float: higher, they look smaller and more of
+  them show. Physical lighting only. Not in the original.
+- In full: Default, High, Higher or Highest: the base of the volumetric clouds drawn under
+  Physical lighting stands 1, 1.5, 2.5 or 4 times as high over the land as before the row
+  (Default is the picture as before). The clouds keep their size, so higher ones look smaller
+  from the ground and more of them are in view; their shadows on the ground, their light,
+  the lightning in them and their reflection in water move with them. A change eases in over
+  a second and a half while the clouds are drawn. It does not move the clouds drawn without
+  Physical lighting, so it is greyed while they are not drawn: "Needs Volumetric Clouds."
+  while Volumetric clouds is Off. In the game Physical lighting counts as this run has it: a
+  run started with it keeps the row free, even with the Physical lighting row turned off
+  since. A run started without it: "Needs Physical Lighting." while that row is off,
+  otherwise "After a restart (Physical Lighting)". A material pack is not needed. The
+  launcher greys it while either row is off. The steps were chosen from
+  stills at a plain and on a peak (14 Dec 2026) [design]. Not in the original.
+- Kept in the INI by name (`cloud-height=Higher`); no command-line switch.
+- More: docs/design/graphics-enhanced.md §3.23 ("Cloud height")
+- Registered in `engine/nvforever/src/settings.rs` (engine/nvforever/src/cloud_height.rs)
+
+### `night-sky-detail`: Night sky detail (experimental)
+
+- On the page: On: stars twinkle a little, more near the horizon; the moon gets a glow and
+  lights the clouds facing it, wider in hazy weather. Not in the original.
+- In full: On: each star's light rises and falls a little, smoothly, one to four times a
+  second, hardly at all overhead and most near the horizon, a little more in hazier air; a
+  soft glow surrounds the moon, in the weather's night light colour, wider and a little
+  stronger the hazier the weather's fog, and the clouds near the moon take some of its light.
+  The glow and the moonlit clouds follow the moon's phase (none at the new moon) and show only
+  while the moon does; nothing by day or indoors. Built from the climate's own stars and
+  moon and the weather's own colours and fog, so mods' skies work too. Off in every preset;
+  not in the original.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.19
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `light-shafts`: Sun shafts
+
+- On the page: On: sunlight streams past what stands in front of the sun, stronger the
+  hazier the weather's fog. Not in the original.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `volumetric-light`: Volumetric light (experimental)
+
+- On the page: On: sunlight and moonlight show in the air as rays and a glow toward a low
+  sun. An addition of NVForever's.
+- While it is on at a strength above 0, Sun shafts are greyed on the game's page (they give way to it where
+  it draws). A prototype. Outdoors only, by the sun by day and by
+  the moon at night (nothing at night in a climate without one), in the main view only. Best
+  with Cloud shadows and Terrain shadows on. Off in every preset; not in the original.
+- Command-line switches: `--graphics-only`
+- More: docs/design/volumetric-medium.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `volumetric-light-strength`: Volumetric light strength
+
+- On the page: How strongly the light in the air brightens lit air and darkens shaded air:
+  100% is the look as tuned, 0% none.
+- 0 % to 200 % in steps of 10 %, 100 % by default; greyed while Volumetric light is off.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `aerial-perspective`: Aerial perspective (experimental)
+
+- On the page: On: far land takes on the sky's colours with distance, bluer at noon, warmer
+  at dusk, brighter toward the sun, inside the weather's fog. Not in the original.
+- In full: On: the weather's own distance fog fades far land toward the sky colour behind it
+  (its horizon and lower-sky colours) instead of the one fog colour, each colour channel at
+  its own pace set by the sky's hue (a blue sky fogs blue in first, a dusk sky warm), and
+  toward the weather's sun colour looking into the sun by day. The amount of fog stays the
+  weather's; a short or dense fog (a hazy weather, a dust storm) is left as it is. Off in
+  every preset; not in the original. Outdoors only.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.18
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `desert-haze`: Desert haze (experimental)
+
+- On the page: On: a thin dust haze thickens with distance and toward the ground, warmer
+  toward the sun, as far as the weather's fog allows. Not in the original.
+- In full: On: a dust haze is added to the weather's own distance fog, worked out per
+  pixel in the fog itself: thicker with distance and toward the ground under the camera,
+  warmer looking into the sun by day. A clear weather gets all of it, a short or dense fog
+  (a hazy weather, a dust storm) none; a weather with a very far fog a thinner one. Off in
+  every preset; not in the original. Outdoors only.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.16
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `heat-haze`: Heat haze (experimental)
+
+- On the page: On: the far ground near the horizon shimmers slightly on hot, clear days, by
+  the sun and the weather. A prototype. Not in the original.
+- In full: On: beyond about 6,000 units, close to the horizon, the picture is moved a pixel
+  or two up and down by a slowly rising pattern that drifts with the wind; as strong as the
+  sun is high (a little stronger in the afternoon) and the weather's sunlight bright, its
+  air calm and free of haze; none at night, indoors or in rain or snow. The base game's
+  overcast is not told from clear yet. Near things, the weapon and the HUD stay sharp. Off
+  in both presets; not in the original.
+- Command-line switches: `--graphics-only`
+
+## Graphics › Ground and Sand
+
+### `ground-detail`: Ground detail
+
+- On the page: On: the ground gets sand grain, broad patches and rock bands instead of flat
+  colour. Costs a little frame rate. Takes effect at the next start. Not in the original.
+- In full: Noise worked out in the shader, no texture is read: broad patches of lighter, darker
+  and warmer ground, bands of rock on steep slopes and stony relief from 900 units on (the same
+  as under Physical lighting, which has them always), and sand grain of 4 to 33 cm near you, in
+  the colour and in how the light falls on it. Each size of grain fades before it is too fine
+  for the pixels. Off by default; no quality preset sets it.
+- Command-line switches: `--graphics-only`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `terrain-height-blend`: Terrain height blending
+
+- On the page: On: where ground textures meet, the new one shows through its brighter stones
+  and clumps first instead of an even fade. Fully painted ground is unchanged.
+- In full: On: where landscape texture layers meet, the change follows each texture's own
+  relief, judged by its brightness against the texture's mean, instead of an even fade
+  along the triangle grid. Ground painted fully, or not at all, looks the same. Off in
+  both presets; not in the original.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.12
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `terrain-anti-tiling`: Terrain anti-tiling
+
+- On the page: On: ground textures stop repeating as a visible grid, for some GPU time.
+  Off: each repeats every 256 units, as in the original.
+- In full: On: every landscape texture (diffuse and normal map) is read at two or three
+  places offset by a hash of where the ground lies in the world and blended, so its
+  256-unit repeat no longer lines up into a grid; nearby the ground looks like the same
+  texture. Off in both presets; not in the original. Costs extra texture reads where the
+  ground is drawn (layers that do not show here are not read).
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.13
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `terrain-parallax`: Terrain parallax
+
+- On the page: On: ground with height maps (textures\pbr\ sets or a ground pack's diffuse
+  alpha) shows depth near you, for some GPU time, more with anti-tiling.
+- In full: [design, #3322] On: where a texture pack gives a landscape layer's texture a
+  height map (`_p` in its set under `textures\pbr\`, the format of
+  docs/spec-notes/pbr-materials.md), the ground near the camera shows that relief: one
+  march over the layers' heights, blended as the layers are, moves the texture coordinate
+  every ground texture is read at, fading out by 2048 units; each layer moves as far as its
+  own set's depth asks, and so does the base texture of a quadrant (#3846). A base or layer
+  without a height map counts as flat. With Terrain anti-tiling on too (#7343; greyed under
+  it before, #5135), the march runs over anti-tiling's turned and offset reads, so the relief
+  follows the anti-tiled texture; that costs up to three times the march's height reads
+  where three reads blend (the GPU time is to be measured). The shadows, the depth prepass, the
+  collision, the mesh terrain blend and the distant landscape keep the plain surface, and
+  so do layers drawn on their own (GPUs without bindless textures; a texture repeat that
+  does not divide the cell). A layer or base whose texture has no set takes the height from its
+  diffuse's alpha where that is a varying DXT5 alpha, as the ground packs for the original's
+  terrain parallax shaders have it (depth 0.03; read only while the switch is on, with
+  anti-tiling or without, over some frames when it is switched on in a game). Needs
+  Authored materials: in the game, as this run has it
+  (greyed until a restart when it was off at the start; still available after turning it
+  off for the next start); in the launcher, as saved. The original draws no relief on its
+  landscape [observed: the maintainer's run of observer check 268, 2026-11-22, by eye], so this
+  is an enhancement that acts only with a ground pack. Off by
+  default and in both presets until its cost is measured (the maintainer's call); switches
+  at once, no restart.
+- Command-line switches: `--graphics-only` (`--graphics-only terrain-parallax`)
+- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax"
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `terrain-parallax-depth`: Terrain parallax depth
+
+- On the page: How deep ground relief looks: 100% is each height map's own depth, 0% flat.
+  Above 100% costs more GPU time; Terrain parallax off costs none.
+- In full: [design, #7342] 0 % to 200 % in steps of 10 %, 100 % by default; kept in the INI
+  as the slider's part (the factor / 2: `0.5` is 100 %). It scales the depth of every
+  landscape height map Terrain parallax draws: an authored set's `_p` at its `.toml` depth,
+  a lone `_p` at the default 0.03, a ground pack's diffuse-alpha height at 0.03. At 100 %
+  the picture is the one without the row; the self-shadow under Physical lighting reaches
+  as far as the relief does. Applies at once, no restart. Above 100 % the march takes more
+  steps (up to twice as many at 200 %); at 0 % the ground is flat but the parallax pipeline
+  still draws, so Terrain parallax off is the free choice. Greyed while Terrain parallax is
+  off or greyed (Authored materials), in the game and in the launcher; not by Terrain
+  anti-tiling (#7343).
+- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax" ("Depth control")
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `terrain-parallax-contrast`: Terrain parallax contrast
+
+- On the page: How sharp ground relief looks: higher keeps the tops at the surface and makes
+  the cracks narrower and steeper. 0% is each height map as made.
+- In full: [design, #7403] 0 % to 100 % in steps of 10 %, 0 % by default; kept in the INI as
+  the slider's part (`0.5` is 50 %), taken to its nearest step when read. It reshapes every
+  height the terrain march reads: a height h (1 the top, 0 the deepest) is drawn as
+  1 - (1 - h)^(1 + 2 x the part), so the tops widen at the surface and the cracks keep their
+  full depth over a narrower floor with steeper walls (at 100 % a place halfway down is drawn
+  at an eighth of the depth). No place is drawn deeper than at 0 %: the deepest point keeps
+  the depth Terrain parallax depth gives it, so the row does not reduce the floating of
+  shapes standing on low ground, and a height map of only tops and floors looks the same. At
+  0 % the picture is the one without the row. The self-shadow under Physical lighting reads
+  the same reshaped heights; height blending is not changed. Applies at once, no restart; it
+  costs a little arithmetic on heights already read, no texture read. Greyed while Terrain
+  parallax is off or greyed (Authored materials), in the game and in the launcher; not by
+  Terrain anti-tiling (#7343).
+- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax" ("Contrast control")
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `mesh-terrain-blend`: Blend meshes into ground
+
+- On the page: On: softens where outdoor roads, rocks and cliffs meet the landscape, giving
+  them the ground's colour and light there. Not in the original.
+- In full: On: rigid outdoor statics and static collections (roads, rocks, cliffs) take the
+  landscape's colour and shading over the lowest 8 units above the ground (fading out on
+  faces steeper than 60 degrees, none on near-vertical ones), from a cache of the landscape
+  around the camera. Off by default and in both presets; switches at once, no restart.
+  The test aid `NVF_PLAY_TEST_MESH_BLEND` overrides it. On RDNA3 and RDNA4 cards (RX 7000 and
+  9000 series, Radeon 740M to 780M) under Windows with AMD's driver 26.10.44 to 26.12.1 (LLPC)
+  the game keeps it off for a known crash (#8607), whatever turns the row on, and the row says
+  `Off on this graphics driver (known crash)`; its note names `rt-ignore-known-crash=1`, the
+  `[Settings]` key of the ray-traced rows, which admits the adapter anyway from the next start at
+  the player's own risk. The launcher shows a line under the row where the rule may apply.
+- Command-line switches: `--graphics-only` (`--graphics-only mesh-terrain-blend`)
+- More: docs/design/graphics-enhanced.md §3.14
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `smooth-terrain`: Smooth terrain
+
+- On the page: Smooths height steps while keeping bumps and ridges: 2 x 2 or 4 x 4 per
+  landscape square, or 4 x 4 near and 2 x 2 further. Applies at the next start.
+- In full: [design, #2149, #2676] A list: Off, 2 x 2, 4 x 4 and 4 x 4 near; 4 x 4 by
+  default on desktop and 2 x 2 by default on Android (`[design, #7981]`) (smoothing on by
+  the maintainer's decision of 2026-11-13; 4 × 4 and the recipe,
+  detail, bound 8 units and thresholds 2:6, are the contributor's pick from in-game
+  comparisons of 2026-11-15, for the maintainer to confirm). Detail evens out height steps while keeping
+  bumps and ridges; 4 × 4 gives rounder silhouettes, 2 × 2 a quarter of the geometry for
+  weaker machines. 4 x 4 near collides on the 4 × 4 surface and draws each loaded quadrant
+  4 × 4 within 2,048 units of the camera, 2 × 2 (the same surface, every other vertex)
+  beyond 2,560, with no gaps where the two meet. The surface stays within one height step
+  (8 units) of the stored triangles to keep placed objects in contact (the test aids below
+  allow up to 16); actors and objects stand on what is drawn. Off: the landscape's
+  triangles as stored. It takes effect at the next start (loading a save starts the game
+  again), so drawn ground and collision always change together. The Quality preset row
+  sets it too (Off at Low and Medium, 4 x 4 at High and Very High, #2864), from the next
+  start as well. The INI's older `1`/`0`
+  (#2149's on/off) reads as 4 x 4 and Off. Not in the original. Kept in the INI as `off`,
+  `2x2`, `4x4` or `4x4-near`. For comparing recipes, the test aids
+  `NVF_PLAY_TEST_SMOOTH_MODE` (`interpolate`, `fit`, `detail`: a fit that evens out the
+  height steps but keeps bumps and ridges), `NVF_PLAY_TEST_SMOOTH_SUBDIV` (`2`, `4`, over
+  the row's level), `NVF_PLAY_TEST_SMOOTH_BOUND` (0 to 16 units),
+  `NVF_PLAY_TEST_SMOOTH_DETAIL` (detail's thresholds, `2:6` by default) and
+  `NVF_PLAY_TEST_SMOOTH_NEAR` (4 x 4 near's distance, 2048 by default) override how it
+  smooths for one run without changing this row or its saved default.
+- Command-line switches: `--smooth-terrain <off|2x2|4x4|4x4-near>`, `--no-smooth-terrain`
+- More: docs/spec-notes/world.md §3 "Smoothing"
+- Registered in `engine/nvforever/src/settings.rs` (state in `engine/nvf-play/src/smooth_terrain.rs`)
+
+### `decal-limit`: World decal limit
+
+- On the page: Bullet holes, scorch marks and blood splatters kept on the world before the oldest fade out over
+  10 seconds. Higher limits cost GPU time.
+- In full: [design, #3776] A list: `100` (default, matching `uMaxDecals` = 100 observed in
+  the original's `FalloutPrefs.ini`), `200`, `300`, `500`. World decals stay until more than
+  this limit are alive (or their cell unloads), at which point the oldest count down
+  `fDecalLifetime` (10 s) and fade out; a hard ceiling (`limit + max(limit / 4, 32)`) keeps
+  bursts bounded. Decals on actors' bodies always count down from placement. Lowering the
+  limit mid-game does not delete existing decals immediately.
+- More: docs/spec-notes/impact-decals.md §3
+- Registered in `engine/nvforever/src/decals.rs`
+
+## Graphics › Metal, Skin and Materials
+
+### `physical-pbr`: Physical lighting (experimental)
+
+- On the page: On: light, sky, fog and exposure follow physical rules instead of the
+  original's display values. Takes effect at the next start. Not in the original.
+- In full: The world is lit with Oren-Nayar diffuse and Cook-Torrance GGX specular with
+  Schlick Fresnel, lamps fall off with the square of the distance, the sky lights everything
+  as image-based light, the game's fog fades into the physical sky's horizon, the picture
+  tonemaps with Tony McMapface, and exposure and bloom are tuned for linear light. Read at the
+  start: the row changes the next start's lighting. Off by default and in every preset;
+  the original's display-value lighting stays the default look. The volumetric clouds and
+  Volumetric light run with it, lit by the same sun and sky. With a material pack and
+  Reflections on authored materials, every surface keeps the sky's light, the pack's
+  materials keep their reflections, and every other surface reflects a blurred sky (the
+  sky's diffuse light along the reflection) in place of the sky's sharp reflection; without
+  a pack the sky's light, its reflection too, reaches every surface. Outfits and armour
+  without a pack's materials are shaded as leather, cloth or metal by their texture's path
+  and their normal map's specular mask (the game's own maps), buckles and metal plates
+  metallic; their cloth sheen comes with Subsurface scattering. Works without a
+  material pack: surfaces keep the game's own textures, and the sky, clouds, air and
+  exposure are the same. The start line in the log says whether a pack (any file under
+  `textures\pbr\`, loose or in an archive) is there:
+  `physical PBR: on (material pack under textures\pbr\)` or
+  `physical PBR: on (no material pack: the game's own textures)`.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.25
+
+### `metal-rust`: Metal and rust
+
+- On the page: On: bare metal shines and reflects, rust and raw wood stay dull, judged from
+  each texture. Takes effect at the next start. Not in the original.
+- In full: Judged for each pixel from the game's own textures, which have no roughness maps:
+  dark, warm, saturated colour with a low specular mask turns rough and stops reflecting,
+  colourless and strongly masked turns smoother and reflects more. Shapes with maps from a
+  material pack keep those. Off by default; no quality preset sets it.
+- Command-line switches: `--graphics-only`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `subsurface-scattering`: Subsurface scattering (experimental)
+
+- On the page: On: skin lets light through; eyes look wet, hair and outfits sheen. Needs Physical lighting and
+  a restart. Not in the original.
+- In full: Skin takes pre-integrated scattering with per-vertex curvature and a warm shadow
+  edge, and its diffuse light is blurred on the screen; eyes take a cornea clear coat, iris
+  depth and lid occlusion; hair takes a strand BSDF along the texture's painted strands;
+  outfits and armour (shaded as leather, cloth or metal by Physical lighting itself) take
+  a cloth sheen (the game's own maps: no material pack needed).
+  Greyed while Physical lighting is off.
+  Read at the start. Off by default and in every preset.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.26
+
+### `rim-light`: Rim light
+
+- On the page: On: the edges of people, creatures and rounded things catch a little light.
+  Takes effect at the next start. Not in the original.
+- In full: An edge light by Schlick's Fresnel shape, coloured by the light that reaches the
+  surface, so an edge in the dark stays dark. Flat walls and floors take none, seen at a slant
+  they would glow whole. Half as strong under Physical lighting. Off by default; no quality
+  preset sets it.
+- Command-line switches: `--graphics-only`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `authored-materials`: Authored materials
+
+- On the page: On: a material pack's maps (textures\pbr\) shade its surfaces. Off: the
+  game's own values. Takes effect at the next start.
+- In full: [design, #2981] A texture pack may give a game texture a set of material maps
+  under `textures\pbr\` (occlusion, roughness and metallic in `_orm`, a normal map in `_n`,
+  scalars in a `.toml`); the shapes drawn with that texture then take their roughness,
+  highlight strength, occlusion and normal from the set (docs/spec-notes/pbr-materials.md).
+  Lit NIF shapes with texture coordinates take a set; unlit, additive, multiplied and
+  refracting shapes, particles, hair, skin and FaceGen heads, landscape LOD and the Pip-Boy's
+  and interface textures never do. A set without `_n` (or a shape whose drawn mesh has no
+  tangents) keeps the game's own normal map, its alpha no longer a highlight mask. On the
+  experimental height branch (#2981 stage 4) a set's height map (`_p`, also alone: a
+  height-only set) is drawn as parallax on opaque, single-sided, non-decal shapes, never on
+  cut-outs, blended or double-sided shapes. On in both looks: without a pack nothing
+  changes. Off: the material path reads no file under
+  `textures\pbr\` and every material is the game's own. Read once at the start, so a change
+  applies at the next start. Not in the original.
+- Command-line switches: `--graphics-only` (`--graphics-only no-authored-materials`)
+- More: docs/spec-notes/pbr-materials.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `authored-reflections`: Reflections on authored materials
+
+- On the page: Pack materials reflect: Off, Sky and room (the sky outside, lights inside) or
+  Scene (the world around them, at a cost). Takes effect at the next start.
+- In full: [design, #2981] Surfaces shaded from an authored set reflect a small cube of the
+  world camera's surroundings, blurred by their roughness, and the `_orm`'s metallic channel
+  takes effect. With Sky and room (the default in both looks) the cube is drawn from the
+  weather and the cell: outdoors it reflects the sky, ground and a broad glow toward the sun
+  or moon, and nearby lamps can light the ground in it at night; indoors it approximates the
+  room with a box lit by the cell's ambient light and nearby lamps. That cube omits cloud
+  shapes, the sun disc and nearby objects. With Scene [design, #6035] the cube is captured
+  from the scene around the camera instead: a second camera draws the six sides of a small
+  cube, one a frame, after a place is loaded, when the camera has moved some way, and when
+  the hour, weather or room light changed the reflections; the cube is then blurred for
+  rough surfaces. Water, the player, decals and sun shadows are left out of it, and
+  everything in it reflects as if far away. Until the first capture is ready the Sky and
+  room cube is shown; under Physical lighting the capture sits beside the sky's light (it
+  replaces only the reflection, not the sky's fill). Scene costs frame rate and is chosen
+  in no look. A metal's base colour is lifted by its set's metal gain (12 by default) so it reflects as a metal. Only authored materials
+  reflect: the game's own materials, terrain, trees, grass and water are unchanged. Nothing
+  changes without a pack, or with Authored materials off. Off: metallic stays held at 0 and
+  no cube is made. Read once at the start, so a change applies at the next start. Not in the
+  original.
+- Shown as a list since #6035 (it was an on/off switch); an INI written while it was a
+  switch (`1`/`0`, true/false, on/off, yes/no) still loads as Sky and room or Off.
+- Command-line switches: `--graphics-only` (`no-authored-reflections` is Off,
+  `authored-reflections` Sky and room, `authored-reflections-scene` Scene)
+- More: docs/spec-notes/pbr-materials.md ("Reflections on authored materials", "The
+  captured scene"), docs/design/graphics-enhanced.md §8.9
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `screen-space-reflections`: Screen-space reflections (experimental)
+
+- On the page: On: pack materials also reflect the screen, not only the sky and lamps. Costs
+  frame rate and memory. Takes effect at the next start. Not in the original.
+- In full: [design, #6151] Once the view's size is known the game's note gives the memory the
+  row takes there ("Uses about 121.6 MB at 1920x1080 with 4x multisampling"). Where an authored
+  material reflects the small cube of Reflections on authored materials and its roughness is
+  under the Reflection reach (below), the reflected ray is followed across the depth of what is
+  on the screen, and where it meets something the picture there takes the cube's place, blurred
+  as much as the surface's roughness and the distance to what it reflects spread the
+  reflection. Where it meets nothing, leaves the screen or faces the camera, the cube's
+  reflection stays as it was. Only what is on the screen can be reflected: the sky, water,
+  blended shapes and the first-person weapon are never reflected. Single-sample and
+  multisampled views alike; the world view is kept HDR while it runs. Memory: the thin surface
+  buffer (8 bytes a sample, plus a resolved copy with multisampling) and a copy of the picture
+  with its blur levels (8 bytes a pixel, about a third more for the levels), and on a view
+  without temporal anti-aliasing or an upscaler a texture for its smoothing filter (8 bytes a
+  pixel): about 38.7 MB at 1920x1080 with temporal anti-aliasing, 55.3 MB without
+  anti-aliasing, 121.6 MB with 4x multisampling. Greyed while Authored materials or
+  Reflections on authored materials is off, and, while off, where the GPU cannot draw the
+  buffer with the view's multisampling (8x is not guaranteed for every format). Off by default
+  and in every preset. Read at the start.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.28
+- Registered in `engine/nvforever/src/settings.rs` (its rules: `engine/nvforever/src/surface_buffer/reflect.rs`)
+
+### `screen-space-reflections-reach`: Reflection reach
+
+- On the page: How rough a surface may be and still show screen reflections. Higher reaches
+  duller surfaces, at more cost and with softer reflections.
+- In full: [design, #6151] The roughness (0 smooth, 1 fully rough) from which the screen-space
+  reflections add nothing; they fade in from 0.15 below it. 0.30 to 0.90 in steps of 0.05, shown
+  as the roughness; 0.60 by default [design: to be tuned by eye]. A higher reach traces more of
+  the picture, so it costs more, and the duller surfaces it adds show blurred reflections.
+  Applies at once. Greyed unless Screen-space reflections is on (and so also while Authored
+  materials or Reflections on authored materials is off). The INI keeps the slider's part, 0 for
+  0.30 to 1 for 0.90.
+- Command-line switches: none
+- More: docs/design/graphics-enhanced.md §3.28
+- Registered in `engine/nvforever/src/surface_buffer/reflect.rs`
+
+## Graphics › Water
+
+### `water-reflections`: Water reflections
+
+- On the page: On: water the mirrored reflection does not reach (another height, interiors)
+  reflects what is on the screen instead of only the sky.
+- In full: The row was labelled Screen-space reflections until the reflections on authored
+  materials (`screen-space-reflections`) took that name (#6151); its key and saved settings are
+  unchanged.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `water-mirror`: Mirrored reflections
+
+- On the page: On: water mirrors the world above it, as in the original, drawing the scene a
+  second time. Off: it reflects the sky.
+- In full: On: water mirrors the world above it, as in the original; the scene is drawn a
+  second time for it while water is on screen. Off: water reflects the sky, and what is on
+  the screen with screen-space reflections.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `water-effects`: Enhanced water effects
+
+Sunlight shifts across shallow beds. Deeper water looks murkier from shore and
+underwater, using each water type's own colours and fog distances. Selected river
+stretches drift downstream, and patches of foam lap at the shore. Shots and
+near-surface explosions send out waves from their points of contact. The default
+graphics preset leaves the switch off. Enhanced turns it on.
+
+- Command-line switches: `--graphics`, `--graphics-only water-effects`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+## Graphics › View Distance
+
+### `distant-lod`: Distant terrain and objects
+
+- On the page: On: distant land, buildings and trees are drawn beyond the loaded cells
+  (outdoors). Off: the world ends at the loaded cells.
+- Command-line switches: `--no-lod`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `full-detail`: Full-detail scenery
+
+- On the page: Draws buildings, rocks and cliffs out to 7 x 7 or 9 x 9 cells as full models,
+  not distant forms. Costs GPU time. Not in the original.
+- In full: [design, #2701] A list: Off, 7 x 7, 9 x 9; Off by default and in the vanilla
+  preset, 7 x 7 in the enhanced preset (maintainer decision 2026-11-21, #3048).
+  Outdoors, the full models of statics, static collections, moveable statics, doors and trees,
+  and of every other reference flagged visible when distant, are drawn in the cells 3
+  (7 x 7) or 4 (9 x 9) grid steps from yours, with their landscape at full resolution,
+  where the distant LOD blocks stood. Draw-only: the game still loads the 5 x 5 cells it
+  always does, so scripts, AI, physics, triggers and saves see no difference. Switches in
+  play: cells out of the new reach fade out to the LOD, new ones stream in. Kept in the
+  INI as `Off`, `7 x 7` or `9 x 9`.
+- Command-line switches: `--graphics-only` (`--graphics-only full-detail-7x7`,
+  `full-detail-9x9`)
+- More: docs/design/graphics-enhanced.md §3.20
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `distant-objects`: Distant objects
+
+- On the page: Draws the rocks, shacks, pylons and signs the distant LOD leaves out, up to
+  8 or 12 cells away. Costs GPU time. Not in the original.
+- In full: [design, #3014] A list: Off, 8 cells, 12 cells; Off by default and in both
+  presets. Outdoors, beyond the loaded cells and the full-detail scenery, statics and
+  static collections the distant LOD blocks do not hold are drawn out to 8 or 12 grid
+  steps from yours: from their own `_lod` model when the load order has one beside the
+  full model (as LOD resource packs supply), else from the full model when it is large
+  for its distance. References a block may hold (flagged visible when distant) are left
+  to it. Draw-only: no collision, scripts or AI. Greyed while Distant terrain and objects
+  is off. Switches in play. Kept in the INI as `Off`, `8 cells` or `12 cells`.
+- Command-line switches: `--graphics-only` (`--graphics-only distant-objects-8`,
+  `distant-objects-12`)
+- More: docs/design/graphics-enhanced.md §3.21
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `object-distance`: Object distance
+
+- On the page: How far from you objects of the loaded cells (buildings, rocks, furniture,
+  clutter) are drawn. Lower draws fewer and runs faster.
+- In full: How far from you objects (buildings, rocks, furniture, clutter) of the loaded
+  cells are drawn, as a part of the farthest those cells reach. Lower draws fewer and runs
+  faster.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `actor-distance`: Actor distance
+
+- On the page: How far from you people and creatures are drawn, as a part of the farthest
+  the loaded cells reach.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `item-distance`: Item distance
+
+- On the page: How far from you items lying in the world are drawn, as a part of the
+  farthest the loaded cells reach.
+- In full: How far from you items lying in the world (weapons, ammo, aid, notes, caps,
+  clutter you can take) are drawn, as a part of the farthest the loaded cells reach.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `grass`: Grass
+
+- On the page: On: grass grows on the landscape; the cells around you get theirs over the
+  next frames. Off: it is hidden and none grows on new cells.
+- Command-line switches: `--no-grass`
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `grass-distance`: Grass distance
+
+- On the page: How far from you grass is drawn, as a part of the farthest grass distance and
+  its fade range.
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `tree-distance`: Tree distance
+
+- On the page: How far from you trees beyond the loaded cells are drawn as flat pictures, at
+  most as far as distant objects are drawn. Farther runs slower.
+- In full: Shown as a distance in game units, in steps of 2,500 up to how far distant object
+  blocks are drawn (125,000 units by default), so the billboards stop where the buildings and
+  rocks around them stop; distant land reaches farther (250,000 units). It starts at 40,000
+  units, as before the row.
+- Command line: `--tree-distance` sets where the slider starts (40,000 units by default, at
+  most `--lod-distance`; 0 draws no distant trees whatever the slider); `--lod-distance` sets
+  the slider's end
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `distant-lights`: Distant lights (experimental)
+
+- On the page: On: at night, lamps in the places beyond the loaded area show as small
+  glows, so towns can be seen from afar. They light nothing. Not in the original.
+- In full: On: the placed lights of the cells up to 12 cells away that are not loaded, and
+  the objects there that glow by themselves (lamps, glow cards, light beams, lit sign
+  panels, neon), are drawn as small soft glows in their own colour, at most 400 of them,
+  the nearest and brightest first, lights standing close together as one. They fade out
+  toward the edge of that reach and into the weather's fog, give way to the real lights as their cells load,
+  and fade away as the sun rises. A lamp that is switched off, or disabled by the game,
+  shows none. Sprites only: nothing is lit and no shadow is cast. Off in both presets; not
+  in the original. Outdoors only. Under Physical lighting (`physical-pbr`) the reach is
+  24 cells and at most 1,400 glows are drawn, with a core peak of 4.8 in place of 1.0, added
+  to the picture as linear light so bright cores feed the bloom: each glow a tight core
+  with a glare skirt that widens in haze, towns under a wide soft dome, brighter models
+  brighter, flickering lights crackling and far ones twinkling a little [design: look and
+  budget choices of ours, `distant_lights.rs` `Limits::PHYSICAL`]. Twice the reach is about
+  four times the cells read and drawn from.
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md §3.22
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `occlusion-culling`: Occlusion culling
+
+- On the page: On: hidden objects are skipped before drawing. Helps when the GPU limits
+  the frame rate; costs some CPU. Takes effect at the next start.
+- In full: [design] Bevy's two-phase GPU occlusion culling on the main camera: meshes
+  hidden behind nearer ones (by last frame's depth, then this frame's) are not drawn.
+  First-person shapes are never culled. [observed 2026-11-24, 4K DLSS Quality, maxed
+  settings, 9950X3D + RTX 5090] Novac's GPU time 4.96 → 4.31 ms, but its frame 6.96 → 7.18
+  ms, as the second culling phase costs render-thread time: it helps where the GPU holds
+  the frame rate and costs a little where the CPU does (docs/design/frame-rate-audit.md
+  §13). Off by default. Read once at the start, so a change applies at the next start. The
+  test aid `NVF_OCCLUSION_CULLING` (`1` on, `0` off) overrides the saved row for a run.
+- Registered in `engine/nvforever/src/gpu_occlusion.rs`
+
+## Graphics › Textures and Memory
+
+### `texture-size`: Texture size
+
+- On the page: Half or Quarter: world textures load smaller and use less video memory. Menus
+  keep full size. Takes effect at the next start.
+- In full: [design, #3780] A list: Full (the default on desktop; Android defaults to Half
+  `[design, #7981]`), Half, Quarter. Half and Quarter leave
+  the largest one or two mip levels of each world texture out as it loads, never below 64
+  texels on the longer side nor fewer than 3 levels; a block-compressed texture keeps a
+  largest level whose sides are multiples of 4. Interface pictures (those in an `interface`
+  folder: the main menu, the base game's loading screens, the credits), fonts and cube maps
+  keep every level; distant (LOD) textures read from files are cut like the others. Read once
+  at the start, so a change applies at the next start. No quality preset sets it. Kept in the INI as `Full`, `Half` or `Quarter`. The test aid
+  `NVF_TEXTURE_SIZE` (a choice's name, or 0, 1, 2) overrides the saved row for a run. The
+  original's `iTexMipMapSkip` is not read.
+- Registered in `engine/nvforever/src/texture_size.rs`
+
+### `texture-streaming`: Texture streaming
+
+- On the page: On: world textures load small and sharpen as you get close, which lowers
+  video memory use. Textures may be seen sharpening. Takes effect at the next start.
+- In full: [design] On: a texture a world model asks for first loads two mip levels
+  blurrier than Texture size allows (keeping at least 3 levels), and is reloaded sharper,
+  within about a second, once its object is seen big on screen; behind a loading screen (a
+  start, a door, a fast travel, a save load) the textures in view are reloaded before it
+  comes down, the screen waiting up to 3 s for them (#9020); while video memory is tight
+  a texture not seen for 10 seconds steps back one level at a time. Landscape, interface,
+  cube map, first-person and Pip-Boy textures load as before. On by default (the owner,
+  2026-12-15, #8266; off by default from #7502 until then): a start with no saved row
+  streams, and Defaults puts it back on. A saved `0` stays, even one written by an older
+  build while off was the default (the page saves every row when any changes). No quality
+  preset sets it; a benchmark does not read it and stays off (the test aid still works
+  there). Read once at the start, so a change
+  applies at the next start. Kept in the INI as `1` or `0`. The test aid
+  `NVF_TEXTURE_STREAMING` (`1` on, `0` off) overrides the saved row for a run; it stays
+  off while `NVF_PLAY_TEST_TEXTURE_SWAP` is set. On a GPU that draws the world's materials
+  without bindless textures, streaming stays off whatever the row or the test aid asks, the
+  log says why, and the row is greyed ("Needs a GPU with bindless textures."); with no
+  render device it also stays off, with a warning. Not in the original.
+- More: docs/design/streaming-hitches.md
+- Registered in `engine/nvforever/src/texture_streaming.rs`
+
+### `anisotropic`: Anisotropic filtering 16x
+
+- On the page: On: textures seen at a slant stay sharp further (16x instead of 8x). For
+  textures loaded from now on (the cells loaded next).
+- Command-line switches: `--graphics`, `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `texture-size-limit`: Texture size limit
+
+- On the page: Largest texture size loaded. Auto: 2048 on cards under 10 GB, lower when
+  graphics memory runs short. Off: full size. New textures at once, all after a load.
+- In full: a list of Auto, 2048, 1024 and Off, kept as its name; Auto by default [design:
+  owner 2026-11-20]. It is the GPU memory budget's texture cap, until then set only by the
+  `NVF_TEXTURE_CAP` variable: a texture loaded under it leaves out its mip levels larger
+  than the size, so it takes less graphics memory and looks softer up close. Auto: 2048 on a
+  GPU budget under 10 GB (an 8 GB card reads 5.6 to 7.4 GB), none above, and down to 1024 when
+  the game holds over 70 % of the budget. 2048 and 1024 start there, the step to 1024 still
+  guarding a full memory. Off: every texture at full size, no steps, as `NVF_TEXTURE_CAP=off`
+  (on an 8 GB card at 4K, Nuclear Sunset outdoors then ran out of graphics memory [observed
+  2026-11-20]). Textures already loaded keep their size until their cache lets them go, so a
+  change applies in full at the next load or start (loading a save starts the game again).
+  While `NVF_TEXTURE_CAP` is set the variable decides the run and the row is greyed; its own
+  choice is kept for the runs without it. The log says `memory budget: texture size limit
+  <choice>: …` when it is taken. Not a setting of the original's (its launcher's texture size,
+  `iTexMipMapSkip` in the preset files, is not read: docs/spec-notes/quality-presets.md).
+- Registered in `engine/nvforever/src/memory_budget.rs`
+
+### `gpu-memory`: Graphics memory
+
+- On the page: Graphics memory the game plans for. Auto: what the driver reports free for it.
+  A size uses at most that, for sharing the card or testing a smaller one. Never above the
+  driver's.
+- In full: a list of Auto, 4 GB, 6 GB, 8 GB, 12 GB and 16 GB, kept as its name; Auto by
+  default [design: owner 2026-11-27]. The game reads the card's memory budget from the driver
+  at the start (`VK_EXT_memory_budget`: what the process can allocate before allocations may
+  fail or slow down [documented: Vulkan `VkPhysicalDeviceMemoryBudgetPropertiesEXT`]) and
+  sizes its caches to it: the unused models and textures each cache keeps grow with the
+  budget and the RAM past an 8 GB card and 16 GB of RAM (a 16 GB card with 32 GB of RAM keeps
+  twice as many, 4,096 for ten minutes; at most four times), shrink under them, and are
+  pressed near the budget. A size here takes the lower of the driver's budget and that size,
+  as the `NVF_PLAY_TEST_VRAM_MB` test aid does, so the caches, the texture size limit's Auto
+  and the steps that give memory back act as on a card of that size. It never raises the
+  budget past the driver's. Where the budget could not be read, a size is taken at its word,
+  at most 8 GB. The log says `memory budget: graphics memory <choice>: …` when it is taken.
+  The steps that give memory back, one at a time over 95 % of the budget: shadow maps to 2048,
+  ALCS lower, anti-aliasing lower; over 100 % also frame generation off, the upscaling mode a
+  step lower down to Performance and ray-traced light off. They last for the run: the rows
+  show the lower value and NVForever.ini keeps yours, until you change that row yourself.
+  Not a setting of the original's.
+- Registered in `engine/nvforever/src/memory_budget.rs`
+
+## Interface › Language and Subtitles
 
 ### `language`: Language
 
 - On the page: The language of NVForever's own words (menus, messages). The game's own text
   is the install's.
 - Registered in `engine/nvf-play/src/language.rs`
+
+### `dialogue-subtitles`: Talk subtitles
+
+- On the page: On: in a conversation the dialogue box shows what is said to you. Off: the
+  line is only heard; your choices still show.
+- In full: On by default. Off: the dialogue menu leaves out the response being said; its
+  voice plays and the log's `subtitle:` line ends `(not drawn: talk subtitles off)`
+  (#7519). The original keeps the same switch as `bDialogueSubtitles` under [Interface],
+  on in its shipped default file
+  [observed: Fallout_default.ini in the Steam install, [Interface] bGeneralSubtitles=0 / bDialogueSubtitles=1, batch o41, #7739].
+- Command-line switches: `--no-dialogue-subtitles`
+- Registered in `engine/nvf-play/src/voice.rs`
+
+### `general-subtitles`: Overheard subtitles
+
+- On the page: On: lines said near you outside your conversation show at the bottom of the
+  screen. Off: they are only heard.
+- In full: On by default [design: owner decision 2026-12-13, #7527], until observer check 7519-subtitle-defaults is
+  answered whole; the original's shipped default file has it off
+  [observed: Fallout_default.ini in the Steam install, [Interface] bGeneralSubtitles=0 / bDialogueSubtitles=1, batch o41, #7739].
+  Off: a line said outside the player's conversation is heard but not drawn, and the log's
+  `subtitle:` line ends `(not drawn: overheard subtitles off)`; a line a script forces
+  (Say's ForceSubtitles, AlwaysShowActorSubtitles) still shows [hypothesis]. Stewie's
+  Tweaks' subtitle rows are greyed while it is off. The original keeps the same switch as
+  `bGeneralSubtitles` under [Interface] [observed: Fallout_default.ini in the Steam install, [Interface] bGeneralSubtitles=0 / bDialogueSubtitles=1, batch o41, #7739] (#7519).
+- Command-line switches: `--no-general-subtitles`
+- Registered in `engine/nvf-play/src/voice.rs`
+
+### `subtitle-position`: Subtitle position
+
+- On the page: With Menu Font Sharp: where the subtitles and the dialogue's words stand, 0%
+  the bottom of the screen, 50% the middle, 100% the top.
+- A slider: 0% to 100% in steps of 1%; 20% by default. With Menu Font Sharp the middle of
+  the HUD's subtitles (their first line's capitals to their last line's foot) and of the
+  dialogue menu's line or choices stands that part of the view's height up from its foot,
+  the whole block, the speaker's name included, kept 15 units (the safe zone) inside the
+  view; the name is bold, centred over the spoken line with an empty line under it, and
+  over the choices box's left end [design, docs/design/sharp-interface.md]. The dialogue's
+  spoken line is centred line by line, as the HUD's subtitles are.
+- Greyed unless Menu Font is Sharp: with Original the subtitles and the dialogue menu keep
+  the game's places.
+- Registered in `engine/nvf-play/src/interface.rs` (`box_rows`)
+
+### `dialogue-goodbye-hint`: Goodbye hint
+
+- On the page: On: "[Tab] Goodbye" stands at the left of the dialogue box while a Goodbye
+  choice is offered. Off: hidden; Tab still says goodbye.
+- In full: On: while a conversation offers a Goodbye choice, "[Tab] Goodbye" stands at the
+  left of the dialogue box. Off: the words are hidden; Tab still says goodbye.
+- Registered in `engine/nvf-play/src/dialogue_menu.rs`
+
+## Interface › Menus and HUD
+
+### `ui-scale`: HUD scale
+
+- On the page: Size of the in-game HUD, independent of menu scale. Takes effect at the next start.
+- In full: The in-game HUD keeps each piece at its screen edge, from 50% to 100% in steps of 10% (150% before the menu overhaul).
+  The existing `ui-scale` INI key is retained. Menu scale is independent. Loading a
+  save starts the game again and applies the next-start settings.
+- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
+  the nearest choice. Its choices: 50% to 100% in 10% steps.
+- Registered in `engine/nvf-play/src/interface.rs`
+
+### `menu-scale`: Menu scale
+
+- On the page: Size of the main, pause and other menus, independent of HUD scale. Takes effect at the next start.
+- In full: Main, pause/settings and other menus stay centred, from 50% to 100%.
+  This retains the existing fixed-layout cap; larger menus would need reflow.
+  A missing key starts with the old effective menu size. Any settings edit saves
+  that independent value, including when only HUD scale changed; it will not
+  follow the HUD on restart. Explicit menu values win. See
+  [HUD/menu scale](spec-notes/hud-menu-scale.md) for normalized INI slider units.
+- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
+  the nearest choice. Its choices: 50% to 100% in 10% steps.
+- Registered in `engine/nvf-play/src/menu_scale.rs`
 
 ### `menu-font`: Menu font
 
@@ -917,56 +2369,6 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Greyed unless Menu Font is Sharp: with Original every box keeps the game's backing (its
   picture at its own darkness).
 - Registered in `engine/nvf-play/src/interface.rs` (`box_rows`)
-
-### `dialogue-subtitles`: Talk subtitles
-
-- On the page: On: in a conversation the dialogue box shows what is said to you. Off: the
-  line is only heard; your choices still show.
-- In full: On by default. Off: the dialogue menu leaves out the response being said; its
-  voice plays and the log's `subtitle:` line ends `(not drawn: talk subtitles off)`
-  (#7519). The original keeps the same switch as `bDialogueSubtitles` under [Interface],
-  on in its shipped default file
-  [observed: Fallout_default.ini in the Steam install, [Interface] bGeneralSubtitles=0 / bDialogueSubtitles=1, batch o41, #7739].
-- Command-line switches: `--no-dialogue-subtitles`
-- Registered in `engine/nvf-play/src/voice.rs`
-
-### `general-subtitles`: Overheard subtitles
-
-- On the page: On: lines said near you outside your conversation show at the bottom of the
-  screen. Off: they are only heard.
-- In full: On by default [design: owner decision 2026-12-13, #7527], until observer check 7519-subtitle-defaults is
-  answered whole; the original's shipped default file has it off
-  [observed: Fallout_default.ini in the Steam install, [Interface] bGeneralSubtitles=0 / bDialogueSubtitles=1, batch o41, #7739].
-  Off: a line said outside the player's conversation is heard but not drawn, and the log's
-  `subtitle:` line ends `(not drawn: overheard subtitles off)`; a line a script forces
-  (Say's ForceSubtitles, AlwaysShowActorSubtitles) still shows [hypothesis]. Stewie's
-  Tweaks' subtitle rows are greyed while it is off. The original keeps the same switch as
-  `bGeneralSubtitles` under [Interface] [observed: Fallout_default.ini in the Steam install, [Interface] bGeneralSubtitles=0 / bDialogueSubtitles=1, batch o41, #7739] (#7519).
-- Command-line switches: `--no-general-subtitles`
-- Registered in `engine/nvf-play/src/voice.rs`
-
-### `subtitle-position`: Subtitle position
-
-- On the page: With Menu Font Sharp: where the subtitles and the dialogue's words stand, 0%
-  the bottom of the screen, 50% the middle, 100% the top.
-- A slider: 0% to 100% in steps of 1%; 20% by default. With Menu Font Sharp the middle of
-  the HUD's subtitles (their first line's capitals to their last line's foot) and of the
-  dialogue menu's line or choices stands that part of the view's height up from its foot,
-  the whole block, the speaker's name included, kept 15 units (the safe zone) inside the
-  view; the name is bold, centred over the spoken line with an empty line under it, and
-  over the choices box's left end [design, docs/design/sharp-interface.md]. The dialogue's
-  spoken line is centred line by line, as the HUD's subtitles are.
-- Greyed unless Menu Font is Sharp: with Original the subtitles and the dialogue menu keep
-  the game's places.
-- Registered in `engine/nvf-play/src/interface.rs` (`box_rows`)
-
-### `dialogue-goodbye-hint`: Goodbye hint
-
-- On the page: On: "[Tab] Goodbye" stands at the left of the dialogue box while a Goodbye
-  choice is offered. Off: hidden; Tab still says goodbye.
-- In full: On: while a conversation offers a Goodbye choice, "[Tab] Goodbye" stands at the
-  left of the dialogue box. Off: the words are hidden; Tab still says goodbye.
-- Registered in `engine/nvf-play/src/dialogue_menu.rs`
 
 ### `UsePipBoy`: Use Pip-Boy
 
@@ -1044,36 +2446,7 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   (`docs/spec-notes/location-load-screens.md`, #3844).
 - Registered in `engine/nvf-play/src/loading.rs`
 
-### `ui-scale`: HUD scale
-
-- On the page: Size of the in-game HUD, independent of menu scale. Takes effect at the next start.
-- In full: The in-game HUD keeps each piece at its screen edge, from 50% to 100% in steps of 10% (150% before the menu overhaul).
-  The existing `ui-scale` INI key is retained. Menu scale is independent. Loading a
-  save starts the game again and applies the next-start settings.
-- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
-  the nearest choice. Its choices: 50% to 100% in 10% steps.
-- Registered in `engine/nvf-play/src/interface.rs`
-
-### `menu-scale`: Menu scale
-
-- On the page: Size of the main, pause and other menus, independent of HUD scale. Takes effect at the next start.
-- In full: Main, pause/settings and other menus stay centred, from 50% to 100%.
-  This retains the existing fixed-layout cap; larger menus would need reflow.
-  A missing key starts with the old effective menu size. Any settings edit saves
-  that independent value, including when only HUD scale changed; it will not
-  follow the HUD on restart. Explicit menu values win. See
-  [HUD/menu scale](spec-notes/hud-menu-scale.md) for normalized INI slider units.
-- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
-  the nearest choice. Its choices: 50% to 100% in 10% steps.
-- Registered in `engine/nvf-play/src/menu_scale.rs`
-
-## Display › Crosshair
-
-The crosshair's own category (#6663). While one of its rows is chosen, a preview beside the
-note shows the crosshair as it is with a gun at the hip, at its size in play, opening and
-closing as a shot's spread would (at the chosen scale, limit and speed) while it parts with
-the spread. Rows that cannot apply are greyed: most need Dynamic crosshair on, and the drawn
-crosshair's own rows the Cross, Dot or Cross and dot style.
+## Interface › Crosshair
 
 ### `dynamic-crosshair`: Dynamic crosshair
 
@@ -1227,7 +2600,7 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - In full: Off by default: aiming a gun whose model has no sighting node zooms the view and keeps the crosshair, as the original.
 - Registered in `engine/nvf-play/src/reticle/look.rs`
 
-## Display › Colours
+## Interface › Colours
 
 ### `hud-colour`: HUD colour
 
@@ -1271,7 +2644,7 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - On the page: One part of the colour above, 0 to 255; drag the meter or use Left and Right.
 - Registered in `engine/nvf-play/src/ui_colour.rs`
 
-## Display › Performance Overlay
+## Interface › Performance Overlay
 
 ### `fps-counter`: Frame rate counter
 
@@ -1465,6 +2838,16 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - Command-line switches: `--no-reverb`
 - Registered in `engine/nvf-play/src/audio_out.rs`
 
+### `room-echo`: Echo from the room
+
+- On the page: Echoes follow the walls really around you: their distance, what they are made
+  of and how open the place is. Works outside too, in canyons and ruins. Needs Reverb. Off:
+  each place's own fixed echo.
+- Off by default. NVForever's own, not the original's (docs/spec-notes/audio.md §14.9). Heard
+  by sounds that start after a change; a sound already playing keeps the echo it began with.
+- Command-line switches: `--room-echo`
+- Registered in `engine/nvf-play/src/audio_out.rs`
+
 ### `voice-reverb`: Voice reverb
 
 - On the page: What people say around you echoes in the place you are in, as Reverb does for
@@ -1473,6 +2856,11 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
   line, as Reverb does for world sounds. Conversations stay dry.
 - Registered in `engine/nvf-play/src/audio_out.rs`
 
+### `sound-distance`: Distance sound
+
+- On the page: Far sounds arrive late, as sound travels, and lose their highs. NVForever's
+  own, not the original's. Off by default.
+
 ### `sound-occlusion`: Sound occlusion
 
 - On the page: Sounds behind walls, floors and closed doors are quieter and duller, as if
@@ -1480,6 +2868,13 @@ crosshair's own rows the Cross, Dot or Cross and dot style.
 - Off by default.
 - Command-line switches: `--sound-occlusion`
 - Registered in `engine/nvf-play/src/audio_out.rs`
+
+### `mute-unfocused`: Mute when not in front
+
+- On the page: On: no sound while another window is in front or the game is minimized. Off:
+  you still hear the game. Does nothing in split screen.
+- Off by default. NVForever's own.
+- Registered in `engine/nvf-play/src/away.rs`
 
 ## Controls › Input
 
@@ -1527,7 +2922,7 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 - On the page: Left/Right or A: how long a button is held before a Hold binding acts. Kept
   as "Hold Time" in [Controller].
-- In full: 0.25, 0.3, 0.4 (the default), 0.5, 0.6 or 0.8 seconds, for every Hold binding
+- In full: 0.15, 0.2, 0.25, 0.3, 0.4 (the default) or 0.6 seconds, for every Hold binding
   the player makes ("Hold X"); the holds built into another control (holding Menu Mode for
   the light) keep their own times. With a controller only. docs/design/controller.md §2a.
 
@@ -1543,7 +2938,7 @@ in `engine/nvf-play/src/pause.rs` (`row_note`, `AUTOMATIC_INPUT_NOTE`) and
 
 - On the page: Left/Right or A: how far apart a combo's two buttons may go down, in either
   order; a button in a combo waits this long. Kept as "Combo Window" in [Controller].
-- In full: 50, 75, 100 (the default), 125, 150 or 200 milliseconds. Two buttons of a combo
+- In full: 40, 60, 80, 100 (the default), 120 or 140 milliseconds. Two buttons of a combo
   that go down within it, in either order, act as the combo only; neither button's own
   binding acts. Any button that is part of a combo waits this long before its own binding
   acts (Sneak on LB with LB + RB bound), or acts late when let go sooner. With a controller
@@ -1640,7 +3035,7 @@ below cover them all.
   Shift whether Sprint is on or off; a key bound to Sprint that another control has is
   swapped as for any two controls (`sprint` under NVF Features › Gameplay below; #3000, the
   maintainer's decision on #3002). Vanity Camera (NVForever's own, under Actions after Toggle
-  POV) acts on a double tap of its key and is greyed the same way while Gameplay › Camera ›
+  POV) acts on a double tap of its key and is greyed the same way while Camera › Third Person ›
   Vanity camera on a key is off. Its key is Grab's, Z, until it is bound elsewhere: binding
   Grab elsewhere takes it along, the two never swap with each other, and binding Vanity Camera
   away from Grab's key leaves the control that had the new key with none (`vanity-camera-key`
@@ -1685,1013 +3080,6 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   fists stays held either way. A controller's own Toggle row on the mobile port toggles its
   aim already, so this one leaves a controller's aim alone there.
 - Registered in `engine/nvf-play/src/control.rs`
-
-## Graphics › Quality
-
-### `quality`: Quality preset
-
-- On the page: Uses the game folder's low.ini to VeryHigh.ini, plus Smooth terrain (Off at
-  Low, Medium, Deck). Steam Deck: High, no sun shadows. Custom: none match.
-- In full: Sets the rows the original's quality presets cover to the values of the game
-  folder's low.ini, medium.ini, high.ini or VeryHigh.ini: Sun shadows, Shadow filtering,
-  Light glow, Mirrored reflections and the object, actor, item, shadow and grass
-  distances. It also sets Smooth terrain, a row of NVForever's own that no preset file
-  names [design, #2864]: Off at Low and Medium (on an integrated GPU 4 x 4 costs about 9 ms
-  of a 73 ms frame), 4 x 4, the default, at High and Very High; like the row itself the
-  change applies at the next start. Steam Deck [design, #3909], offered whenever high.ini
-  is read: High's values with Sun shadows Off (the original casts none from the world) and
-  Smooth terrain Off, the two that cost a Steam Deck's GPU most. A Steam Deck's first start
-  (no NVForever.ini yet, or one marked FirstStart=1 by whatever made it) takes it, and
-  Anti-aliasing SMAA (a Display row, which no preset sets); rows the command line names
-  keep its values, and so do rows NVForever.ini already holds (set in the launcher before
-  the first start): the preset is not taken when it holds Quality or a row the preset
-  sets. Custom: those rows match none of
-  them. A preset whose file is missing is not offered. Elsewhere a fresh install's default
-  stays 4 x 4 whatever the Quality row reads. Every other Graphics row is in the Look by
-  Quality table (`quality::TABLE`, #6473) or left out with its reason. In this first slice
-  no tier lowers any of them (owner decision 2026-12-13): no tier sets a most in the
-  Enhanced look, and in the Vanilla look every effect's most is Off, where the effects
-  already are. The table's second slice sets the caps for Low, Medium and Steam Deck.
-  Anti-aliasing and the upscaler keep their own rows (Display); the Enhanced effects row is
-  gone since the menu overhaul.
-- More: docs/spec-notes/quality-presets.md
-- Registered in `engine/nvforever/src/quality.rs`
-
-## Graphics › Shadows
-
-### `sun-shadows`: Sun shadows
-
-- On the page: The sun's shadows: Off, Performance (cheaper outdoors; moving shadows update
-  at half the frame rate) or Quality. The original casts none from the world.
-- In full: The sun's shadows, out to --shadow-distance: Off; Performance (the shadow maps
-  drawn every other frame in three cascades, the farthest every fourth, trees casting
-  shadows only near you, the first-person arms taking the world's shadows: saves frame time
-  outdoors, shadows of moving things update at half the frame rate); or Quality (four
-  cascades, the farther ones drawn less often). The original casts none from the world.
-  Quality by default in the game.
-- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
-  the nearest choice.
-- Command-line switches: `--shadow-distance`, `--sun-shadows`, `--no-sun-shadows`
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `shadow-filter`: Shadow filtering
-
-- On the page: How the sun's shadow edges are softened: Fast (harder, cheapest), Smooth (as
-  vanilla) or Temporal (grainy unless Anti-aliasing is TAA).
-- In full: How the edges of the sun's shadows are softened: Fast (hardware 2x2, harder
-  edges, cheapest), Smooth (as vanilla) or Temporal (soft but grainy unless Anti-aliasing is
-  TAA). Under Physical lighting, Fast also keeps the sun's shadows off the softer
-  contact-hardening edges that lighting gives them otherwise.
-- Android launcher play defaults to Smooth and respects saved choices. The Battery
-  mobile preset selects Fast. Balanced and Quality select Smooth.
-- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
-  the nearest choice.
-- Command-line switches: `--graphics-only` (`shadow-filter-hardware`, `shadow-filter-temporal`)
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `shadow-resolution`: Shadow resolution
-
-- On the page: Size of the sun's and the flashlight's shadow maps: 4096 draws sharper
-  shadows than 2048. It takes more video memory and a little frame rate.
-- In full: The side of the shadow maps of the directional lights and the shadowed spot
-  lights, in texels: 2048 (the default on desktop) or 4096, changed while the game runs;
-  on Android its choices are 1024 (the default) or 2048 (`[design, #7981]`). They share
-  one texture: the sun's cascades, the first-person arms' shade light (on Quality) and the
-  flashlight while it is on. On Sun shadows Quality the cascades are laid out for the size:
-  with 4096 and Longer sun shadows they end at 1,500, 3,500 and 7,000 of the default 8,000
-  units (blended over a wider band) and stay sharp near the player; with 4096 alone at
-  1,500, 2,400 and 4,800; with 2048 nearer (700, 2,000 and 5,000). By arithmetic 4096
-  takes about 240 MiB more video memory on Quality by day in first person (five layers of 64 MiB against 16 MiB),
-  144 MiB more on Performance, and 48 MiB more again with the flashlight on. No quality
-  preset sets this row.
-- A list of its two choices, kept in the INI by name (2048 or 4096 on desktop; 1024 or
-  2048 on Android); an older slider number in the INI still loads as the nearest choice,
-  and an existing Android INI holding `4096` falls back to the first choice (`1024`).
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `shadow-distance`: Shadow distance
-
-- On the page: How far from you the sun casts shadows, as a part of the farthest shadow
-  distance; 0%: none.
-- Shown as a list since the menu overhaul; an older slider number in the INI still loads as
-  the nearest choice. Its choices: 0% to 100% in 20% steps; 0% casts no sun shadows.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `fine-shadows`: Longer sun shadows
-
-- On the page: On: the sun's shadows reach half as far again as the shadow distance. Costs a
-  little frame rate.
-- Command-line switches: `--shadow-distance`, `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `no-interior-sun-shadows`: No sun shadows indoors
-
-- On the page: On: in a room with its own light the sun casts no shadows, which saves frame
-  time. Off keeps them. Whether the original casts them indoors is not known yet.
-- In full: In an interior with lighting of its own (XCLL or a lighting template) the sun's
-  light is the cell's directional light. Off (the default) it casts the day's shadow cascades
-  there, as before; On it casts no shadow maps indoors, which saves the cascades' culling and
-  drawing in every interior (#5246's trace: 2.1% + 5.1% of the CPU on the Lucky 38's casino
-  floor, 0.17 ms of GPU in Doc Mitchell's house). The cell's directional light then lights
-  every surface facing it unshadowed; lamps keep their own shadows and contact shadows stay.
-  Off by default until observer check #101 says whether the original shadows from that light
-  [design: maintainer 2026-12-13]. Greyed while Sun shadows is off. No quality preset sets
-  this row.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `cloud-shadows`: Cloud shadows (experimental)
-
-- On the page: On: the weather's clouds cast soft shadows that drift over the land, only
-  where the cover is heavier than around it. Still being tuned. Not in the original.
-- In full: The weather's cloud layers, as the sky draws them (both weathers during a
-  change), are composed into one transmittance image that darkens the sun's (and at night
-  the moon's) direct light where it falls, projected along the light from a plane high
-  above the ground and drifting with the wind. The image is relative to its own clearest
-  part (its 90th percentile reads fully lit), so even cover, an overcast sky, casts nothing
-  and only the patches heavier than the rest darken. Ambient light, lamps, fog and
-  reflections are left alone. Experimental: off by default and in every preset; its
-  strength, size, height and the relative rule's reference are not calibrated yet. Switching it rebuilds the world's material pipelines (Continue waits for
-  them). Works with Sun shadows off too.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/sun-visibility.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `terrain-shadows`: Terrain shadows (experimental)
-
-- On the page: On: at a low sun, hills and mountains shade the land beyond the reach of the
-  sun's shadows. Still being tuned. Not in the original.
-- In full: A height map of the land around you (32 by 32 cells, 256 units a texel), and a
-  coarser one of the whole vista (128 by 128 cells, about 3 km each way, raised by the distant
-  object blocks: mesas, cliffs, large buildings), are
-  marched towards the sun on the GPU into shadow-height maps, which darken the sun's (and
-  at night the moon's) direct light on everything below a ridge's shadow, softened with the
-  ridge's distance. Near you the sun shadows already show the land's own shadows, and the
-  darker of the two counts; beyond their reach the terrain's shade alone, and object
-  shadows end where the sun shadows end, as with the row off. Ambient light,
-  lamps, fog and reflections are left alone. Experimental: off by default and in every
-  preset; its softness and its bias against speckle on slopes are not tuned yet. Switching
-  it rebuilds the world's material pipelines (Continue waits for them). Works with Sun
-  shadows off too.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/terrain-shadows.md, docs/design/sun-visibility.md
-
-### `light-shadows`: ALCS (experimental)
-
-- On the page: ALCS (All Lights Cast Shadows): lamps, fires and spot lights cast shadows
-  in the shadow distance; Performance casts fewer. Costs frame rate. Not in the original.
-- In full: ALCS stands for All Lights Cast Shadows; the row was called ALC shadows until
-  2026-11-24 and Lamp shadows until 2026-11-19. The INI key `light-shadows`, the switch
-  `--light-shadows` and the log lines starting `light shadows:` keep the old name, so saved
-  settings, scripts and the smoke scenarios go on working. Off (the default), Performance
-  or Quality, as Sun shadows. Every drawn placed light whose light reaches within the sun's
-  shadow distance (the Shadow distance and Longer sun shadows rows) casts, nearest first,
-  up to 32 lights on Quality and 16 on Performance; grass fires' lights and lights a script
-  attached count among them. Muzzle flashes and explosions cast too, apart from them: the
-  nearest whose light reaches within 3,000 units (about 43 m) and into view, 2 at once on
-  Quality and 1 on Performance, each drawn in the frame it appears. A light's maps are
-  drawn when it starts casting and then kept; a part of them is drawn again in the frame
-  something there moved more than about 7 mm (a shape, or any joint of an actor), appeared
-  or vanished, all of them once the light itself moved that far. Up to 8 lights redraw in
-  a frame on Quality, 3 on Performance, those that waited longest first, so a moving
-  thing's shadow moves with it. The world and your body cast, the first-person arms do
-  not; what lies within 8 units of a light casts nothing from it, and lamp housings, shades
-  and bulbs cast none from their own light. Quality also gives the point lights' shadows
-  soft edges (sharp where a thing touches the surface, a little softer away from it, by the
-  lamp's size: a candle's or a bare bulb's crisper than a shade's or a chandelier's; never
-  so wide that a shadow loses its shape) and, while TAA,
-  FSR or DLSS is on, small contact shadows where things touch; Performance smooths the
-  edges by a fixed width. A point light's maps are in two sizes on Quality: the 8 lights
-  nearest the camera take 1024², the rest 512²; a light changes size as you move, drawn anew
-  in that frame. On Performance all are 512² (1024² with Shadow resolution 4096). The video
-  memory is logged at the start (`light shadows: … cast`): about 0.25-0.3 GB on Performance
-  and 0.6-0.9 GB on Quality, the static shadow cache included [observed: #8276, Novac and
-  Lucky 38 at night]. The pools never grow past the mode's lights: lamps fading out give
-  their maps up to those arriving. When the game's GPU memory nears its budget, no more
-  lamps cast than the room left fits, and if it stays over the budget the row is lowered
-  (Quality to Performance, then Off) before the anti-aliasing (#8276). Under a loading screen every casting
-  light's maps are drawn before play, those in view first, within 3 seconds. The flashlight
-  casts as before.
-  A lamp's shadow weighs 1.1: where a lamp is blocked in full the place loses that lamp's
-  light and a tenth of it more, off the cell's ambient light and the other lamps there
-  (light_shadows.rs `SHADOW_STRENGTH`).
-  The original's placed lights cast none [design].
-- A list kept in the INI by name (`Off`, `Performance`, `Quality`).
-- Command-line switches: `--light-shadows`
-- More: docs/design/graphics-enhanced.md §3.17
-- Registered in `engine/nvforever/src/settings.rs`
-
-## Graphics › Lighting and Effects
-
-### `ambient-occlusion`: Ambient occlusion
-
-- On the page: Creases, corners and the ground under things darken by how enclosed they are:
-  Off, Performance (cheaper, a little grainier) or Quality. Not in the original.
-- In full: Screen-space ambient occlusion from the depth, on the ambient light, on the lamps
-  that cast no shadow and by half on those that do (the flashlight, the ALC shadows row's
-  lamps), and on the lamps' highlights (a shiny surface no longer glints in a crease as in the
-  open): Off; Performance (one slice direction a pixel instead of two: half the horizon march,
-  the same denoise); or Quality (ground-truth ambient occlusion, 2 slices x 4 steps a side at
-  half resolution, depth-aware denoise). Under TAA, FSR or DLSS its sample pattern moves each
-  frame, so what the denoise leaves on leaves and outlines is averaged away. Quality in the
-  enhanced look.
-- Shown as a list since 2026-11-19; an INI written while it was an on/off switch (`1`/`0`,
-  true/false, on/off, yes/no) still loads as Quality or Off.
-- Command-line switches: `--graphics`, `--ambient-occlusion`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `volumetric-clouds`: Volumetric clouds (experimental)
-
-- On the page: The weather's clouds drawn with depth and lit by the sun: Off, or
-  Performance, Normal or High. A prototype. Not in the original.
-- In full: The weather's own cloud layers, as Cloud shadows composes them, become a
-  layer of cloud with thickness above the world, worked out per pixel: lit by the weather's
-  sunlight (by night its night light, from the moon), bright toward the sun, darker
-  underneath, coloured by the weather's cloud colours, fading into the sky toward the
-  horizon. Thick cloud hides the sun and the moon. The clouds follow the weather's cover,
-  drift and transitions, and Cloud shadows on the ground, where that row is on, are theirs while they
-  are drawn. High draws them into a buffer of two
-  fifths of the render size, Normal a third, Performance a quarter; Normal and Performance
-  also look for cloud along each ray at twice the spacing. A prototype. The water's
-  reflection, the scope's lens and a mod's extra cameras keep the weather's flat clouds while
-  it is drawn. With Cloud shadows on, switching it rebuilds the world's material pipelines.
-  Off in every preset; not in the original. Outdoors only.
-- Shown as a list since 2026-11-23; an INI written while it was an on/off switch (`1`/`0`,
-  true/false, on/off, yes/no) still loads as Normal or Off.
-- Command-line switches: `--graphics-only` (`volumetric-clouds` is Normal;
-  `volumetric-clouds-performance`, `volumetric-clouds-high`)
-- More: docs/design/graphics-enhanced.md §3.23, docs/design/volumetric-medium.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `cloud-height`: Cloud height
-
-- On the page: How high the volumetric clouds float: higher, they look smaller and more of
-  them show. Physical lighting only. Not in the original.
-- In full: Default, High, Higher or Highest: the base of the volumetric clouds drawn under
-  Physical lighting stands 1, 1.5, 2.5 or 4 times as high over the land as before the row
-  (Default is the picture as before). The clouds keep their size, so higher ones look smaller
-  from the ground and more of them are in view; their shadows on the ground, their light,
-  the lightning in them and their reflection in water move with them. A change eases in over
-  a second and a half while the clouds are drawn. It does not move the clouds drawn without
-  Physical lighting, so it is greyed while they are not drawn: "Needs Volumetric Clouds."
-  while Volumetric clouds is Off. In the game Physical lighting counts as this run has it: a
-  run started with it keeps the row free, even with the Physical lighting row turned off
-  since. A run started without it: "Needs Physical Lighting." while that row is off,
-  otherwise "After a restart (Physical Lighting)". A material pack is not needed. The
-  launcher greys it while either row is off. The steps were chosen from
-  stills at a plain and on a peak (14 Dec 2026) [design]. Not in the original.
-- Kept in the INI by name (`cloud-height=Higher`); no command-line switch.
-- More: docs/design/graphics-enhanced.md §3.23 ("Cloud height")
-- Registered in `engine/nvforever/src/settings.rs` (engine/nvforever/src/cloud_height.rs)
-
-### `light-shafts`: Sun shafts
-
-- On the page: On: sunlight streams past what stands in front of the sun, stronger the
-  hazier the weather's fog. Not in the original.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `heat-haze`: Heat haze (experimental)
-
-- On the page: On: the far ground near the horizon shimmers slightly on hot, clear days, by
-  the sun and the weather. A prototype. Not in the original.
-- In full: On: beyond about 6,000 units, close to the horizon, the picture is moved a pixel
-  or two up and down by a slowly rising pattern that drifts with the wind; as strong as the
-  sun is high (a little stronger in the afternoon) and the weather's sunlight bright, its
-  air calm and free of haze; none at night, indoors or in rain or snow. The base game's
-  overcast is not told from clear yet. Near things, the weapon and the HUD stay sharp. Off
-  in both presets; not in the original.
-- Command-line switches: `--graphics-only`
-
-### `desert-haze`: Desert haze (experimental)
-
-- On the page: On: a thin dust haze thickens with distance and toward the ground, warmer
-  toward the sun, as far as the weather's fog allows. Not in the original.
-- In full: On: a dust haze is added to the weather's own distance fog, worked out per
-  pixel in the fog itself: thicker with distance and toward the ground under the camera,
-  warmer looking into the sun by day. A clear weather gets all of it, a short or dense fog
-  (a hazy weather, a dust storm) none; a weather with a very far fog a thinner one. Off in
-  every preset; not in the original. Outdoors only.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.16
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `aerial-perspective`: Aerial perspective (experimental)
-
-- On the page: On: far land takes on the sky's colours with distance, bluer at noon, warmer
-  at dusk, brighter toward the sun, inside the weather's fog. Not in the original.
-- In full: On: the weather's own distance fog fades far land toward the sky colour behind it
-  (its horizon and lower-sky colours) instead of the one fog colour, each colour channel at
-  its own pace set by the sky's hue (a blue sky fogs blue in first, a dusk sky warm), and
-  toward the weather's sun colour looking into the sun by day. The amount of fog stays the
-  weather's; a short or dense fog (a hazy weather, a dust storm) is left as it is. Off in
-  every preset; not in the original. Outdoors only.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.18
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `night-sky-detail`: Night sky detail (experimental)
-
-- On the page: On: stars twinkle a little, more near the horizon; the moon gets a glow and
-  lights the clouds facing it, wider in hazy weather. Not in the original.
-- In full: On: each star's light rises and falls a little, smoothly, one to four times a
-  second, hardly at all overhead and most near the horizon, a little more in hazier air; a
-  soft glow surrounds the moon, in the weather's night light colour, wider and a little
-  stronger the hazier the weather's fog, and the clouds near the moon take some of its light.
-  The glow and the moonlit clouds follow the moon's phase (none at the new moon) and show only
-  while the moon does; nothing by day or indoors. Built from the climate's own stars and
-  moon and the weather's own colours and fog, so mods' skies work too. Off in every preset;
-  not in the original.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.19
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `volumetric-light`: Volumetric light (experimental)
-
-- On the page: On: sunlight and moonlight show in the air as rays and a glow toward a low
-  sun. An addition of NVForever's.
-- While it is on at a strength above 0, Sun shafts are greyed on the game's page (they give way to it where
-  it draws). A prototype. Outdoors only, by the sun by day and by
-  the moon at night (nothing at night in a climate without one), in the main view only. Best
-  with Cloud shadows and Terrain shadows on. Off in every preset; not in the original.
-- Command-line switches: `--graphics-only`
-- More: docs/design/volumetric-medium.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `volumetric-light-strength`: Volumetric light strength
-
-- On the page: How strongly the light in the air brightens lit air and darkens shaded air:
-  100% is the look as tuned, 0% none.
-- 0 % to 200 % in steps of 10 %, 100 % by default; greyed while Volumetric light is off.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `physical-pbr`: Physical lighting (experimental)
-
-- On the page: On: light, sky, fog and exposure follow physical rules instead of the
-  original's display values. Takes effect at the next start. Not in the original.
-- In full: The world is lit with Oren-Nayar diffuse and Cook-Torrance GGX specular with
-  Schlick Fresnel, lamps fall off with the square of the distance, the sky lights everything
-  as image-based light, the game's fog fades into the physical sky's horizon, the picture
-  tonemaps with Tony McMapface, and exposure and bloom are tuned for linear light. Read at the
-  start: the row changes the next start's lighting. Off by default and in every preset;
-  the original's display-value lighting stays the default look. The volumetric clouds and
-  Volumetric light run with it, lit by the same sun and sky. With a material pack and
-  Reflections on authored materials, every surface keeps the sky's light, the pack's
-  materials keep their reflections, and every other surface reflects a blurred sky (the
-  sky's diffuse light along the reflection) in place of the sky's sharp reflection; without
-  a pack the sky's light, its reflection too, reaches every surface. Outfits and armour
-  without a pack's materials are shaded as leather, cloth or metal by their texture's path
-  and their normal map's specular mask (the game's own maps), buckles and metal plates
-  metallic; their cloth sheen comes with Subsurface scattering. Works without a
-  material pack: surfaces keep the game's own textures, and the sky, clouds, air and
-  exposure are the same. The start line in the log says whether a pack (any file under
-  `textures\pbr\`, loose or in an archive) is there:
-  `physical PBR: on (material pack under textures\pbr\)` or
-  `physical PBR: on (no material pack: the game's own textures)`.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.25
-
-### `subsurface-scattering`: Subsurface scattering (experimental)
-
-- On the page: On: skin lets light through; eyes look wet, hair and outfits sheen. Needs Physical lighting and
-  a restart. Not in the original.
-- In full: Skin takes pre-integrated scattering with per-vertex curvature and a warm shadow
-  edge, and its diffuse light is blurred on the screen; eyes take a cornea clear coat, iris
-  depth and lid occlusion; hair takes a strand BSDF along the texture's painted strands;
-  outfits and armour (shaded as leather, cloth or metal by Physical lighting itself) take
-  a cloth sheen (the game's own maps: no material pack needed).
-  Greyed while Physical lighting is off.
-  Read at the start. Off by default and in every preset.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.26
-
-### `ssgi`: Screen-space bounce light (experimental)
-
-- On the page: On: sunlit surfaces, signs and lamps bounce one hop of coloured light onto
-  nearby walls, ceilings and ground seen on screen. Costs frame rate. Not in the original.
-- In full: One bounce of indirect light is gathered on the screen from the lit picture and
-  the depth, denoised, and added before bloom; weaker indoors. Only what is on the screen
-  bounces. Switches at once. Off by default and in every preset.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.27
-
-### `rt-bounce-light`: Ray-traced bounce light
-
-- On the page: On: light bounces around rooms; outdoors only with its own row on (not with
-  Physical lighting yet). Needs ray tracing. Takes effect at the next start.
-- In full: Lamp and Pip-Boy light bounce around rooms. Indoors, each room's bounce light is
-  solved on the GPU by ray tracing under its loading screen (the screen waits for it up to 1.5
-  s, else the visit keeps the stock light), and a lamp switched, moved or recoloured, or the
-  Pip-Boy light, lights the room again in play. Outdoors, with Bounce light outdoors on, a
-  grid around the camera measures how much of the sky each spot sees and takes the sky's light
-  away where it is hidden (alleys, porches, under roofs); not under Physical lighting yet.
-  Needs a GPU and driver with ray queries (on one without them the four rows say so from the
-  first start, #8342); short of a limit, the run
-  keeps the stock light and the row says the reason for the rest of the run (nothing is saved
-  of it): while on it can still be turned off, and once off it is greyed, so it cannot be
-  turned on again on that GPU (the same for the other three rows). On AMD integrated graphics
-  under Windows the four rows say `Off on this graphics driver (known crash)` from the first
-  start (#8069); their note, in place of the row's own, names `rt-ignore-known-crash=1`, a
-  `[Settings]` key of the file alone (no row), which admits that adapter anyway at the
-  player's own risk (the game may crash). The launcher cannot tell an integrated AMD card from
-  a discrete one, so on its settings page the four rows carry a line naming that rule and the
-  key where it may apply: a Windows build not under Wine or Proton, the key not on, and the card
-  the game will use AMD's (the one chosen on the GPU row, or under Auto every listed card AMD's);
-  the rows are not greyed, and the line also shows for a discrete AMD card that is the only one
-  (#8367, `nvf_settings_layout::known_crash`). Under Physical lighting it acts with Reflections on
-  authored materials on or off, and leaves a pack's reflections as they are; with them on, in
-  a view with the reflection cube a NIF surface that is not an authored material gets no
-  indirect light under Physical lighting, hence no bounce either. Read at the start. Off by
-  default and in every preset; the original has no bounce light.
-- Command-line switches: `--graphics-only` (`rt-bounce-light`)
-- More: docs/design/rtgi-entry.md, docs/design/rtgi-live.md, docs/design/rtgi-volume.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-bounce-light-outdoors`: Bounce light outdoors
-
-- On the page: On: alleys, porches and spots under roofs get less of the sky's light. Not
-  with Physical lighting yet. Takes effect at the next start.
-- In full: The exterior part of Ray-traced bounce light, opt-in: off by default and in every
-  preset, and turning Ray-traced bounce light on leaves it off until it is turned on here
-  (owner decision 2026-12-11 on #4992); off, the bounce light acts indoors only. Greyed while
-  Ray-traced bounce light is off, while Physical lighting is on (its light loop keeps the sky's own light
-  outdoors, so the grid is not run there), and with the reason when the device refused it, or
-  refused Ray-traced bounce light, in this run (while off: an On row can still be turned off);
-  on a device with no ray queries, from the first start. Read at the start.
-- Command-line switches: `--graphics-only` (`rt-bounce-light-outdoors` turns it on, with
-  `rt-bounce-light`; the older `no-rt-bounce-light-outdoors` is still taken and changes nothing)
-- More: docs/design/rtgi-volume.md "The exterior window"
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-bounce-look`: Bounce light look
-
-- On the page: Softer and Pronounced deepen the shade under ledges; with Physical lighting
-  they make the bounce stronger instead. Takes effect at the next start.
-- In full: Faithful (the default) is the bounce light as first tuned and keeps each room's
-  balance. Softer and Pronounced let sheltered surfaces lose more of the cell's ambient light,
-  keep the bounced light's
-  hue, and add short ray-traced contact shadows under overhangs (the counter's lip, shelves),
-  traced at half resolution; Pronounced traces five rays where Softer traces three, and
-  makes the Pip-Boy light's bounce 40% stronger. The contact rays use the same traced scene
-  as Ray-traced lamp shadows, which they build without casting lamp shadows unless that row
-  is on too. Under Physical lighting the look sets how strong the bounce light is and nothing
-  else: Faithful adds the single bounce as solved, Softer twice it (about what further
-  bounces would add in rooms of middling colour), Pronounced four times it; no contact
-  shadows, and the Pip-Boy light's bounce scales with the rest. Greyed while Ray-traced
-  bounce light is off. Read at the start.
-- A list kept in the INI by name (`Faithful`, `Softer`, `Pronounced`).
-- Command-line switches: `--graphics-only` (`rt-bounce-look-softer`,
-  `rt-bounce-look-pronounced`)
-- More: docs/design/rt-shadows.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `rt-lamp-shadows`: Ray-traced lamp shadows (experimental)
-
-- On the page: On: up to four lamps in view cast sharp shadows indoors, traced on the GPU.
-  Actors do not cast them yet. Takes effect at the next start. Not in the original.
-- In full: The four lamps that light the view most each trace a hard shadow ray a pixel at
-  half resolution, against the room with its doors and moved objects where they are now;
-  ALCS draws no maps for those lamps. Actors cast none of these shadows yet. Needs
-  Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
-  off, while Physical lighting is on (it does not act there yet), and with the reason when
-  the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
-  can still be turned off); on a device with no ray queries, from the first start. Read at
-  the start. Off by default and in every preset.
-- Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
-- More: docs/design/rt-shadows.md
-- Registered in `engine/nvforever/src/rt_settings.rs`
-
-### `tonemap-preset`: Tonemapping preset
-
-- On the page: Visual look preset: tonemapping, grading, bloom, post, lighting and
-  atmosphere. Default is the shipped look. Presets live in the Tonemapping folder. Not in
-  the original.
-- In full: Default, built-in opt-in looks (AgX Neutral, Mojave Filmic, Mojave Clarity,
-  Desert Noir), and user TOML presets found in `<NVForever home>\Tonemapping\` at the start
-  (docs/design/tonemapping-presets.md has the format). Applies tonemapping curve (under
-  Physical lighting), colour grading, bloom/halation scaling, post effects (sharpening,
-  warmth, vignette, film grain), time-of-day and interior/exterior lighting multipliers,
-  eye-adaptation bias/speed, atmosphere scaling, and an optional `.cube` 3D LUT live
-  without a restart. Editing an
-  active preset file on disk reloads it live; Toggle Visual Preset (Controls > Additional
-  Features) compares it against Default. Kept by name in `NVForever.ini`; a missing name
-  falls back to Default. HDR calibration stays the display's own.
-- Command-line switches: none
-- More: docs/design/tonemapping-presets.md (#4690)
-
-### `bloom`: Bloom
-
-- On the page: On: light brighter than a sunlit white wall (the sun, lamps, windows) glows
-  into its surroundings, on top of the game's own image space.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `grade`: Colour grade
-
-- On the page: On: the picture is graded by the worldspace's, the weather's and the cell's
-  image space. Off: the picture as lit, for comparisons.
-- Command-line switches: `--no-grade`
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `glow`: Light glow (HDR)
-
-- On the page: On: neon, lamps, beams and fire glow softly, as the original's HDR glow does,
-  as much as the place's image space asks. Bloom adds to it.
-- In full: On: neon, lamps, glowing beams and fire glow softly into their surroundings, as
-  the original's HDR glow does; how much follows the place's image space (the Strip's neon
-  at night most). Bloom, when on, adds to it.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `eye-adaptation`: Eye adaptation
-
-- On the page: On: dark views brighten after a moment, as the eye gets used to the dark, by
-  the place's image space. Needs the light glow or Physical lighting.
-- In full: [design, #5135] As on the page. It runs with Light glow on, or with Physical
-  lighting as the game was started with (the view is HDR then); in the game the row is
-  greyed only while neither holds. Known limit of the launcher: it greys the row whenever
-  Light glow is off, Physical lighting or not (its shared rules cannot say "or"); the
-  game's page is right.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `neon-glow`: Neon glow
-
-- On the page: On: where the image space asks for a strong glow (the Strip at night) neon
-  burns with a wide halo, as in the original. Needs the light glow.
-- In full: On: where the place's image space asks for a strong glow (the Strip at night)
-  neon tubes and signs burn with a wide halo, as in the original. Needs the light glow.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-## Graphics › Water
-
-### `water-reflections`: Water reflections
-
-- On the page: On: water the mirrored reflection does not reach (another height, interiors)
-  reflects what is on the screen instead of only the sky.
-- In full: The row was labelled Screen-space reflections until the reflections on authored
-  materials (`screen-space-reflections`) took that name (#6151); its key and saved settings are
-  unchanged.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `water-mirror`: Mirrored reflections
-
-- On the page: On: water mirrors the world above it, as in the original, drawing the scene a
-  second time. Off: it reflects the sky.
-- In full: On: water mirrors the world above it, as in the original; the scene is drawn a
-  second time for it while water is on screen. Off: water reflects the sky, and what is on
-  the screen with screen-space reflections.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `water-effects`: Enhanced water effects
-
-Sunlight shifts across shallow beds. Deeper water looks murkier from shore and
-underwater, using each water type's own colours and fog distances. Selected river
-stretches drift downstream, and patches of foam lap at the shore. Shots and
-near-surface explosions send out waves from their points of contact. The default
-graphics preset leaves the switch off. Enhanced turns it on.
-
-- Command-line switches: `--graphics`, `--graphics-only water-effects`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-## Graphics › Detail and Distance
-
-### `distant-lod`: Distant terrain and objects
-
-- On the page: On: distant land, buildings and trees are drawn beyond the loaded cells
-  (outdoors). Off: the world ends at the loaded cells.
-- Command-line switches: `--no-lod`
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `full-detail`: Full-detail scenery
-
-- On the page: Draws buildings, rocks and cliffs out to 7 x 7 or 9 x 9 cells as full models,
-  not distant forms. Costs GPU time. Not in the original.
-- In full: [design, #2701] A list: Off, 7 x 7, 9 x 9; Off by default and in the vanilla
-  preset, 7 x 7 in the enhanced preset (maintainer decision 2026-11-21, #3048).
-  Outdoors, the full models of statics, static collections, moveable statics, doors and trees,
-  and of every other reference flagged visible when distant, are drawn in the cells 3
-  (7 x 7) or 4 (9 x 9) grid steps from yours, with their landscape at full resolution,
-  where the distant LOD blocks stood. Draw-only: the game still loads the 5 x 5 cells it
-  always does, so scripts, AI, physics, triggers and saves see no difference. Switches in
-  play: cells out of the new reach fade out to the LOD, new ones stream in. Kept in the
-  INI as `Off`, `7 x 7` or `9 x 9`.
-- Command-line switches: `--graphics-only` (`--graphics-only full-detail-7x7`,
-  `full-detail-9x9`)
-- More: docs/design/graphics-enhanced.md §3.20
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `distant-objects`: Distant objects
-
-- On the page: Draws the rocks, shacks, pylons and signs the distant LOD leaves out, up to
-  8 or 12 cells away. Costs GPU time. Not in the original.
-- In full: [design, #3014] A list: Off, 8 cells, 12 cells; Off by default and in both
-  presets. Outdoors, beyond the loaded cells and the full-detail scenery, statics and
-  static collections the distant LOD blocks do not hold are drawn out to 8 or 12 grid
-  steps from yours: from their own `_lod` model when the load order has one beside the
-  full model (as LOD resource packs supply), else from the full model when it is large
-  for its distance. References a block may hold (flagged visible when distant) are left
-  to it. Draw-only: no collision, scripts or AI. Greyed while Distant terrain and objects
-  is off. Switches in play. Kept in the INI as `Off`, `8 cells` or `12 cells`.
-- Command-line switches: `--graphics-only` (`--graphics-only distant-objects-8`,
-  `distant-objects-12`)
-- More: docs/design/graphics-enhanced.md §3.21
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `grass`: Grass
-
-- On the page: On: grass grows on the landscape; the cells around you get theirs over the
-  next frames. Off: it is hidden and none grows on new cells.
-- Command-line switches: `--no-grass`
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `texture-size`: Texture size
-
-- On the page: Half or Quarter: world textures load smaller and use less video memory. Menus
-  keep full size. Takes effect at the next start.
-- In full: [design, #3780] A list: Full (the default on desktop; Android defaults to Half
-  `[design, #7981]`), Half, Quarter. Half and Quarter leave
-  the largest one or two mip levels of each world texture out as it loads, never below 64
-  texels on the longer side nor fewer than 3 levels; a block-compressed texture keeps a
-  largest level whose sides are multiples of 4. Interface pictures (those in an `interface`
-  folder: the main menu, the base game's loading screens, the credits), fonts and cube maps
-  keep every level; distant (LOD) textures read from files are cut like the others. Read once
-  at the start, so a change applies at the next start. No quality preset sets it. Kept in the INI as `Full`, `Half` or `Quarter`. The test aid
-  `NVF_TEXTURE_SIZE` (a choice's name, or 0, 1, 2) overrides the saved row for a run. The
-  original's `iTexMipMapSkip` is not read.
-- Registered in `engine/nvforever/src/texture_size.rs`
-
-### `texture-streaming`: Texture streaming
-
-- On the page: On: world textures load small and sharpen as you get close, which lowers
-  video memory use. Textures may be seen sharpening. Takes effect at the next start.
-- In full: [design] On: a texture a world model asks for first loads two mip levels
-  blurrier than Texture size allows (keeping at least 3 levels), and is reloaded sharper,
-  within about a second, once its object is seen big on screen; behind a loading screen (a
-  start, a door, a fast travel, a save load) the textures in view are reloaded before it
-  comes down, the screen waiting up to 3 s for them (#9020); while video memory is tight
-  a texture not seen for 10 seconds steps back one level at a time. Landscape, interface,
-  cube map, first-person and Pip-Boy textures load as before. On by default (the owner,
-  2026-12-15, #8266; off by default from #7502 until then): a start with no saved row
-  streams, and Defaults puts it back on. A saved `0` stays, even one written by an older
-  build while off was the default (the page saves every row when any changes). No quality
-  preset sets it; a benchmark does not read it and stays off (the test aid still works
-  there). Read once at the start, so a change
-  applies at the next start. Kept in the INI as `1` or `0`. The test aid
-  `NVF_TEXTURE_STREAMING` (`1` on, `0` off) overrides the saved row for a run; it stays
-  off while `NVF_PLAY_TEST_TEXTURE_SWAP` is set. On a GPU that draws the world's materials
-  without bindless textures, streaming stays off whatever the row or the test aid asks, the
-  log says why, and the row is greyed ("Needs a GPU with bindless textures."); with no
-  render device it also stays off, with a warning. Not in the original.
-- More: docs/design/streaming-hitches.md
-- Registered in `engine/nvforever/src/texture_streaming.rs`
-
-### `anisotropic`: Anisotropic filtering 16x
-
-- On the page: On: textures seen at a slant stay sharp further (16x instead of 8x). For
-  textures loaded from now on (the cells loaded next).
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `authored-materials`: Authored materials
-
-- On the page: On: a material pack's maps (textures\pbr\) shade its surfaces. Off: the
-  game's own values. Takes effect at the next start.
-- In full: [design, #2981] A texture pack may give a game texture a set of material maps
-  under `textures\pbr\` (occlusion, roughness and metallic in `_orm`, a normal map in `_n`,
-  scalars in a `.toml`); the shapes drawn with that texture then take their roughness,
-  highlight strength, occlusion and normal from the set (docs/spec-notes/pbr-materials.md).
-  Lit NIF shapes with texture coordinates take a set; unlit, additive, multiplied and
-  refracting shapes, particles, hair, skin and FaceGen heads, landscape LOD and the Pip-Boy's
-  and interface textures never do. A set without `_n` (or a shape whose drawn mesh has no
-  tangents) keeps the game's own normal map, its alpha no longer a highlight mask. On the
-  experimental height branch (#2981 stage 4) a set's height map (`_p`, also alone: a
-  height-only set) is drawn as parallax on opaque, single-sided, non-decal shapes, never on
-  cut-outs, blended or double-sided shapes. On in both looks: without a pack nothing
-  changes. Off: the material path reads no file under
-  `textures\pbr\` and every material is the game's own. Read once at the start, so a change
-  applies at the next start. Not in the original.
-- Command-line switches: `--graphics-only` (`--graphics-only no-authored-materials`)
-- More: docs/spec-notes/pbr-materials.md
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `authored-reflections`: Reflections on authored materials
-
-- On the page: Pack materials reflect: Off, Sky and room (the sky outside, lights inside) or
-  Scene (the world around them, at a cost). Takes effect at the next start.
-- In full: [design, #2981] Surfaces shaded from an authored set reflect a small cube of the
-  world camera's surroundings, blurred by their roughness, and the `_orm`'s metallic channel
-  takes effect. With Sky and room (the default in both looks) the cube is drawn from the
-  weather and the cell: outdoors it reflects the sky, ground and a broad glow toward the sun
-  or moon, and nearby lamps can light the ground in it at night; indoors it approximates the
-  room with a box lit by the cell's ambient light and nearby lamps. That cube omits cloud
-  shapes, the sun disc and nearby objects. With Scene [design, #6035] the cube is captured
-  from the scene around the camera instead: a second camera draws the six sides of a small
-  cube, one a frame, after a place is loaded, when the camera has moved some way, and when
-  the hour, weather or room light changed the reflections; the cube is then blurred for
-  rough surfaces. Water, the player, decals and sun shadows are left out of it, and
-  everything in it reflects as if far away. Until the first capture is ready the Sky and
-  room cube is shown; under Physical lighting the capture sits beside the sky's light (it
-  replaces only the reflection, not the sky's fill). Scene costs frame rate and is chosen
-  in no look. A metal's base colour is lifted by its set's metal gain (12 by default) so it reflects as a metal. Only authored materials
-  reflect: the game's own materials, terrain, trees, grass and water are unchanged. Nothing
-  changes without a pack, or with Authored materials off. Off: metallic stays held at 0 and
-  no cube is made. Read once at the start, so a change applies at the next start. Not in the
-  original.
-- Shown as a list since #6035 (it was an on/off switch); an INI written while it was a
-  switch (`1`/`0`, true/false, on/off, yes/no) still loads as Sky and room or Off.
-- Command-line switches: `--graphics-only` (`no-authored-reflections` is Off,
-  `authored-reflections` Sky and room, `authored-reflections-scene` Scene)
-- More: docs/spec-notes/pbr-materials.md ("Reflections on authored materials", "The
-  captured scene"), docs/design/graphics-enhanced.md §8.9
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `screen-space-reflections`: Screen-space reflections (experimental)
-
-- On the page: On: pack materials also reflect the screen, not only the sky and lamps. Costs
-  frame rate and memory. Takes effect at the next start. Not in the original.
-- In full: [design, #6151] Once the view's size is known the game's note gives the memory the
-  row takes there ("Uses about 121.6 MB at 1920x1080 with 4x multisampling"). Where an authored
-  material reflects the small cube of Reflections on authored materials and its roughness is
-  under the Reflection reach (below), the reflected ray is followed across the depth of what is
-  on the screen, and where it meets something the picture there takes the cube's place, blurred
-  as much as the surface's roughness and the distance to what it reflects spread the
-  reflection. Where it meets nothing, leaves the screen or faces the camera, the cube's
-  reflection stays as it was. Only what is on the screen can be reflected: the sky, water,
-  blended shapes and the first-person weapon are never reflected. Single-sample and
-  multisampled views alike; the world view is kept HDR while it runs. Memory: the thin surface
-  buffer (8 bytes a sample, plus a resolved copy with multisampling) and a copy of the picture
-  with its blur levels (8 bytes a pixel, about a third more for the levels), and on a view
-  without temporal anti-aliasing or an upscaler a texture for its smoothing filter (8 bytes a
-  pixel): about 38.7 MB at 1920x1080 with temporal anti-aliasing, 55.3 MB without
-  anti-aliasing, 121.6 MB with 4x multisampling. Greyed while Authored materials or
-  Reflections on authored materials is off, and, while off, where the GPU cannot draw the
-  buffer with the view's multisampling (8x is not guaranteed for every format). Off by default
-  and in every preset. Read at the start.
-- Command-line switches: `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.28
-- Registered in `engine/nvforever/src/settings.rs` (its rules: `engine/nvforever/src/surface_buffer/reflect.rs`)
-
-### `screen-space-reflections-reach`: Reflection reach
-
-- On the page: How rough a surface may be and still show screen reflections. Higher reaches
-  duller surfaces, at more cost and with softer reflections.
-- In full: [design, #6151] The roughness (0 smooth, 1 fully rough) from which the screen-space
-  reflections add nothing; they fade in from 0.15 below it. 0.30 to 0.90 in steps of 0.05, shown
-  as the roughness; 0.60 by default [design: to be tuned by eye]. A higher reach traces more of
-  the picture, so it costs more, and the duller surfaces it adds show blurred reflections.
-  Applies at once. Greyed unless Screen-space reflections is on (and so also while Authored
-  materials or Reflections on authored materials is off). The INI keeps the slider's part, 0 for
-  0.30 to 1 for 0.90.
-- Command-line switches: none
-- More: docs/design/graphics-enhanced.md §3.28
-- Registered in `engine/nvforever/src/surface_buffer/reflect.rs`
-
-### `terrain-height-blend`: Terrain height blending
-
-- On the page: On: where ground textures meet, the new one shows through its brighter stones
-  and clumps first instead of an even fade. Fully painted ground is unchanged.
-- In full: On: where landscape texture layers meet, the change follows each texture's own
-  relief, judged by its brightness against the texture's mean, instead of an even fade
-  along the triangle grid. Ground painted fully, or not at all, looks the same. Off in
-  both presets; not in the original.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.12
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `terrain-anti-tiling`: Terrain anti-tiling
-
-- On the page: On: ground textures stop repeating as a visible grid, for some GPU time.
-  Off: each repeats every 256 units, as in the original.
-- In full: On: every landscape texture (diffuse and normal map) is read at two or three
-  places offset by a hash of where the ground lies in the world and blended, so its
-  256-unit repeat no longer lines up into a grid; nearby the ground looks like the same
-  texture. Off in both presets; not in the original. Costs extra texture reads where the
-  ground is drawn (layers that do not show here are not read).
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.13
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `terrain-parallax`: Terrain parallax
-
-- On the page: On: ground with height maps (textures\pbr\ sets or a ground pack's diffuse
-  alpha) shows depth near you, for some GPU time, more with anti-tiling.
-- In full: [design, #3322] On: where a texture pack gives a landscape layer's texture a
-  height map (`_p` in its set under `textures\pbr\`, the format of
-  docs/spec-notes/pbr-materials.md), the ground near the camera shows that relief: one
-  march over the layers' heights, blended as the layers are, moves the texture coordinate
-  every ground texture is read at, fading out by 2048 units; each layer moves as far as its
-  own set's depth asks, and so does the base texture of a quadrant (#3846). A base or layer
-  without a height map counts as flat. With Terrain anti-tiling on too (#7343; greyed under
-  it before, #5135), the march runs over anti-tiling's turned and offset reads, so the relief
-  follows the anti-tiled texture; that costs up to three times the march's height reads
-  where three reads blend (the GPU time is to be measured). The shadows, the depth prepass, the
-  collision, the mesh terrain blend and the distant landscape keep the plain surface, and
-  so do layers drawn on their own (GPUs without bindless textures; a texture repeat that
-  does not divide the cell). A layer or base whose texture has no set takes the height from its
-  diffuse's alpha where that is a varying DXT5 alpha, as the ground packs for the original's
-  terrain parallax shaders have it (depth 0.03; read only while the switch is on, with
-  anti-tiling or without, over some frames when it is switched on in a game). Needs
-  Authored materials: in the game, as this run has it
-  (greyed until a restart when it was off at the start; still available after turning it
-  off for the next start); in the launcher, as saved. The original draws no relief on its
-  landscape [observed: the maintainer's run of observer check 268, 2026-11-22, by eye], so this
-  is an enhancement that acts only with a ground pack. Off by
-  default and in both presets until its cost is measured (the maintainer's call); switches
-  at once, no restart.
-- Command-line switches: `--graphics-only` (`--graphics-only terrain-parallax`)
-- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax"
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `terrain-parallax-depth`: Terrain parallax depth
-
-- On the page: How deep ground relief looks: 100% is each height map's own depth, 0% flat.
-  Above 100% costs more GPU time; Terrain parallax off costs none.
-- In full: [design, #7342] 0 % to 200 % in steps of 10 %, 100 % by default; kept in the INI
-  as the slider's part (the factor / 2: `0.5` is 100 %). It scales the depth of every
-  landscape height map Terrain parallax draws: an authored set's `_p` at its `.toml` depth,
-  a lone `_p` at the default 0.03, a ground pack's diffuse-alpha height at 0.03. At 100 %
-  the picture is the one without the row; the self-shadow under Physical lighting reaches
-  as far as the relief does. Applies at once, no restart. Above 100 % the march takes more
-  steps (up to twice as many at 200 %); at 0 % the ground is flat but the parallax pipeline
-  still draws, so Terrain parallax off is the free choice. Greyed while Terrain parallax is
-  off or greyed (Authored materials), in the game and in the launcher; not by Terrain
-  anti-tiling (#7343).
-- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax" ("Depth control")
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `terrain-parallax-contrast`: Terrain parallax contrast
-
-- On the page: How sharp ground relief looks: higher keeps the tops at the surface and makes
-  the cracks narrower and steeper. 0% is each height map as made.
-- In full: [design, #7403] 0 % to 100 % in steps of 10 %, 0 % by default; kept in the INI as
-  the slider's part (`0.5` is 50 %), taken to its nearest step when read. It reshapes every
-  height the terrain march reads: a height h (1 the top, 0 the deepest) is drawn as
-  1 - (1 - h)^(1 + 2 x the part), so the tops widen at the surface and the cracks keep their
-  full depth over a narrower floor with steeper walls (at 100 % a place halfway down is drawn
-  at an eighth of the depth). No place is drawn deeper than at 0 %: the deepest point keeps
-  the depth Terrain parallax depth gives it, so the row does not reduce the floating of
-  shapes standing on low ground, and a height map of only tops and floors looks the same. At
-  0 % the picture is the one without the row. The self-shadow under Physical lighting reads
-  the same reshaped heights; height blending is not changed. Applies at once, no restart; it
-  costs a little arithmetic on heights already read, no texture read. Greyed while Terrain
-  parallax is off or greyed (Authored materials), in the game and in the launcher; not by
-  Terrain anti-tiling (#7343).
-- More: docs/spec-notes/pbr-materials.md "Terrain layers: parallax" ("Contrast control")
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `mesh-terrain-blend`: Blend meshes into ground
-
-- On the page: On: softens where outdoor roads, rocks and cliffs meet the landscape, giving
-  them the ground's colour and light there. Not in the original.
-- In full: On: rigid outdoor statics and static collections (roads, rocks, cliffs) take the
-  landscape's colour and shading over the lowest 8 units above the ground (fading out on
-  faces steeper than 60 degrees, none on near-vertical ones), from a cache of the landscape
-  around the camera. Off by default and in both presets; switches at once, no restart.
-  The test aid `NVF_PLAY_TEST_MESH_BLEND` overrides it. On RDNA3 and RDNA4 cards (RX 7000 and
-  9000 series, Radeon 740M to 780M) under Windows with AMD's driver 26.10.44 to 26.12.1 (LLPC)
-  the game keeps it off for a known crash (#8607), whatever turns the row on, and the row says
-  `Off on this graphics driver (known crash)`; its note names `rt-ignore-known-crash=1`, the
-  `[Settings]` key of the ray-traced rows, which admits the adapter anyway from the next start at
-  the player's own risk. The launcher shows a line under the row where the rule may apply.
-- Command-line switches: `--graphics-only` (`--graphics-only mesh-terrain-blend`)
-- More: docs/design/graphics-enhanced.md §3.14
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `occlusion-culling`: Occlusion culling
-
-- On the page: On: hidden objects are skipped before drawing. Helps when the GPU limits
-  the frame rate; costs some CPU. Takes effect at the next start.
-- In full: [design] Bevy's two-phase GPU occlusion culling on the main camera: meshes
-  hidden behind nearer ones (by last frame's depth, then this frame's) are not drawn.
-  First-person shapes are never culled. [observed 2026-11-24, 4K DLSS Quality, maxed
-  settings, 9950X3D + RTX 5090] Novac's GPU time 4.96 → 4.31 ms, but its frame 6.96 → 7.18
-  ms, as the second culling phase costs render-thread time: it helps where the GPU holds
-  the frame rate and costs a little where the CPU does (docs/design/frame-rate-audit.md
-  §13). Off by default. Read once at the start, so a change applies at the next start. The
-  test aid `NVF_OCCLUSION_CULLING` (`1` on, `0` off) overrides the saved row for a run.
-- Registered in `engine/nvforever/src/gpu_occlusion.rs`
-
-### `smooth-terrain`: Smooth terrain
-
-- On the page: Smooths height steps while keeping bumps and ridges: 2 x 2 or 4 x 4 per
-  landscape square, or 4 x 4 near and 2 x 2 further. Applies at the next start.
-- In full: [design, #2149, #2676] A list: Off, 2 x 2, 4 x 4 and 4 x 4 near; 4 x 4 by
-  default on desktop and 2 x 2 by default on Android (`[design, #7981]`) (smoothing on by
-  the maintainer's decision of 2026-11-13; 4 × 4 and the recipe,
-  detail, bound 8 units and thresholds 2:6, are the contributor's pick from in-game
-  comparisons of 2026-11-15, for the maintainer to confirm). Detail evens out height steps while keeping
-  bumps and ridges; 4 × 4 gives rounder silhouettes, 2 × 2 a quarter of the geometry for
-  weaker machines. 4 x 4 near collides on the 4 × 4 surface and draws each loaded quadrant
-  4 × 4 within 2,048 units of the camera, 2 × 2 (the same surface, every other vertex)
-  beyond 2,560, with no gaps where the two meet. The surface stays within one height step
-  (8 units) of the stored triangles to keep placed objects in contact (the test aids below
-  allow up to 16); actors and objects stand on what is drawn. Off: the landscape's
-  triangles as stored. It takes effect at the next start (loading a save starts the game
-  again), so drawn ground and collision always change together. The Quality preset row
-  sets it too (Off at Low and Medium, 4 x 4 at High and Very High, #2864), from the next
-  start as well. The INI's older `1`/`0`
-  (#2149's on/off) reads as 4 x 4 and Off. Not in the original. Kept in the INI as `off`,
-  `2x2`, `4x4` or `4x4-near`. For comparing recipes, the test aids
-  `NVF_PLAY_TEST_SMOOTH_MODE` (`interpolate`, `fit`, `detail`: a fit that evens out the
-  height steps but keeps bumps and ridges), `NVF_PLAY_TEST_SMOOTH_SUBDIV` (`2`, `4`, over
-  the row's level), `NVF_PLAY_TEST_SMOOTH_BOUND` (0 to 16 units),
-  `NVF_PLAY_TEST_SMOOTH_DETAIL` (detail's thresholds, `2:6` by default) and
-  `NVF_PLAY_TEST_SMOOTH_NEAR` (4 x 4 near's distance, 2048 by default) override how it
-  smooths for one run without changing this row or its saved default.
-- Command-line switches: `--smooth-terrain <off|2x2|4x4|4x4-near>`, `--no-smooth-terrain`
-- More: docs/spec-notes/world.md §3 "Smoothing"
-- Registered in `engine/nvforever/src/settings.rs` (state in `engine/nvf-play/src/smooth_terrain.rs`)
-
-### `decal-limit`: World decal limit
-
-- On the page: Bullet holes, scorch marks and blood splatters kept on the world before the oldest fade out over
-  10 seconds. Higher limits cost GPU time.
-- In full: [design, #3776] A list: `100` (default, matching `uMaxDecals` = 100 observed in
-  the original's `FalloutPrefs.ini`), `200`, `300`, `500`. World decals stay until more than
-  this limit are alive (or their cell unloads), at which point the oldest count down
-  `fDecalLifetime` (10 s) and fade out; a hard ceiling (`limit + max(limit / 4, 32)`) keeps
-  bursts bounded. Decals on actors' bodies always count down from placement. Lowering the
-  limit mid-game does not delete existing decals immediately.
-- More: docs/spec-notes/impact-decals.md §3
-- Registered in `engine/nvforever/src/decals.rs`
-
-### `object-distance`: Object distance
-
-- On the page: How far from you objects of the loaded cells (buildings, rocks, furniture,
-  clutter) are drawn. Lower draws fewer and runs faster.
-- In full: How far from you objects (buildings, rocks, furniture, clutter) of the loaded
-  cells are drawn, as a part of the farthest those cells reach. Lower draws fewer and runs
-  faster.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `actor-distance`: Actor distance
-
-- On the page: How far from you people and creatures are drawn, as a part of the farthest
-  the loaded cells reach.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `item-distance`: Item distance
-
-- On the page: How far from you items lying in the world are drawn, as a part of the
-  farthest the loaded cells reach.
-- In full: How far from you items lying in the world (weapons, ammo, aid, notes, caps,
-  clutter you can take) are drawn, as a part of the farthest the loaded cells reach.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `grass-distance`: Grass distance
-
-- On the page: How far from you grass is drawn, as a part of the farthest grass distance and
-  its fade range.
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `tree-distance`: Tree distance
-
-- On the page: How far from you trees beyond the loaded cells are drawn as flat pictures, at
-  most as far as distant objects are drawn. Farther runs slower.
-- In full: Shown as a distance in game units, in steps of 2,500 up to how far distant object
-  blocks are drawn (125,000 units by default), so the billboards stop where the buildings and
-  rocks around them stop; distant land reaches farther (250,000 units). It starts at 40,000
-  units, as before the row.
-- Command line: `--tree-distance` sets where the slider starts (40,000 units by default, at
-  most `--lod-distance`; 0 draws no distant trees whatever the slider); `--lod-distance` sets
-  the slider's end
-- Registered in `engine/nvforever/src/settings.rs`
-
-### `distant-lights`: Distant lights (experimental)
-
-- On the page: On: at night, lamps in the places beyond the loaded area show as small
-  glows, so towns can be seen from afar. They light nothing. Not in the original.
-- In full: On: the placed lights of the cells up to 12 cells away that are not loaded, and
-  the objects there that glow by themselves (lamps, glow cards, light beams, lit sign
-  panels, neon), are drawn as small soft glows in their own colour, at most 400 of them,
-  the nearest and brightest first, lights standing close together as one. They fade out
-  toward the edge of that reach and into the weather's fog, give way to the real lights as their cells load,
-  and fade away as the sun rises. A lamp that is switched off, or disabled by the game,
-  shows none. Sprites only: nothing is lit and no shadow is cast. Off in both presets; not
-  in the original. Outdoors only. Under Physical lighting (`physical-pbr`) the reach is
-  24 cells and at most 1,400 glows are drawn, with a core peak of 4.8 in place of 1.0, added
-  to the picture as linear light so bright cores feed the bloom: each glow a tight core
-  with a glare skirt that widens in haze, towns under a wide soft dome, brighter models
-  brighter, flickering lights crackling and far ones twinkling a little [design: look and
-  budget choices of ours, `distant_lights.rs` `Limits::PHYSICAL`]. Twice the reach is about
-  four times the cells read and drawn from.
-- Command-line switches: `--graphics`, `--graphics-only`
-- More: docs/design/graphics-enhanced.md §3.22
-- Registered in `engine/nvforever/src/settings.rs`
 
 ## Co-op
 
@@ -2946,9 +3334,10 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `weapon-inertia`: Weapon Inertia
 
-- On the page: On: in first person the arms and weapon lag behind turns and steps, bob, dip, breathe and recoil, heavier weapons more. Off: they stay still.
+- On the page: On: in first person the arms and weapon lag behind turns and steps, bob, dip, breathe and recoil, heavier weapons more. Off: they only bob with your steps.
 - Command-line switches: `--weapon-sway`, `--no-weapon-sway` (a saved `weapon-sway` is read as this row)
 - On by default (the owner, 2026-11-30, #4682 and #4940: the first-person clips stay as they are and this row bobs the arms where they leave them still; off by default from 2026-11-16).
+- Off, a two-handed weapon or raised fists still dip once a footstep and swing with the stride, as far as a pistol does from its own clips, without the row's lag, dips and weight (the owner, 2026-12-22, #9603; player-body.md §1.4a, the plain bob).
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `animation-smoothing`: Animation Smoothing
@@ -3098,7 +3487,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   Fast travel, a script moving you and loading a save keep their loading screens, and so
   does every door in a co-op session. Off: every load door shows its loading screen, as in
   the original. Not in the original (docs/design/seamless-doors.md).
-- On NVF Features, off by default (the owner, 2026-12-04, #5771; confirmed [owner 2026-12-06, #6118]).
+- On NVF Features, on by default (the owner, 2026-12-13; it was off from 2026-12-04, #5771, confirmed 2026-12-06, #6118).
 - Registered in `engine/nvf-play/src/seamless.rs`
 
 ### `seamless-door-transition`: Door transition
@@ -3218,7 +3607,7 @@ brightness, beam and shadows), on their body, and see it change as they change t
 - In full: A list: Warm white (the default), Pip-Boy, Cool white, Amber, Red, Green and
   Blue; Custom is listed too while the sliders make none of the named colours. Taking a
   named colour sets the three sliders [design]. **Pip-Boy** makes the light the colour of
-  Display › Colours › Pip-Boy colour, and follows it when that changes: the original's
+  Interface › Colours › Pip-Boy colour, and follows it when that changes: the original's
   Pip-Boy light takes the Pip-Boy's colour [observed: buckallobill, in game, FNV 1.4.0.525,
   2026-11-21 (#3279): changed the Pip-Boy colour in the original's display settings,
   turned the Pip-Boy light on, and in third person saw the light's colour on the world
@@ -3320,6 +3709,38 @@ brightness, beam and shadows), on their body, and see it change as they change t
 - Command-line switches: `--terrain-wireframe`
 - More: docs/spec-notes/world.md §3 "Smoothing"
 - Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvforever/src/terrain_wireframe.rs`)
+
+### `motion-check`: Motion check
+
+- On the page: On: shows where the upscaler is told wrong about movement. Red: wrong. Yellow:
+  told it stands still, but it changed. Blue: was hidden, no fault.
+- In full: Off by default. DLSS, FSR 3.1 and SGSR 2 build each frame out of the ones before it
+  and are told where every pixel came from. On: the game looks up the last frame's colour by
+  the same data, right before the upscaler, and colours each pixel where it does not fit the
+  picture now. The rest is drawn in dark grey. Smoke, water and glass are drawn without
+  movement data of their own and can show red; changing lights and textures can show yellow.
+  Greyed without an upscaler that keeps a history. Costs a little frame time while on. Not in
+  the original.
+- Command-line switches: none
+- Registered in `engine/nvforever/src/settings.rs` (drawn by `engine/nvforever/src/motion_check.rs`)
+
+### `collision-view`: Show collision
+
+- On the page: On: the collision shapes near the camera are drawn as coloured lines, as the
+  console's tcg does. Off by default.
+- In full: the console's `tcg` view as a row [design: owner 2026-11-20]: every collider within
+  3,000 units of the camera (or the radius a `tcg <radius>` gave) drawn as lines coloured by
+  what it is (terrain brown, statics light grey, actors yellow, triggers blue …). Changes at
+  once; the console's `tcg` and the row switch the same view. `NVF_COLLISION_VIEW`, when set,
+  wins over the row's stored state for its run. Costs frame time while on.
+- More: docs/design/console.md
+- Registered in `engine/nvf-play/src/collision_view.rs`
+
+### `test-room-holotape`: Test room holotape
+
+- On the page: On: a holotape in the Pip-Boy's notes takes you to the test room when used.
+  Off by default.
+- Registered in `engine/nvf-play/src/test_room/tape.rs`
 
 ### `phys-step-off-chain`: Physics step off the frame (experimental)
 

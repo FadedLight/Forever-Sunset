@@ -144,6 +144,19 @@ impl Owner {
     }
 }
 
+/// A placed reference's collision as one box ([`PhysWorld::ref_boxes`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefBox {
+    pub form_id: u32,
+    /// Corners, game units.
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// One of its bodies is dynamic (loose clutter).
+    pub dynamic: bool,
+    /// The Havok layers of its colliders, sensors included.
+    pub layers: Vec<u8>,
+}
+
 /// An entity in the world, for filters and removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
@@ -452,6 +465,8 @@ pub struct RefreshStats {
 pub struct PhysWorld {
     pub params: PhysParams,
     pub(crate) w: PhysicsWorld,
+    /// The threads its steps run on; after `w`, which uses them.
+    workers: crate::workers::Workers,
     /// Metres per game unit (rapier's internal length unit).
     pub(crate) k: f32,
     terrain: BTreeMap<(i32, i32), ColliderHandle>,
@@ -555,6 +570,8 @@ impl PhysWorld {
     pub fn new(params: PhysParams) -> PhysWorld {
         let k = 1.0 / params.units_per_metre;
         let mut w = PhysicsWorld::new();
+        let workers = crate::workers::Workers::new();
+        w.set_thread_pool(workers.pool());
         w.gravity = Vector::new(0.0, 0.0, -params.gravity * k);
         w.integration_parameters.dt = params.dt;
         // Contacts are kept out to the prediction distance beyond the colliders' contact
@@ -585,6 +602,7 @@ impl PhysWorld {
         PhysWorld {
             params,
             w,
+            workers,
             k,
             terrain: BTreeMap::new(),
             terrain_friction: ColliderBuilder::default_friction(),
@@ -763,6 +781,23 @@ impl PhysWorld {
         };
         self.w.remove_body(handle);
         self.mark_dirty(DirtyBy::Bodies);
+        true
+    }
+
+    /// Like [`PhysWorld::add_static_trimesh`], but the mesh makes no contact pairs: queries
+    /// still see it (rays, VATS picks, the character controller), while no body is pushed by
+    /// it. For a target shell around something that has its own physics, such as a vehicle's
+    /// VATS box, which would otherwise push the vehicle it sits around.
+    pub fn add_query_trimesh(&mut self, form_id: u32, vertices: &[[f32; 3]], indices: &[[u32; 3]]) -> bool {
+        if !self.add_static_trimesh(form_id, vertices, indices) {
+            return false;
+        }
+        for &body in self.refs.get(&form_id).into_iter().flatten() {
+            for c in self.w.bodies[body].colliders().to_vec() {
+                self.w.colliders[c].set_collision_groups(crate::actors::NO_CONTACTS);
+                self.w.colliders[c].set_solver_groups(crate::actors::NO_CONTACTS);
+            }
+        }
         true
     }
 
@@ -1160,6 +1195,23 @@ impl PhysWorld {
             let dv = (want - v).clamp_length_max((accel * dt).max(0.0) * k);
             body.set_linvel(v + Vector::new(dv.x, dv.y, 0.0), false);
             n += 1;
+        }
+        n
+    }
+
+    /// Slow the spin of a reference's awake wind-blown bodies by at most `rate` radians a
+    /// second each second (the wind's settle, `nvforever::tumble`). Returns how many.
+    pub fn slow_spin(&mut self, form_id: u32, rate: f32, dt: f32) -> usize {
+        let Some(bodies) = self.wind.get(&form_id) else { return 0 };
+        let mut n = 0;
+        for &b in bodies {
+            let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic() && !x.is_sleeping()) else { continue };
+            let w = body.angvel();
+            let l = w.length();
+            if l > 0.0 {
+                body.set_angvel(w * ((l - (rate * dt).max(0.0)).max(0.0) / l), false);
+                n += 1;
+            }
         }
         n
     }
@@ -1587,6 +1639,41 @@ impl PhysWorld {
         let k = self.k;
         let colliders = self.refs.get(&form_id)?.iter().filter_map(|&b| self.w.bodies.get(b)).flat_map(|b| b.colliders().iter().copied());
         colliders.filter_map(|c| Some(self.w.colliders.get(c)?.compute_aabb().mins.z / k - self.shell_of(c))).reduce(f32::min)
+    }
+
+    /// Every placed reference with colliders now: its FormID, the box round its solid
+    /// (non-sensor) colliders in game units, whether one of its bodies is dynamic, and the
+    /// Havok layers its colliders are on. Diagnostics: the bug hunter (`nvf-play`
+    /// `bug_hunt.rs`) compares these with the drawn models.
+    pub fn ref_boxes(&self) -> Vec<RefBox> {
+        let k = self.k;
+        let mut out = Vec::with_capacity(self.refs.len());
+        for (&form_id, bodies) in &self.refs {
+            let mut b = RefBox { form_id, min: [f32::MAX; 3], max: [f32::MIN; 3], dynamic: false, layers: Vec::new() };
+            for body in bodies.iter().filter_map(|&h| self.w.bodies.get(h)) {
+                b.dynamic |= body.is_dynamic();
+                for co in body.colliders().iter().filter_map(|&c| self.w.colliders.get(c)) {
+                    if let Some(Owner::Ref { layer, .. }) = Owner::decode(co.user_data) {
+                        if !b.layers.contains(&layer) {
+                            b.layers.push(layer);
+                        }
+                    }
+                    if co.is_sensor() {
+                        continue;
+                    }
+                    let a = co.compute_aabb();
+                    let (lo, hi) = (arr3(a.mins / k), arr3(a.maxs / k));
+                    for i in 0..3 {
+                        b.min[i] = b.min[i].min(lo[i]);
+                        b.max[i] = b.max[i].max(hi[i]);
+                    }
+                }
+            }
+            if b.min[0] <= b.max[0] {
+                out.push(b);
+            }
+        }
+        out
     }
 
     /// Put reference `form_id`'s first dynamic body at `translation` (game units) and
@@ -2054,18 +2141,30 @@ impl PhysWorld {
         self.w.islands.active_bodies().filter(|&h| self.w.bodies.get(h).is_some_and(|b| b.is_dynamic())).count()
     }
 
+    /// Step this world on `n` threads (`crate::workers`): for tests and measurements, the
+    /// results are the same.
+    pub fn set_step_threads(&mut self, n: usize) {
+        self.workers = crate::workers::Workers::of(n.max(1));
+        self.w.set_thread_pool(self.workers.pool());
+    }
+
     /// A full copy of the world (bodies, colliders, contacts, islands, broad phase and the
     /// tables here). Stepping the copy gives bit-identical results to stepping the
     /// original [observed: test `snapshot_continues_identically`]; characters keep their
     /// handles, so a cloned [`crate::Character`] drives the copy.
     pub fn snapshot(&self) -> PhysWorld {
         let w = &self.w;
+        let workers = crate::workers::Workers::new();
         PhysWorld {
             params: self.params,
             w: PhysicsWorld {
                 gravity: w.gravity,
                 integration_parameters: w.integration_parameters,
-                physics_pipeline: PhysicsPipeline::new(),
+                physics_pipeline: {
+                    let mut p = PhysicsPipeline::new();
+                    p.set_thread_pool(workers.pool());
+                    p
+                },
                 collision_pipeline: CollisionPipeline::new(),
                 islands: w.islands.clone(),
                 broad_phase: w.broad_phase.clone(),
@@ -2077,6 +2176,7 @@ impl PhysWorld {
                 soft_bodies: w.soft_bodies.clone(),
                 ccd_solver: CCDSolver::new(),
             },
+            workers,
             k: self.k,
             terrain: self.terrain.clone(),
             terrain_friction: self.terrain_friction,

@@ -31,6 +31,9 @@ mod use_weapon_heading;
 #[path = "carry/unconscious_sleep.rs"]
 mod unconscious_sleep;
 
+#[path = "carry/bed_entry.rs"]
+mod bed_entry;
+
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
@@ -1171,8 +1174,12 @@ fn out_of_sight_an_actor_is_put_at_a_place_no_door_leads_to() {
     s.nav = no_door();
     s.run(1.0);
     let ev = s.events(R_TRAVEL);
-    assert!(matches!(ev[1], AiEvent::Unreachable { package, .. } if package.0 == P_TRAVEL_B), "{ev:?}");
+    assert!(matches!(ev[1], AiEvent::NoDoorInSight { package } if package.0 == P_TRAVEL_B), "{ev:?}");
     assert_eq!(s.feet(R_TRAVEL), START);
+    // Then out of sight: put there at its first update, not after the hour set aside.
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::Low));
+    s.run(out_of_sight * 2.0);
+    assert_eq!(s.ai.agents[&actor].walker.space, B, "{:?}", s.events(R_TRAVEL));
     // Out of sight: put at the package's place in B, arrived, its goal met.
     let mut s = sim(&f, &[R_TRAVEL]);
     s.nav = no_door();
@@ -1196,6 +1203,35 @@ fn out_of_sight_an_actor_is_put_at_a_place_no_door_leads_to() {
     assert!(ev.iter().any(|e| matches!(e, AiEvent::Unreachable { package, .. } if package.0 == P_TRAVEL_B)), "{ev:?}");
     assert!(!ev.iter().any(|e| matches!(e, AiEvent::PutThere { .. })), "{ev:?}");
     assert_eq!(s.ai.agents[&actor].walker.space, A);
+}
+
+/// Put at a place no door leads out of (Malcolm Holmes in his holding cell, #2405), an
+/// actor whose package next sends it out of there is put back where it stood before, out
+/// of sight, and goes on from there. Not into the loaded area.
+#[test]
+fn out_of_sight_an_actor_put_where_no_door_leads_is_put_back_for_its_next_package() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    let back = [5150.0, 5150.0, 50.0];
+    for loaded in [false, true] {
+        let a = grid(1, [0.0, 0.0], 4, 0.0);
+        let b = grid(2, [5000.0, 5000.0], 3, 50.0);
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.nav = NavGraph::assemble(&[(&a, Some(CELL_A), Some(A)), (&b, Some(CELL_B), Some(B))]);
+        s.game.extra.entry(actor).or_default().put_from = Some(fnv_game::game::PutFrom { from: (FormId(CELL_B), back), to: (FormId(CELL_A), START) });
+        if loaded {
+            s.ai.set_loaded(Some(fnv_ai::process::LoadedArea { space: B, cells: Default::default() }));
+        }
+        assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::Low));
+        s.run(fnv_ai::FAR_PROCESS_SECONDS as f64 * 4.0);
+        let ev = s.events(R_TRAVEL);
+        assert_eq!(ev.iter().any(|e| matches!(e, AiEvent::PutBack { package, to, .. } if package.0 == P_TRAVEL_B && to.pos == back)), !loaded, "{ev:?}");
+        if !loaded {
+            assert!(!ev.iter().any(|e| matches!(e, AiEvent::PutThere { .. })), "it walks from there: {ev:?}");
+            assert!(ev.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "{ev:?}");
+            assert_eq!(s.game.extra[&actor].put_from, None);
+        }
+    }
 }
 
 /// The obstacle poll is skipped while nothing that could change an obstacle's presence or
@@ -3714,6 +3750,8 @@ fn a_sandboxer_leaves_furniture_flagged_ignored_by_sandbox() {
     assert!(did.iter().any(|d| matches!(d, Doing::AtIdleMarker(m) if m.0 == IDLE_C)), "{did:?}");
     assert!(!did.iter().any(|d| matches!(d, Doing::Sitting(_))), "{did:?}");
     assert!(s.events(R_SB_OBJECTS).iter().all(|e| !matches!(e, AiEvent::Furniture { furniture: Some(_) })));
+    // The log says why, once (#8893); the idle marker, not furniture, is not told.
+    assert_eq!(eligibility(&s, R_SB_OBJECTS), [(CHAIR_C, "excluded", "ignored-by-sandbox")], "told once");
 }
 
 #[test]
@@ -7049,6 +7087,26 @@ fn an_arriving_actor_whose_package_gives_it_a_chair_is_on_it() {
     assert_eq!(s.ai.agents[&actor].using, Some(FormId(CHAIR_C)));
 }
 
+/// #8204: an actor whose package names a chair somebody else is on when it gets there
+/// stands by, and sits down soon after the chair is free, not before.
+#[test]
+fn an_actor_whose_chair_was_taken_when_it_came_sits_once_it_is_free() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TO_CHAIR]);
+    let actor = FormId(R_TO_CHAIR);
+    // The player sits there, whom the AI does not move.
+    s.game.extra.entry(FormId::PLAYER_REF).or_default().furniture = Some(fnv_game::game::FurnitureUse { reference: FormId(CHAIR_C), marker_id: 0, state: 3 });
+    s.run(60.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, None), "{:?}", s.events(R_TO_CHAIR));
+    s.game.extra.get_mut(&FormId::PLAYER_REF).unwrap().furniture = None;
+    s.run(6.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, Some(FormId(CHAIR_C))));
+    s.run(20.0);
+    assert_eq!(s.events(R_TO_CHAIR).iter().filter(|e| matches!(e, AiEvent::Furniture { .. })).count(), 1, "told once");
+}
+
 #[test]
 fn an_arriving_sandboxer_is_already_at_what_it_chose() {
     let f = fixture();
@@ -9387,6 +9445,49 @@ fn reachable_alert_search_restarts_when_noticed_alarm_stays_active() {
     assert!(looks >= 4, "finished reachable Alert search must restart while noticed alarm stays active; got {looks} looks");
     assert_eq!(s.game.awareness.state(actor), State::Alert);
     assert!(!matches!(s.ai.agents[&actor].search, Some(fnv_ai::alert::Search::Waiting { .. })));
+}
+
+/// The self-fix watchdog (`Ai::watchdog`): a traveller held where it stands (`NoProgress`)
+/// past `WATCH_SECONDS` has its way planned again, then its package chosen again, and
+/// after three fixes it is left be. Each fix is one `SelfFix` event.
+#[test]
+fn a_stuck_traveller_is_fixed_by_the_watchdog_then_left_be() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TRAVEL]);
+    let actor = FormId(R_TRAVEL);
+    s.run(1.0);
+    assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling);
+    let fixes = |s: &Sim| s.events(R_TRAVEL).iter().filter_map(|e| match e { AiEvent::SelfFix { again, .. } => Some(*again), _ => None }).collect::<Vec<_>>();
+    let held = |s: &mut Sim, seconds: f64| {
+        for _ in 0..(seconds * 2.0) as usize {
+            s.game.tick();
+            s.ai.update_moved(&mut s.game, &s.nav, 0.5, &mut NoProgress);
+        }
+    };
+    held(&mut s, fnv_ai::carry::WATCH_SECONDS - 2.0);
+    assert!(fixes(&s).is_empty(), "too soon: {:?}", s.events(R_TRAVEL));
+    held(&mut s, 4.0);
+    assert_eq!(fixes(&s), [false], "first the way planned again");
+    held(&mut s, fnv_ai::carry::WATCH_SECONDS * 4.0);
+    assert_eq!(fixes(&s), [false, true, true], "then the package chosen again, twice, then left be");
+}
+
+/// Self-fix plan item 3 (`Ai::chase_moved_reference`): on its way to an actor that is
+/// then disabled, the traveller sets its package aside (one `TargetGone`) instead of
+/// walking to where that actor stood.
+#[test]
+fn a_package_whose_target_actor_is_gone_is_set_aside() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_LONER]);
+    let ctx = fnv_game::game::RunCtx { self_ref: Some(FormId(R_LONER)), ..Default::default() };
+    s.game.run_query("Begin Function { }\nTravelToRef TravellerRef 0\nEnd\n", ctx).unwrap();
+    s.run(1.0);
+    assert_eq!(s.ai.agents[&FormId(R_LONER)].activity, Activity::Travelling, "{:?}", s.events(R_LONER));
+    s.game.run_query("Begin Function { }\nTravellerRef.Disable\nEnd\n", Default::default()).unwrap();
+    s.run(3.0);
+    let gone = s.events(R_LONER).iter().filter(|e| matches!(e, AiEvent::TargetGone { .. })).count();
+    assert_eq!(gone, 1, "{:?}", s.events(R_LONER));
+    assert!(s.game.extra.get(&FormId(R_LONER)).is_some_and(|e| !e.package_blocked.is_empty()));
 }
 
 // A target out of reach (docs/design/combat-ai.md §24, #5260). Cell C's navmesh is flat at

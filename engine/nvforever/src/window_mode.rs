@@ -689,6 +689,10 @@ fn apply_display(
             *wanted = next;
         }
     }
+    // A window out of sight keeps the size it was made with: no mode change may show it.
+    if args.unseen {
+        return;
+    }
     // Split screen places its windows itself (`crate::split`, each on its half, no frame):
     // full screen from the settings first put player 2's window over the whole screen,
     // its loading screen and black syncing screen there for 6 s, and leaving it showed

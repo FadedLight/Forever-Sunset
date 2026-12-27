@@ -183,8 +183,13 @@ pub enum VmError {
     /// An absent array element, separately inspectable by TypeOf (typeof-missing-key.md).
     #[error("no element at key {0}")]
     MissingElement(String),
-    /// An extender function called on no reference: it stops the script, as no other
-    /// extender error does [observed: nvse-inv foreach.read.after, "script call failed"].
+    /// An extender function called on no reference. The line it stands in fails and the
+    /// script goes on with the next one: a call line does nothing, a `let` keeps its old
+    /// value [observed: w6d5_21_null_ref_vanilla_commands, w4g_05_isactordetected_and_setclass_invalid], an
+    /// `if eval` is false. Inside another call's argument it stops the script: the function
+    /// is left without its value [observed: nvse-inv foreach.read.after,
+    /// `SetFunctionValue (rItem.IsInventoryRef)`, "script call failed"]
+    /// (docs/spec-notes/null-call-context.md).
     #[error("{0} called on no reference")]
     NoReference(String),
     /// A host command whose invalid argument aborts the calling script at runtime in
@@ -624,6 +629,9 @@ pub struct Vm<'t, 'h> {
     /// Inside a loop or a chain of stray markers, where a place cannot be kept: a
     /// ScriptWait there does not wait [decision: JIP's pages say nothing of loops].
     no_wait: u32,
+    /// The call last refused for its own empty receiver, by address: a line that is this call
+    /// is skipped, one that only holds it is not ([`VmError::NoReference`]).
+    null_call: Option<usize>,
     /// Skips so far, and how many of them a statement was told for ([`Host::skipped_in`]).
     skips: u64,
     skips_told: u64,
@@ -664,6 +672,7 @@ impl<'t, 'h> Vm<'t, 'h> {
             no_wait: 0,
             skips: 0,
             skips_told: 0,
+            null_call: None,
             capture_last: false,
             last_value: None,
             if_path: Vec::new(),
@@ -739,6 +748,11 @@ impl<'t, 'h> Vm<'t, 'h> {
         } else {
             self.last_value = Some(value);
         }
+    }
+
+    /// Whether `expr` is itself the call refused last for its empty receiver.
+    fn is_null_call(&self, expr: &XExpr) -> bool {
+        matches!(expr, XExpr::Call { call } if self.null_call == Some(std::ptr::from_ref(call) as usize))
     }
 
     fn skip(&mut self, e: &VmError) {
@@ -942,7 +956,14 @@ impl<'t, 'h> Vm<'t, 'h> {
                     });
                     match evaluated {
                         Ok(v) => v,
-                        Err(err @ (VmError::Type(_) | VmError::MissingElement(_) | VmError::NotBuilt(_) | VmError::Expression(_) | VmError::Host(_))) if !self.opts.strict => {
+                        Err(
+                            err @ (VmError::Type(_)
+                            | VmError::MissingElement(_)
+                            | VmError::NotBuilt(_)
+                            | VmError::Expression(_)
+                            | VmError::Host(_)
+                            | VmError::NoReference(_)),
+                        ) if !self.opts.strict => {
                             self.skip(&err);
                             Value::ZERO
                         }
@@ -1096,7 +1117,10 @@ impl<'t, 'h> Vm<'t, 'h> {
                 // with the next line [documented: Let; NVSE Error]; strict runs (tests)
                 // stop.
                 Stmt::Let { expr } | Stmt::Eval { expr } => {
+                    self.null_call = None;
                     match self.xeval(expr) {
+                        // Called on no reference ([`VmError::NoReference`]).
+                        Err(e @ VmError::NoReference(_)) if !self.opts.strict && (matches!(&stmts[i], Stmt::Let { .. }) || self.is_null_call(expr)) => self.skip(&e),
                         Ok(v) => {
                             if self.capture_last {
                                 self.record_last(v);
@@ -4570,8 +4594,8 @@ impl Vm<'_, '_> {
             Some(e) => Some(self.xeval(e)?.value()?),
             None => None,
         };
-        // Called on no reference, the function fails and stops the script [observed:
-        // nvse-inv foreach.read.after, "script call failed"], unless the host admits an
+        // Called on no reference, the function fails: what that does to the script is the
+        // statement's to say ([`VmError::NoReference`]), unless the host admits an
         // explicit null receiver (`0`) for that global command (for example player-source
         // commands [observed: w4g_06_player_cmds_explicit_receiver]).
         // Exception: JIP LN ProjectUITile logs the null-ref diagnostic, returns 0.0,
@@ -4583,6 +4607,7 @@ impl Vm<'_, '_> {
             if lname == "projectuitile" {
                 return Ok(Some(XVal::Num(0.0)));
             }
+            self.null_call = Some(std::ptr::from_ref(c) as usize);
             return Err(VmError::NoReference(lname.to_string()));
         }
         let mut args = Vec::with_capacity(c.args.len());

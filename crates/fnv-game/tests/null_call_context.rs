@@ -181,6 +181,16 @@ fn number(g: &mut Game<'_>, expression: &str) -> f64 {
         v => panic!("{v:?}"),
     }
 }
+/// The lines passed over, by what they failed on.
+fn skipped(g: &Game<'_>) -> Vec<String> {
+    g.events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Skipped { what, .. } => Some(what.clone()),
+            _ => None,
+        })
+        .collect()
+}
 fn errors(g: &Game<'_>) -> Vec<String> {
     g.events
         .iter()
@@ -223,15 +233,15 @@ fn captured(f: impl FnOnce(&Arc<Mutex<Vec<Record>>>)) {
 }
 
 #[test]
-fn actual_quest_zero_receivers_are_distinguished_and_fatal_behavior_is_unchanged() {
+fn actual_quest_zero_receivers_are_distinguished_and_the_script_goes_on() {
     captured(|rows| {
         let f = fixture();
         let mut g = game(&f);
         query(&mut g, "StartQuest OwnedQuest").unwrap();
         g.tick();
         assert_eq!(number(&mut g, "OwnedQuest.before"), 1.0);
-        assert_eq!(number(&mut g, "OwnedQuest.after"), 0.0);
-        assert_eq!(errors(&g), ["movetocell called on no reference"]);
+        assert_eq!(number(&mut g, "OwnedQuest.after"), 1.0);
+        assert_eq!(skipped(&g), ["movetocell called on no reference"]);
         let first = rows.lock().unwrap().clone();
         assert_eq!(first.len(), 1, "owned quest receiver diagnostic context missing");
         assert_eq!(first[0]["command"], "movetocell");
@@ -244,10 +254,11 @@ fn actual_quest_zero_receivers_are_distinguished_and_fatal_behavior_is_unchanged
         query(&mut g, "set OwnedQuest.branch to 1").unwrap();
         g.tick();
         assert_eq!(number(&mut g, "OwnedQuest.before"), 2.0);
-        assert_eq!(number(&mut g, "OwnedQuest.after"), 0.0);
-        // Frame events accumulate; each failing run still emits exactly one original error.
+        assert_eq!(number(&mut g, "OwnedQuest.after"), 2.0);
+        // Frame events accumulate; each failing line is told once a run.
+        assert!(errors(&g).is_empty());
         assert_eq!(
-            errors(&g),
+            skipped(&g),
             [
                 "movetocell called on no reference",
                 "movetocell called on no reference"
@@ -299,12 +310,12 @@ fn actual_computed_receiver_runs_once_and_host_rejected_base_keeps_its_original_
     captured(|rows| {
         let f = fixture();
         let mut g = game(&f);
-        let error = query(
+        query(
             &mut g,
             "(Call OwnedReceiverGetter).MoveToCell OwnedRoom 1 2 3",
         )
-        .unwrap_err();
-        assert_eq!(error, "movetocell called on no reference");
+        .unwrap();
+        assert_eq!(skipped(&g), ["movetocell called on no reference"]);
         assert_eq!(
             number(&mut g, "OwnedReads"),
             1.0,
@@ -320,4 +331,21 @@ fn actual_computed_receiver_runs_once_and_host_rejected_base_keeps_its_original_
         assert_eq!(all[1]["command"], "clamptoground");
         assert_eq!(all[1]["receiver_form"], "Some(2048)");
     });
+}
+
+/// A line that calls on nothing fails alone, as in the original [observed:
+/// w6d5_21_null_ref_vanilla_commands, w6d5_22_null_ref_nvse_jip_and_out_calls,
+/// w4g_05_isactordetected_and_setclass_invalid]; as another call's argument it leaves that
+/// call without its value and stops the script [observed: nvse-inv foreach.read.after].
+#[test]
+fn a_line_called_on_nothing_is_passed_over_and_the_script_goes_on() {
+    let f = fixture();
+    let mut g = game(&f);
+    let mut run = |body: &str| query(&mut g, &format!("ref nothing\nfloat n\nlet n := 7\n{body}\nSetFunctionValue n"));
+    assert_eq!(run("nothing.ClampToGround\nlet n := 8").unwrap(), XVal::Num(8.0), "a call line");
+    assert_eq!(run("let n := nothing.GetDroppedRefs").unwrap(), XVal::Num(7.0), "a let keeps the old value");
+    assert_eq!(run("if eval nothing.ClampToGround\nlet n := 1\nelse\nlet n := 2\nendif").unwrap(), XVal::Num(2.0), "a condition is false");
+    assert_eq!(run("SetFunctionValue (nothing.ClampToGround)").unwrap_err(), "clamptoground called on no reference");
+    // The refused call of an earlier line is not this line's.
+    assert_eq!(run("nothing.ClampToGround\nSetFunctionValue (nothing.ClampToGround)").unwrap_err(), "clamptoground called on no reference");
 }

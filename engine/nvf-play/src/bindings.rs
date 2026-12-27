@@ -34,7 +34,7 @@
 //! the player sets is handled as any other binding (a swap with the control that had it)
 //! [design, #3000: the maintainer's decision on #3002].
 //!
-//! **Vanity Camera** (NVForever's own, Gameplay › Camera › Vanity camera on a key;
+//! **Vanity Camera** (NVForever's own, Camera › Third Person › Vanity camera on a key;
 //! `crate::vanity`) acts on a double tap of its key, Z by default: the game's Grab key, which
 //! it shares [design, #6536: the owner's choice of key]. Its key is Grab's until the player
 //! binds it elsewhere: rebinding Grab takes it along while they share one; binding it
@@ -122,7 +122,7 @@ pub enum Control {
     GlancePagePrev,
     GlancePageNext,
     /// Start or end the vanity camera on a double tap of its key (NVForever's own; acts only
-    /// with Gameplay › Camera › Vanity camera on a key on, `crate::vanity`; [`KeyTaps`]).
+    /// with Camera › Third Person › Vanity camera on a key on, `crate::vanity`; [`KeyTaps`]).
     VanityCamera,
     // The Tweaks tab's keys (`crate::tweaks`, docs/design/tweaks.md): none bound unless
     // the player binds them.

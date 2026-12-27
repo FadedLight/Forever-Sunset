@@ -43,7 +43,7 @@ pub fn keys() -> Vec<BlitPipelineKey> {
     FORMATS
         .iter()
         .flat_map(|&target_format| {
-            [None, Some(BlendState::ALPHA_BLENDING)].map(|blend_state| BlitPipelineKey { hdr: false, hdr_gamma22: false, target_format, blend_state, samples: 1, source_space: None })
+            [None, Some(BlendState::ALPHA_BLENDING)].map(|blend_state| BlitPipelineKey { hdr: false, hdr_gamma22: false, hdr10: false, target_format, blend_state, samples: 1, source_space: None })
         })
         .collect()
 }

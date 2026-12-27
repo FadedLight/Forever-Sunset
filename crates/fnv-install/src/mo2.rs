@@ -175,6 +175,56 @@ fn pick_instance(app: &std::path::Path, current: &str, global: Option<&std::path
     app.join("ModOrganizer.ini").is_file().then(|| app.to_path_buf())
 }
 
+/// The folder of global instances, `%LOCALAPPDATA%\ModOrganizer` (module notes).
+pub fn global_instances_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|d| d.data_local_dir().join("ModOrganizer"))
+}
+
+/// The instance folder (the one holding `ModOrganizer.ini`) for a folder a player picked,
+/// or `None` when none fits. Players pick what they see in Explorer, which is often not
+/// the instance's own folder [observed: a tester's TTW list, 2026-11-27: the picked folder
+/// beside `ModOrganizer.exe` held `mods`/`profiles`/`overwrite` but no INI]. Tried in turn:
+/// - the folder itself;
+/// - a global instance in `global` whose `base_directory` is the folder: MO2's "new
+///   instance" dialog puts the mods wherever the player chose and the INI in
+///   `%LOCALAPPDATA%\ModOrganizer\<name>` [documented: MO2 `PathSettings`, `base_directory`];
+/// - the folder's parent (a `mods` or `profiles` folder picked);
+/// - its only child that holds an INI (MO2's install folder picked, one portable instance in it).
+pub fn resolve_instance(picked: &Path, global: Option<&Path>) -> Option<PathBuf> {
+    let has_ini = |d: &Path| d.join(INI_FILE).is_file();
+    if has_ini(picked) {
+        return Some(picked.to_path_buf());
+    }
+    let picked_abs = std::path::absolute(picked).unwrap_or_else(|_| picked.to_path_buf());
+    let same = |a: &Path, b: &Path| {
+        // Windows paths ignore case, and MO2 writes `/` as often as `\`.
+        let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        norm(a) == norm(b)
+    };
+    if let Some(rd) = global.and_then(|g| std::fs::read_dir(g).ok()) {
+        for e in rd.flatten() {
+            let dir = e.path();
+            let Some(ini) = read_ini(&dir) else { continue };
+            let Some(base) = ini_value(&ini, "Settings", "base_directory") else { continue };
+            if same(Path::new(&base), &picked_abs) {
+                return Some(dir);
+            }
+        }
+    }
+    if let Some(parent) = picked_abs.parent().filter(|p| has_ini(p)) {
+        return Some(parent.to_path_buf());
+    }
+    let mut children = std::fs::read_dir(picked).ok()?.flatten().map(|e| e.path()).filter(|p| has_ini(p));
+    let only = children.next()?;
+    children.next().is_none().then_some(only)
+}
+
+/// `ModOrganizer.ini` of `instance` as text; bytes that are not UTF-8 (an INI saved in the
+/// system's code page) are replaced instead of failing the read.
+pub fn read_ini(instance: &Path) -> Option<String> {
+    std::fs::read(instance.join(INI_FILE)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 /// The value of `key` under `[section]` of an MO2 `ModOrganizer.ini`: `@ByteArray(...)`
 /// unwrapped and `\\` read as `\` (Qt's escaping), or a plain value as it is. `None` when
 /// absent or empty. Qt's escapes are read ([`qt_unescape`]).
@@ -240,7 +290,7 @@ impl Layout {
     /// The layout of the instance in `instance`, whose `ModOrganizer.ini` reads `ini`.
     pub fn from_ini(instance: &Path, ini: &str) -> Option<Layout> {
         let base = Self::base_layout_from_ini_profile(instance, ini);
-        if let Some(profile) = base.selected_profile {
+        if let Some(profile) = base.selected_profile.filter(|p| is_safe_leaf(p)) {
             let path = base.profiles_dir.join(profile);
             Some(Layout { mods: base.mods, overwrite: base.overwrite, profile: path })
         } else {
@@ -328,6 +378,9 @@ impl Layout {
         }
 
         if let Some(profile) = profile {
+            if !is_safe_leaf(profile) {
+                return Err(InstallError::Config(format!("{}: invalid profile name {profile:?}", base.profiles_dir.display())));
+            }
             let path = base.profiles_dir.join(profile);
             if path.is_dir() {
                 return Ok(Layout{mods: base.mods, overwrite: base.overwrite, profile: path})
@@ -336,7 +389,7 @@ impl Layout {
             }
         }
 
-        if let Some(profile) = base.selected_profile {
+        if let Some(profile) = base.selected_profile.filter(|p| is_safe_leaf(p)) {
             let path = base.profiles_dir.join(profile);
             if path.is_dir() {
                 return Ok(Layout{mods: base.mods, overwrite: base.overwrite, profile: path})
@@ -582,12 +635,26 @@ pub struct SaveTarget {
     pub exists: bool,
 }
 
+/// Whether a profile, mod-folder, or plugin entry from an MO2 list is a single plain
+/// path leaf (no separators, traversal, drive/stream colons, or control characters) [design].
+fn is_safe_leaf(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." {
+        return false;
+    }
+    if name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!((comps.next(), comps.next()), (Some(std::path::Component::Normal(_)), None))
+}
+
 /// The enabled mods of a profile's `modlist.txt`, highest priority first: lines `+Name`
 /// are on, `-Name` off, `*Name` the game's own files MO2 does not manage; the file lists
 /// the highest priority at the top [documented: MO2 `Profile::writeModlistNow` writes
 /// the list in reverse priority; observed: the owner's profile, separators and all].
+/// Entries that are not plain single-folder names are skipped [design].
 pub fn enabled_mods(modlist: &str) -> Vec<String> {
-    modlist.lines().filter_map(|l| l.trim_end().strip_prefix('+')).filter(|n| !n.is_empty()).map(str::to_string).collect()
+    modlist.lines().filter_map(|l| l.trim_end().strip_prefix('+')).filter(|n| is_safe_leaf(n)).map(str::to_string).collect()
 }
 
 /// The file `name` directly in `dir`, matched without case (Windows paths are not
@@ -750,6 +817,10 @@ pub fn profile_plugins(profile: &Path, data: &Path) -> Result<ProfilePlugins, In
     roots.push(data.to_path_buf());
     let mut out = ProfilePlugins::default();
     for name in names {
+        if !is_safe_leaf(&name) {
+            out.missing.push(name);
+            continue;
+        }
         match roots.iter().map(|r| r.join(&name)).find(|p| p.is_file()) {
             Some(p) => out.found.push(p),
             None => out.missing.push(name),
@@ -767,8 +838,9 @@ pub struct ProfilePlugins {
 }
 
 /// The active mods of a `modlist.txt`, highest priority first ([`profile_plugins`]).
+/// Entries that are not plain single-folder names are skipped [design].
 fn modlist_active(text: &str) -> Vec<String> {
-    text.lines().filter_map(|l| l.trim_end().strip_prefix('+')).filter(|n| !n.is_empty()).map(str::to_string).collect()
+    text.lines().filter_map(|l| l.trim_end().strip_prefix('+')).filter(|n| is_safe_leaf(n)).map(str::to_string).collect()
 }
 
 #[cfg(test)]
@@ -1088,6 +1160,38 @@ mod tests {
         std::fs::remove_dir_all(&t).ok();
     }
 
+    #[test]
+    fn picked_folder_resolves_to_its_instance() {
+        let t = std::env::temp_dir().join(format!("nvf-mo2-resolve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (global, base) = (t.join("global"), t.join("MO2 2.5.2 (Ultima)").join("INSTANCIA TTW"));
+        for d in ["mods", "profiles", "overwrite"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        // Nothing names the base folder yet.
+        assert_eq!(resolve_instance(&base, Some(&global)), None);
+        // A global instance whose base_directory is the picked folder, written MO2's way
+        // (forward slashes, other case, non-UTF-8 byte elsewhere in the file).
+        let inst = global.join("TTW");
+        std::fs::create_dir_all(&inst).unwrap();
+        let mut ini = format!("[General]\r\ngameName=New Vegas\r\n[Settings]\r\nbase_directory={}\r\n", base.to_string_lossy().replace('\\', "/").to_uppercase())
+            .into_bytes();
+        ini.extend_from_slice(b"note=caf\xe9\r\n");
+        std::fs::write(inst.join(INI_FILE), &ini).unwrap();
+        assert_eq!(resolve_instance(&base, Some(&global)), Some(inst.clone()));
+        // Backslashes as Qt writes them in a plain value: doubled.
+        let escaped = base.display().to_string().replace('\\', "\\\\");
+        std::fs::write(inst.join(INI_FILE), format!("[Settings]\r\nbase_directory={escaped}\r\n")).unwrap();
+        assert_eq!(resolve_instance(&base, Some(&global)), Some(inst.clone()));
+        assert!(read_ini(&inst).is_some());
+        // A profiles folder picked: its parent holds the INI.
+        std::fs::write(base.join(INI_FILE), "").unwrap();
+        assert_eq!(resolve_instance(&base.join("profiles"), None), Some(base.clone()));
+        // MO2's install folder picked, one instance inside it.
+        assert_eq!(resolve_instance(base.parent().unwrap(), None), Some(base.clone()));
+        std::fs::remove_dir_all(&t).ok();
+    }
+
     /// An instance with `ModOrganizer.ini`, a profile and mod folders (#1526).
     fn fixture(tag: &str, ini: &str) -> (PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("nvf-mo2-roots-{}-{tag}", std::process::id()));
@@ -1231,6 +1335,61 @@ mod tests {
         std::fs::write(l.profile.join("settings.ini"), "[General]\r\nLocalSettings=false\r\n").unwrap();
         assert_eq!(l.ini_texts().into_iter().map(|(p, _)| p).collect::<Vec<_>>(), vec![l.profile.join("initweaks.ini")]);
         assert_eq!(l.ini_setting("General", "uGridsToLoad"), None);
+        std::fs::remove_dir_all(&t).ok();
+    }
+
+    #[test]
+    fn mo2_lists_reject_path_traversal_and_absolute_entries() {
+        let t = std::env::temp_dir().join(format!("nvf-mo2-leaf-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let inst = t.join("instance");
+        let outside_dir = t.join("outside_mod");
+        let outside_profile = t.join("outside_profile");
+        let data = t.join("Data");
+        std::fs::create_dir_all(inst.join("mods/Good Mod")).unwrap();
+        std::fs::create_dir_all(inst.join("overwrite")).unwrap();
+        std::fs::create_dir_all(inst.join("profiles/Default")).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::create_dir_all(&outside_profile).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(outside_dir.join("Outside.esp"), b"TES4").unwrap();
+        std::fs::write(inst.join("mods/Good Mod/Good.esp"), b"TES4").unwrap();
+
+        let outside_abs = outside_dir.to_string_lossy().into_owned();
+        let modlist = format!(
+            "+[LATE] Mod (v1.2)\r\n+../outside_mod\r\n+..\\outside_mod\r\n+{outside_abs}\r\n+a/b\r\n+C:drive\r\n+.\r\n+..\r\n+Good Mod\r\n"
+        );
+        assert_eq!(enabled_mods(&modlist), vec!["[LATE] Mod (v1.2)", "Good Mod"]);
+        assert_eq!(modlist_active(&modlist), vec!["[LATE] Mod (v1.2)", "Good Mod"]);
+
+        // Layout::from_ini and Layout::open reject traversal / absolute selected_profile and --profile.
+        let bad_ini = "[General]\r\nselected_profile=../../outside_profile\r\n";
+        assert!(Layout::from_ini(&inst, bad_ini).is_none());
+        let abs_ini = format!("[General]\r\nselected_profile={}\r\n", outside_profile.display());
+        assert!(Layout::from_ini(&inst, &abs_ini).is_none());
+        assert!(Layout::open(&inst, Some("../../outside_profile")).is_err());
+        assert!(Layout::open(&inst, Some(&outside_profile.to_string_lossy())).is_err());
+
+        // Layout::mod_roots and save_target never escape mods/.
+        std::fs::write(inst.join("ModOrganizer.ini"), "[General]\r\nselected_profile=Default\r\n").unwrap();
+        std::fs::write(inst.join("profiles/Default/modlist.txt"), &modlist).unwrap();
+        let layout = Layout::open(&inst, None).unwrap();
+        assert_eq!(layout.mod_roots(), vec![inst.join("mods/Good Mod"), inst.join("overwrite")]);
+        let target = layout.save_target("Outside.esp");
+        assert!(!target.exists);
+        assert_eq!(target.path, inst.join("overwrite/Outside.esp"));
+
+        // profile_plugins rejects traversal/absolute entries in plugins.txt and modlist.txt.
+        let outside_esp = outside_dir.join("Outside.esp");
+        let plugins_txt = format!(
+            "{HEADER}\r\nGood.esp\r\n../../outside_mod/Outside.esp\r\n{}\r\n",
+            outside_esp.display()
+        );
+        std::fs::write(inst.join("profiles/Default/plugins.txt"), plugins_txt).unwrap();
+        let resolved = profile_plugins(&inst.join("profiles/Default"), &data).unwrap();
+        assert_eq!(resolved.found, vec![inst.join("mods/Good Mod/Good.esp")]);
+        assert_eq!(resolved.missing.len(), 2);
+
         std::fs::remove_dir_all(&t).ok();
     }
 }

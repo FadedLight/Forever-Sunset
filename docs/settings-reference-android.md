@@ -71,7 +71,7 @@ deferred reload input and stale held Jump state.
 These are the integrated source contracts and authored control boundaries;
 current-head compiler/runtime and real Bluetooth-controller acceptance are pending.
 
-## Display › Interface
+## Interface › Menus and HUD
 
 - Compatibility row: the main list and its saved names remain registered; the wider `hud-scale-v2` row represents it in the combined settings page.
 

@@ -483,7 +483,11 @@ fn source_only_udf_with_cleared_enabled_flag_compiles_and_runs_via_call_and_even
     assert!(f.data.scripts.contains_key(&FormId(SCPT_SOURCE_ONLY_EVENT_UDF)));
     assert!(!f.data.script(FormId(SCPT_SOURCE_ONLY_UDF)).unwrap().unit.has_scda);
     assert!(f.data.source_units.iter().all(|u| u.error.is_none()), "{:?}", f.data.source_units);
-    assert_eq!(f.data.source_units.len(), 3, "exact source-only UDFs picked: {:?}", f.data.source_units);
+    // The three source-only UDFs, and the mixed script: its bytes hold the extender's
+    // SetFunctionValue and it has a source, so this fork runs it from that source
+    // (`source_compile::uses_extended`).
+    let picked: Vec<&str> = f.data.source_units.iter().map(|u| u.key.rsplit(' ').next().unwrap()).collect();
+    assert_eq!(picked, ["0x00000852", "0x00000853", "0x00000854", "0x00000856"], "{:?}", f.data.source_units);
 
     let mut g = game(&f);
     assert_eq!(query(&mut g, "SetFunctionValue (Call SourceOnlyUdfZeroFlags 32)"), XVal::Num(42.0));

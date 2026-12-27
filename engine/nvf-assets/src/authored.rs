@@ -1641,6 +1641,55 @@ pub fn physical_pbr() -> bool {
     *PHYSICAL_PBR.get_or_init(|| false)
 }
 
+/// The run's Ground detail state (the settings row `ground-detail`; terrain_macro.rs), fixed at
+/// the start as [`PHYSICAL_PBR`] is.
+static GROUND_DETAIL: OnceLock<bool> = OnceLock::new();
+
+/// Fix the run's Ground detail state before the first landscape pipeline.
+pub fn set_ground_detail(on: bool) {
+    if GROUND_DETAIL.set(on).is_err() && ground_detail() != on {
+        warn!("ground detail: already {} for this run; the setting takes effect at the next start", if ground_detail() { "on" } else { "off" });
+    }
+}
+
+/// Whether this run draws the landscape's own noise (terrain_macro.wesl): broad patches and
+/// cliff bands without Physical lighting too, and sand grain near the camera.
+pub fn ground_detail() -> bool {
+    *GROUND_DETAIL.get_or_init(|| false)
+}
+
+/// The run's Metal and rust state (the settings row), fixed at the start as [`PHYSICAL_PBR`] is.
+static METAL_RUST: OnceLock<bool> = OnceLock::new();
+
+/// Fix the run's Metal and rust state before the first NIF pipeline.
+pub fn set_metal_rust(on: bool) {
+    if METAL_RUST.set(on).is_err() && metal_rust() != on {
+        warn!("metal and rust: already {} for this run; the setting takes effect at the next start", if metal_rust() { "on" } else { "off" });
+    }
+}
+
+/// Whether bare metal shines and rust stays dull on the game's own textures (nif_material.wesl
+/// `NVF_METAL_RUST`).
+pub fn metal_rust() -> bool {
+    *METAL_RUST.get_or_init(|| false)
+}
+
+/// The run's Rim light state (the settings row), fixed at the start as [`PHYSICAL_PBR`] is.
+static RIM_LIGHT: OnceLock<bool> = OnceLock::new();
+
+/// Fix the run's Rim light state before the first NIF pipeline.
+pub fn set_rim_light(on: bool) {
+    if RIM_LIGHT.set(on).is_err() && rim_light() != on {
+        warn!("rim light: already {} for this run; the setting takes effect at the next start", if rim_light() { "on" } else { "off" });
+    }
+}
+
+/// Whether the edges of people and rounded things catch light (nif_material.wesl
+/// `NVF_RIM_LIGHT`).
+pub fn rim_light() -> bool {
+    *RIM_LIGHT.get_or_init(|| false)
+}
+
 /// The run's Subsurface scattering state (the settings row `subsurface-scattering`;
 /// docs/design/graphics-enhanced.md §3.26), fixed at the start as [`PHYSICAL_PBR`] is. It
 /// needs Physical PBR: [`sss_enabled`] is off without it.

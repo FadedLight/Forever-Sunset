@@ -1,6 +1,6 @@
 # SGSR 2 upscaling
 
-Choose **Settings > Display > Upscaling and Anti-Aliasing > Upscaler > SGSR 2**, or pass
+Choose **Settings > Graphics > NVIDIA, Upscaling and DirectX 12 > Upscaler > SGSR 2**, or pass
 `--upscaler sgsr2 --upscaler-quality quality`. Off is the default. Native AA,
 Quality, Balanced, Performance and Ultra Performance use 1×, 1.5×, 1.7×, 2× and
 3× scaling per axis. Changes apply live. The built-in sharpening switch uses

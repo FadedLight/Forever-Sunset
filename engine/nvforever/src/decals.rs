@@ -77,7 +77,7 @@ pub const DECAL_LAYER: usize = 12;
 /// (`iMaxDecalsPerFrame` = 10), countdown once a decal begins fading (`fDecalLifetime` = 10 s),
 /// and fade-out duration ([design] 1 s).
 pub const MAX_DECALS: usize = 100;
-/// Choices offered by the Graphics › Detail and Distance `decal-limit` row ([design, #3776]:
+/// Choices offered by the Graphics › Ground and Sand `decal-limit` row ([design, #3776]:
 /// <= 7 choices so it stays a dropdown list under settings-page.md §0 rule 5).
 pub const DECAL_LIMIT_CHOICES: [usize; 4] = [100, 200, 300, 500];
 /// Minimum burst headroom above [`DecalConfig::world_limit`] for decals currently counting
@@ -222,7 +222,7 @@ fn take_decal_limit(w: &mut World, text: &str) -> bool {
     true
 }
 
-/// Registers the `decal-limit` row (Graphics › Detail and Distance; `nvf-settings-layout`
+/// Registers the `decal-limit` row (Graphics › Ground and Sand; `nvf-settings-layout`
 /// places it) [design, #3776].
 pub fn add_row(app: &mut App, group: &'static str) {
     app.init_resource::<DecalConfig>();
@@ -890,7 +890,7 @@ mod tests {
         let before = world.resource::<Decals>().placed;
         let mut hits = world.resource_mut::<Messages<ImpactFx>>();
         hits.clear();
-        hits.write(ImpactFx { impact, shooter: FormId(0), point: [5.0, 6.0, 7.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: splatter, no_decal: false, splatter, shot: None });
+        hits.write(ImpactFx { impact, shooter: FormId(0), point: [5.0, 6.0, 7.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: splatter, no_decal: false, splatter, shot: None, stump: None });
         world.run_system_once(place).unwrap();
         assert_eq!(world.resource::<Decals>().placed, before + 1, "actual impact producer must create the recipient");
         let entity = world.resource::<Decals>().live.back().unwrap().entity;
@@ -1089,11 +1089,11 @@ mod tests {
     }
 
     fn hit_world(x: f32) -> ImpactFx {
-        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [x, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None }
+        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [x, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None, stump: None }
     }
 
     fn hit_actor(actor: u32) -> ImpactFx {
-        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(actor), no_spray: false, no_decal: false, splatter: false, shot: None }
+        ImpactFx { impact: FormId(0x202), shooter: FormId(0), point: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(actor), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None }
     }
 
     /// #3776: A world decal under the limit stays indefinitely (well past `DECAL_LIFETIME`),

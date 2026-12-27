@@ -225,6 +225,8 @@ pub enum RowId {
     Heading(Placement),
     /// The Tweaks tab's Category row: which group the tab shows.
     Group,
+    /// A line of the first page that leads to another page: its index in [`START_PAGES`].
+    Page(usize),
 }
 
 /// What the UI sounds take for a Controls row: past any setting's index.
@@ -244,6 +246,7 @@ impl RowId {
             RowId::Heading(p) => format!("[{}]", p.path()),
         RowId::Package(i) => format!("package {i}"),
             RowId::Group => "category".into(),
+            RowId::Page(i) => START_PAGES.get(i).map_or_else(|| format!("page {i}"), |p| format!("page:{}", p.name)),
         }
     }
 
@@ -255,6 +258,7 @@ impl RowId {
             RowId::Heading(p) => HEADING_SOUND_BASE + 1 + p.path().bytes().fold(0usize, |h, b| (h.wrapping_mul(31).wrapping_add(usize::from(b))) % 1_000_000),
         RowId::Package(i) => 30_000 + i,
             RowId::Group => HEADING_SOUND_BASE,
+            RowId::Page(i) => 40_000 + i,
         }
     }
 }
@@ -296,6 +300,9 @@ impl ViewEntry {
 /// points 5 and 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsScope {
+    /// The first page: the options used most and a line to each page ([`START_ROWS`],
+    /// [`START_PAGES`]).
+    Start,
     Tab(&'static str),
     Search,
     Changed,
@@ -311,11 +318,92 @@ impl SettingsScope {
     /// Its name in English (the log's; the page translates it).
     pub fn name(self) -> &'static str {
         match self {
+            SettingsScope::Start => START,
             SettingsScope::Tab(t) => t,
             SettingsScope::Search => SEARCH,
             SettingsScope::Changed => CHANGED,
         }
     }
+}
+
+/// The first page's name on the rail, and its two parts.
+pub const START: &str = "Overview";
+const START_USED: Placement = Placement { tab: START, subgroup: None, heading: Some("Used Most") };
+const START_ALL: Placement = Placement { tab: START, subgroup: None, heading: Some("All Options") };
+
+/// The rows of the first page's Used Most, in order [design: Light 2026-12-27, options easier
+/// to find]: a setting's key, or a Controls row as the shared table names it. The same rows
+/// as on their own pages, so nothing is kept twice; one a run does not register is left out.
+/// To change the page, change this list and [`START_PAGES`].
+pub const START_ROWS: &[&str] = &["quality", "upscaler", "upscaler-quality", "frame-cap", "hdr-output", "field-of-view", "volume-master", "controls:sensitivity", "difficulty", "general-subtitles"];
+
+/// A line of the first page's All Options: what it is called, what is behind it, and the
+/// page and category it opens.
+pub struct StartPage {
+    pub name: &'static str,
+    pub note: &'static str,
+    pub tab: &'static str,
+    pub heading: Option<&'static str>,
+}
+
+const fn page(name: &'static str, note: &'static str, tab: &'static str, heading: Option<&'static str>) -> StartPage {
+    StartPage { name, note, tab, heading }
+}
+
+/// Where the first page leads, in order.
+pub const START_PAGES: &[StartPage] = &[
+    page("Screen", "Resolution, window, frame rate, sharpness and colours of the picture.", "Display", None),
+    page("NVIDIA and DirectX 12", "DLSS, FSR, HDR, frame generation, Reflex and ray tracing.", "Graphics", Some("NVIDIA, Upscaling and DirectX 12")),
+    page("Light and Shadows", "Sun and lamp shadows, glow, bloom, sky and fog.", "Graphics", Some("Shadows")),
+    page("World Detail", "Ground, sand, metal, water, view distance and textures.", "Graphics", Some("Ground and Sand")),
+    page("Camera", "Third person, shoulder and aiming views, your body in first person.", "Camera", None),
+    page("Gameplay", "Difficulty, Hardcore, rules, V.A.T.S., dialogue and saving.", "Gameplay", None),
+    page("HUD and Menus", "Language, subtitles, sizes, crosshair, colours and the frame rate counter.", "Interface", None),
+    page("Sound", "Volumes, music, voices and echo.", "Audio", None),
+    page("Controls", "Keys, buttons, look speed and aim assist.", CONTROLS_TAB, None),
+    page("New Features", "What NVForever adds: movement, quick loot, seamless doors and more.", "NVF Features", None),
+    page("Tweaks", "Small changes to the game, by topic.", TWEAKS_TAB, None),
+];
+
+impl StartPage {
+    /// The category's heading it opens on; none for a whole page.
+    pub fn target(&self) -> Option<Placement> {
+        self.heading.map(|h| Placement { tab: self.tab, subgroup: None, heading: Some(h) })
+    }
+}
+
+/// The first page's lines: each part as `folding` has it, the rows a run has and shows, the
+/// pages the layout holds.
+fn start_entries(layout: &ResolvedLayout, list: &[Setting], vis: &Visibility, folding: &Folding) -> Vec<ViewEntry> {
+    let mut out = Vec::new();
+    for (place, ids) in [(START_USED, start_rows(list, vis)), (START_ALL, start_pages(layout))] {
+        if ids.is_empty() {
+            continue;
+        }
+        out.push(ViewEntry::Heading(place));
+        if folding.is_open(&place) {
+            out.extend(ids.into_iter().map(ViewEntry::Row));
+            out.push(ViewEntry::Gap);
+        }
+    }
+    if out.last() == Some(&ViewEntry::Gap) {
+        out.pop();
+    }
+    out
+}
+
+fn start_rows(list: &[Setting], vis: &Visibility) -> Vec<RowId> {
+    START_ROWS
+        .iter()
+        .filter_map(|key| match key.strip_prefix(nvf_settings_layout::CONTROL_PREFIX) {
+            Some(name) => ControlRow::of_table(name, vis.device).map(RowId::Control),
+            None => list.iter().position(|s| s.key == *key).filter(|i| vis.shows(*i, &list[*i])).map(RowId::Setting),
+        })
+        .collect()
+}
+
+fn start_pages(layout: &ResolvedLayout) -> Vec<RowId> {
+    START_PAGES.iter().enumerate().filter(|(_, p)| layout.tab(p.tab).is_some()).map(|(i, _)| RowId::Page(i)).collect()
 }
 
 /// The search box's name and the rail's first line [design: #1953, #6625].
@@ -328,6 +416,8 @@ pub(crate) const CODE_MODS_TAB: &str = "Code Mods";
 /// line: its box is over the rows on every tab [design: #6625].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailItem {
+    /// The first page ([`SettingsScope::Start`]).
+    Start,
     Changed,
     Tab(&'static str),
     /// The Simple and Advanced views' switch (#7674): first on the rail; true while the
@@ -341,6 +431,7 @@ impl RailItem {
     /// Its name in English (the log's).
     pub fn name(self) -> &'static str {
         match self {
+            RailItem::Start => START,
             RailItem::Changed => CHANGED,
             RailItem::Tab(t) => t,
             RailItem::View(_) => "View",
@@ -353,6 +444,7 @@ impl RailItem {
     /// rows [design: #6625].
     pub fn of(s: SettingsScope) -> Option<RailItem> {
         match s {
+            SettingsScope::Start => Some(RailItem::Start),
             SettingsScope::Tab(t) => Some(RailItem::Tab(t)),
             SettingsScope::Search => None,
             SettingsScope::Changed => Some(RailItem::Changed),
@@ -371,9 +463,9 @@ pub enum SettingsFocus {
     SearchText,
 }
 
-/// The rail's lines: Changed, every tab of `layout`, Defaults, Back.
+/// The rail's lines: the first page, Changed, every tab of `layout`, Defaults, Back.
 pub fn rail(layout: &ResolvedLayout) -> Vec<RailItem> {
-    let mut out = vec![RailItem::Changed];
+    let mut out = vec![RailItem::Start, RailItem::Changed];
     out.extend(layout.tab_names().into_iter().map(RailItem::Tab));
     out.extend([RailItem::Defaults, RailItem::Back]);
     out
@@ -557,6 +649,7 @@ pub fn home_tab(layout: &ResolvedLayout, id: RowId) -> &'static str {
         RowId::Heading(p) => p.tab,
         RowId::Package(_) => CODE_MODS_TAB,
         RowId::Group => TWEAKS_TAB,
+        RowId::Page(_) => START,
     }
 }
 
@@ -576,6 +669,7 @@ pub struct Found {
 pub fn project(layout: &ResolvedLayout, list: &[Setting], scope: SettingsScope, vis: &Visibility, found: &Found, folding: &Folding) -> Vec<ViewEntry> {
     let tab = match scope {
         SettingsScope::Tab(tab) => tab,
+        SettingsScope::Start => return start_entries(layout, list, vis, folding),
         SettingsScope::Search => return listing_folded(layout, &shown_rows(layout, list, &found.search, vis), |p| folding.crumb_open(p)),
         SettingsScope::Changed => return listing_folded(layout, &shown_rows(layout, list, &found.changed, vis), |p| folding.crumb_open(p)),
     };
@@ -603,6 +697,12 @@ pub fn project(layout: &ResolvedLayout, list: &[Setting], scope: SettingsScope, 
 /// How many of the category at `p`'s rows are shown with `vis` (what its heading counts
 /// while it is chosen).
 pub fn category_count(layout: &ResolvedLayout, list: &[Setting], p: &Placement, vis: &Visibility) -> usize {
+    if *p == START_USED {
+        return start_rows(list, vis).len();
+    }
+    if *p == START_ALL {
+        return start_pages(layout).len();
+    }
     layout.shown_count(p, |i| vis.shows_item(list, i))
 }
 
@@ -849,14 +949,14 @@ pub fn normalize(layout: &ResolvedLayout, list: &[Setting], scope: SettingsScope
         RowId::Control(ControlRow::AimPixelVelocity(_)) => Some(RowId::Control(ControlRow::AimPixelVelocity(vis.device))),
         RowId::Control(ControlRow::AimSensitivity(_)) => Some(RowId::Control(ControlRow::AimSensitivity(vis.device))),
         RowId::Control(ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow) => Some(RowId::Control(ControlRow::Device)),
-        RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+        RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => None,
     });
     let listed = |id: &RowId| slot_of(&entries, *id).is_some();
     // A row whose category is closed: its heading.
     let closed = |id: RowId| match id {
         RowId::Setting(i) => layout.placement_of(i).map(RowId::Heading),
         RowId::Control(c) => layout.control_placement(&c.table_name()).map(RowId::Heading),
-        RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+        RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => None,
     };
     let selected = selected
         .filter(listed)
@@ -880,7 +980,7 @@ pub fn shown_as(list: &[Setting], id: RowId, vis: &Visibility) -> Option<RowId> 
         }),
         RowId::Control(ControlRow::Binding(_, d) | ControlRow::Sensitivity(d) | ControlRow::Vertical(d) | ControlRow::AimPixelVelocity(d) | ControlRow::AimSensitivity(d)) if d != vis.device => Some(RowId::Control(ControlRow::Device)),
         RowId::Control(ControlRow::Rumble | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow) if vis.device != InputDevice::Controller => Some(RowId::Control(ControlRow::Device)),
-        RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => Some(id),
+        RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => Some(id),
     }
 }
 
@@ -923,6 +1023,7 @@ pub fn placement(layout: &ResolvedLayout, id: RowId) -> Placement {
         RowId::Heading(p) => p,
         RowId::Package(_) => Placement::tab(CODE_MODS_TAB),
         RowId::Group => Placement::tab(TWEAKS_TAB),
+        RowId::Page(_) => START_ALL,
     }
 }
 
@@ -1023,7 +1124,7 @@ pub fn search(layout: &ResolvedLayout, list: &[Setting], query: &str, control_wo
                 || match id {
                     RowId::Setting(i) => list.get(*i).is_some_and(|s| matches(&setting_haystack(s), &terms)),
                     RowId::Control(c) => matches(&control_words(*c).to_lowercase(), &terms),
-                    RowId::Heading(_) | RowId::Group | RowId::Package(_) => false,
+                    RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => false,
                 }
         })
         .collect()
@@ -1038,7 +1139,7 @@ pub fn changed(layout: &ResolvedLayout, settings: &[usize], control_changed: imp
         .filter(|id| match id {
             RowId::Setting(i) => settings.contains(i),
             RowId::Control(c) => control_changed(*c),
-            RowId::Heading(_) | RowId::Group | RowId::Package(_) => false,
+            RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => false,
         })
         .collect()
 }
@@ -1085,6 +1186,261 @@ impl SettingsLayout {
             self.rows = Some(list.len());
         }
         &self.layout
+    }
+}
+
+// The tiled page [design: Light, 2026-12-05, "make the in-game settings kind of similar to
+// what we did with the launcher"]: the same entries as the list, the settings side by side
+// as tiles under their headings. Headings, crumbs and the Category row keep a line of their
+// own; the list's empty lines are not drawn. A window of the tiled page is measured in the
+// list's row heights ("units"), and its scroll is a line of [`grid_lines`], not an entry.
+
+/// The narrowest a tile may be, and the room between two tiles, in interface units.
+pub const TILE_MIN: f32 = 330.0;
+pub const TILE_GAP: f32 = 8.0;
+/// A line of tiles' height in the list's rows.
+pub const TILE_UNITS: usize = 2;
+/// The most tiles side by side.
+const COLUMNS_MAX: usize = 3;
+
+/// A line of the tiled page: the entries on it, left to right, and its height in units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridLine {
+    pub slots: std::ops::Range<usize>,
+    pub units: usize,
+}
+
+/// How many tiles fit side by side in a list `width` wide (1: the page stays a list).
+pub fn grid_columns(width: f32) -> usize {
+    (((width + TILE_GAP) / (TILE_MIN + TILE_GAP)).floor().max(1.0) as usize).min(COLUMNS_MAX)
+}
+
+/// Whether `e` is drawn as a tile: a setting or a control, not the Category row.
+pub fn is_tile(e: &ViewEntry) -> bool {
+    matches!(e, ViewEntry::Row(id) if !matches!(id, RowId::Group | RowId::Package(_)))
+}
+
+/// `entries` as the tiled page's lines, at most `columns` tiles to a line.
+pub fn grid_lines(entries: &[ViewEntry], columns: usize) -> Vec<GridLine> {
+    let columns = columns.max(1);
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < entries.len() {
+        let mut end = k + 1;
+        if is_tile(&entries[k]) {
+            while end - k < columns && entries.get(end).is_some_and(is_tile) {
+                end += 1;
+            }
+            out.push(GridLine { slots: k..end, units: TILE_UNITS });
+        } else if entries[k] != ViewEntry::Gap {
+            out.push(GridLine { slots: k..end, units: 1 });
+        }
+        k = end;
+    }
+    out
+}
+
+/// Line `l` is a heading or crumb with a line of tiles right after it.
+fn grid_titles(entries: &[ViewEntry], lines: &[GridLine], l: usize) -> bool {
+    let first = |l: usize| lines.get(l).map(|g| &entries[g.slots.start]);
+    first(l).is_some_and(|e| e.titles()) && first(l + 1).is_some_and(is_tile)
+}
+
+/// The lines drawn from line `first` in a window `room` units high: as many as fit (never
+/// none), less a heading whose tiles are in the next window.
+pub fn grid_window(entries: &[ViewEntry], lines: &[GridLine], first: usize, room: usize) -> std::ops::Range<usize> {
+    let first = first.min(lines.len());
+    let mut end = first;
+    let mut units = 0;
+    while end < lines.len() && (end == first || units + lines[end].units <= room) {
+        units += lines[end].units;
+        end += 1;
+    }
+    while end > first + 1 && grid_titles(entries, lines, end - 1) {
+        end -= 1;
+    }
+    first..end
+}
+
+/// The last line a window `room` units high may start on: from it the rest all fit.
+pub fn grid_last_first(lines: &[GridLine], room: usize) -> usize {
+    let mut first = lines.len().saturating_sub(1);
+    let mut units = lines.last().map_or(0, |g| g.units);
+    while first > 0 && units + lines[first - 1].units <= room {
+        first -= 1;
+        units += lines[first].units;
+    }
+    first
+}
+
+/// The line `id` is on, and its place on it.
+pub fn grid_at(entries: &[ViewEntry], lines: &[GridLine], id: RowId) -> Option<(usize, usize)> {
+    let slot = slot_of(entries, id)?;
+    let l = lines.iter().position(|g| g.slots.contains(&slot))?;
+    Some((l, slot - lines[l].slots.start))
+}
+
+/// The window's first line from `first`, as [`window_first`] for the list: a new choice
+/// brings its line into view and the heading over it; a kept one is only kept in view.
+pub fn grid_first(entries: &[ViewEntry], lines: &[GridLine], first: usize, selected: Option<RowId>, followed: Option<RowId>, room: usize) -> usize {
+    let last = grid_last_first(lines, room);
+    let Some((l, _)) = selected.and_then(|id| grid_at(entries, lines, id)) else { return first.min(last) };
+    let mut first = first.min(l);
+    while first < l && !grid_window(entries, lines, first, room).contains(&l) {
+        first += 1;
+    }
+    if selected != followed && l > 0 && grid_titles(entries, lines, l - 1) && grid_window(entries, lines, l - 1, room).contains(&l) {
+        first = first.min(l - 1);
+    }
+    first.min(last)
+}
+
+/// The tile of line `l` in column `column`, or its last.
+fn grid_pick(entries: &[ViewEntry], lines: &[GridLine], l: usize, column: usize) -> Option<RowId> {
+    let g = lines.get(l)?;
+    entries[(g.slots.start + column).min(g.slots.end - 1)].selectable()
+}
+
+/// The column Up and Down keep: the chosen tile's, or `wanted` while that is further right
+/// than the chosen tile's shorter line (or a heading) reaches.
+pub fn grid_column(entries: &[ViewEntry], lines: &[GridLine], selected: Option<RowId>, wanted: usize) -> usize {
+    match selected.and_then(|id| grid_at(entries, lines, id)) {
+        Some((l, at)) if wanted > at && at + 1 == lines[l].slots.len() => wanted,
+        Some((_, at)) => at,
+        None => 0,
+    }
+}
+
+/// The chosen line once the window moved to `first` (the wheel, the scroll bar): itself when
+/// still drawn, else the nearest drawn line, in column `column`.
+pub fn grid_clamp(entries: &[ViewEntry], lines: &[GridLine], first: usize, selected: Option<RowId>, room: usize, column: usize) -> Option<RowId> {
+    let drawn = grid_window(entries, lines, first, room);
+    if drawn.is_empty() {
+        return selected;
+    }
+    match selected.and_then(|id| grid_at(entries, lines, id)) {
+        Some((l, _)) if drawn.contains(&l) => selected,
+        Some((l, _)) if l >= drawn.end => grid_pick(entries, lines, drawn.end - 1, column),
+        _ => grid_pick(entries, lines, drawn.start, column),
+    }
+}
+
+/// Down (`step` 1) or Up (-1) from `selected`: the line below or above, round the ends, in
+/// column `column` (or its last tile).
+pub fn grid_vertical(entries: &[ViewEntry], lines: &[GridLine], selected: Option<RowId>, step: i32, column: usize) -> Option<RowId> {
+    if lines.is_empty() {
+        return None;
+    }
+    let to = match selected.and_then(|id| grid_at(entries, lines, id)) {
+        Some((l, _)) => (l as i32 + step).rem_euclid(lines.len() as i32) as usize,
+        None if step < 0 => lines.len() - 1,
+        None => 0,
+    };
+    grid_pick(entries, lines, to, column)
+}
+
+/// Right (`step` 1) or Left (-1) from `selected` along its line; at an end, itself.
+pub fn grid_horizontal(entries: &[ViewEntry], lines: &[GridLine], selected: RowId, step: i32) -> Option<RowId> {
+    let (l, at) = grid_at(entries, lines, selected)?;
+    let to = (at as i32 + step).clamp(0, lines[l].slots.len() as i32 - 1) as usize;
+    entries[lines[l].slots.start + to].selectable()
+}
+
+/// The entries the drawn lines `drawn` hold (what the pointer may take).
+pub fn grid_entries(lines: &[GridLine], drawn: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    match lines.get(drawn).and_then(|g| Some(g.first()?.slots.start..g.last()?.slots.end)) {
+        Some(r) => r,
+        None => 0..0,
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    /// A Category row, a heading over four settings, and a heading over one.
+    fn page() -> Vec<ViewEntry> {
+        let (p, q) = (Placement::tab(TAB_ORDER[0]), Placement::tab(TAB_ORDER[1]));
+        let s = |i| ViewEntry::Row(RowId::Setting(i));
+        vec![ViewEntry::Row(RowId::Group), ViewEntry::Gap, ViewEntry::Heading(p), s(0), s(1), s(2), s(3), ViewEntry::Gap, ViewEntry::Heading(q), s(4)]
+    }
+
+    fn id(i: usize) -> Option<RowId> {
+        Some(RowId::Setting(i))
+    }
+
+    #[test]
+    fn grid_columns_by_width() {
+        assert_eq!([0.0, 610.0, 674.0, 1050.0, 1300.0].map(grid_columns), [1, 1, 2, 3, 3]);
+    }
+
+    #[test]
+    fn headings_and_the_category_row_take_a_whole_line_and_gaps_none() {
+        let lines = grid_lines(&page(), 3);
+        let shape: Vec<_> = lines.iter().map(|l| (l.slots.start, l.slots.len(), l.units)).collect();
+        assert_eq!(shape, [(0, 1, 1), (2, 1, 1), (3, 3, 2), (6, 1, 2), (8, 1, 1), (9, 1, 2)]);
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column_over_a_short_line_and_a_heading() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        let mut wanted = 0;
+        let mut at = id(2);
+        let mut down = |at: &mut Option<RowId>, step| {
+            wanted = grid_column(&e, &lines, *at, wanted);
+            *at = grid_vertical(&e, &lines, *at, step, wanted);
+        };
+        down(&mut at, 1);
+        assert_eq!(at, id(3), "the short line's only tile");
+        down(&mut at, -1);
+        assert_eq!(at, id(2), "back to the column kept");
+        down(&mut at, 1);
+        down(&mut at, 1);
+        assert!(matches!(at, Some(RowId::Heading(_))));
+        down(&mut at, 1);
+        assert_eq!(at, id(4));
+        down(&mut at, 1);
+        assert_eq!(at, Some(RowId::Group), "round the end");
+    }
+
+    #[test]
+    fn left_and_right_stop_at_the_lines_ends() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(0), 1), id(1));
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(0), -1), id(0));
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(2), 1), id(2));
+        assert_eq!(grid_horizontal(&e, &lines, RowId::Setting(3), 1), id(3));
+    }
+
+    #[test]
+    fn the_window_never_ends_on_a_heading_and_always_draws_a_line() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        assert_eq!(grid_window(&e, &lines, 0, 11), 0..6);
+        assert_eq!(grid_window(&e, &lines, 0, 5), 0..3);
+        assert_eq!(grid_window(&e, &lines, 0, 2), 0..1, "the heading waits for its tiles");
+        assert_eq!(grid_window(&e, &lines, 2, 1), 2..3, "a tile line taller than the window");
+        assert_eq!(grid_entries(&lines, 2..4), 3..7);
+    }
+
+    #[test]
+    fn the_window_follows_the_choice_and_every_line_can_be_reached() {
+        let e = page();
+        let lines = grid_lines(&e, 3);
+        assert_eq!(grid_last_first(&lines, 4), 4);
+        for room in 1..=11 {
+            for l in 0..lines.len() {
+                let sel = e[lines[l].slots.start].selectable();
+                for from in 0..lines.len() {
+                    let first = grid_first(&e, &lines, from, sel, None, room);
+                    assert!(grid_window(&e, &lines, first, room).contains(&l), "room {room} line {l} from {from}");
+                }
+            }
+        }
+        assert_eq!(grid_first(&e, &lines, 0, id(4), None, 4), 4, "with the heading over it");
+        assert_eq!(grid_clamp(&e, &lines, 0, id(4), 5, 1), id(1), "scrolled away: the nearest drawn line");
     }
 }
 
@@ -1170,7 +1526,7 @@ mod tests {
         ("difficulty", "Gameplay"),
         ("hardcore", "Gameplay"),
         ("menu-pause", "Gameplay"),
-        ("weapon-lower", "Gameplay"),
+        ("vats-style", "Gameplay"),
         ("autosave-travel", "Saving"),
         ("autosave-wait", "Saving"),
         ("hud-colour", "Interface"),
@@ -1207,16 +1563,16 @@ mod tests {
         let l = resolve_layout(&list);
         let vis = Visibility::default();
         let g = project(&l, &list, SettingsScope::Tab("Gameplay"), &vis, &NONE, &open());
-        assert_eq!(names(&list, &g), ["[Game]", "difficulty", "hardcore", "", "[Camera]", "weapon-lower", "", "[Dialogue]", "menu-pause", "", "[Saving]", "autosave-travel", "autosave-wait"]);
+        assert_eq!(names(&list, &g), ["[Game]", "difficulty", "hardcore", "", "[V.A.T.S.]", "vats-style", "", "[Dialogue]", "menu-pause", "", "[Saving]", "autosave-travel", "autosave-wait"]);
         // A closed category: its heading alone, no empty line after it.
         let mut f = open();
-        assert!(f.put(&heading(&list, &l, "weapon-lower"), false));
-        assert!(!f.put(&heading(&list, &l, "weapon-lower"), false), "already closed");
+        assert!(f.put(&heading(&list, &l, "vats-style"), false));
+        assert!(!f.put(&heading(&list, &l, "vats-style"), false), "already closed");
         let g = project(&l, &list, SettingsScope::Tab("Gameplay"), &vis, &NONE, &f);
-        assert_eq!(names(&list, &g)[..6], ["[Game]", "difficulty", "hardcore", "", "[Camera]", "[Dialogue]"]);
-        assert_eq!(category_count(&l, &list, &heading(&list, &l, "weapon-lower"), &vis), 1);
+        assert_eq!(names(&list, &g)[..6], ["[Game]", "difficulty", "hardcore", "", "[V.A.T.S.]", "[Dialogue]"]);
+        assert_eq!(category_count(&l, &list, &heading(&list, &l, "vats-style"), &vis), 1);
         // The colour's sliders only for Custom, the HUD's alone.
-        let d = |colours| names(&list, &project(&l, &list, SettingsScope::Tab("Display"), &Visibility { colours, ..Visibility::default() }, &NONE, &open()));
+        let d = |colours| names(&list, &project(&l, &list, SettingsScope::Tab("Interface"), &Visibility { colours, ..Visibility::default() }, &NONE, &open()));
         assert_eq!(d([false, false]), ["[Colours]", "hud-colour"]);
         assert_eq!(d([true, false]), ["[Colours]", "hud-colour", "hud-red", "hud-green", "hud-blue"]);
         // A row its module hides now.
@@ -1268,16 +1624,16 @@ mod tests {
         let l = resolve_layout(&list);
         let g = project(&l, &list, SettingsScope::Tab("Gameplay"), &Visibility::default(), &NONE, &open());
         let k = |n| key(&list, n);
-        let camera = RowId::Heading(heading(&list, &l, "weapon-lower"));
-        assert_eq!(step_selectable(&g, Some(k("hardcore")), 1), Some(camera), "over the empty line onto the heading");
-        assert_eq!(step_selectable(&g, Some(camera), 1), Some(k("weapon-lower")));
-        assert_eq!(step_selectable(&g, Some(camera), -1), Some(k("hardcore")));
+        let vats = RowId::Heading(heading(&list, &l, "vats-style"));
+        assert_eq!(step_selectable(&g, Some(k("hardcore")), 1), Some(vats), "over the empty line onto the heading");
+        assert_eq!(step_selectable(&g, Some(vats), 1), Some(k("vats-style")));
+        assert_eq!(step_selectable(&g, Some(vats), -1), Some(k("hardcore")));
         assert_eq!(step_selectable(&g, Some(k("autosave-wait")), 1), Some(RowId::Heading(heading(&list, &l, "difficulty"))), "round the end");
         assert_eq!(step_selectable(&g, None, 1), Some(RowId::Heading(heading(&list, &l, "difficulty"))));
         assert_eq!(step_selectable(&[], None, 1), None, "an empty tab");
         // Nothing chosen: the first row, not its heading.
         assert_eq!(first_row(&g), Some(k("difficulty")));
-        let closed = [ViewEntry::Heading(heading(&list, &l, "difficulty")), ViewEntry::Heading(heading(&list, &l, "weapon-lower"))];
+        let closed = [ViewEntry::Heading(heading(&list, &l, "difficulty")), ViewEntry::Heading(heading(&list, &l, "vats-style"))];
         assert_eq!(first_row(&closed), Some(RowId::Heading(heading(&list, &l, "difficulty"))), "only closed categories: the first heading");
     }
 
@@ -1288,16 +1644,16 @@ mod tests {
         let g = project(&l, &list, SettingsScope::Tab("Gameplay"), &Visibility::default(), &NONE, &open());
         let k = |n| key(&list, n);
         let to = |e: &[ViewEntry], from: RowId, step| step_heading(e, Some(from), step).map(|(id, p)| (id.name(&list), p.and_then(|p| p.heading)));
-        assert_eq!(to(&g, k("difficulty"), 1), Some(("weapon-lower".into(), Some("Camera"))));
-        assert_eq!(to(&g, k("weapon-lower"), 1), Some(("menu-pause".into(), Some("Dialogue"))));
-        assert_eq!(to(&g, k("menu-pause"), -1), Some(("weapon-lower".into(), Some("Camera"))));
+        assert_eq!(to(&g, k("difficulty"), 1), Some(("vats-style".into(), Some("V.A.T.S."))));
+        assert_eq!(to(&g, k("vats-style"), 1), Some(("menu-pause".into(), Some("Dialogue"))));
+        assert_eq!(to(&g, k("menu-pause"), -1), Some(("vats-style".into(), Some("V.A.T.S."))));
         assert_eq!(to(&g, k("autosave-wait"), 1), Some(("difficulty".into(), Some("Game"))), "round the end");
-        assert_eq!(to(&g, RowId::Heading(heading(&list, &l, "weapon-lower")), 1), Some(("menu-pause".into(), Some("Dialogue"))), "from a heading too");
+        assert_eq!(to(&g, RowId::Heading(heading(&list, &l, "vats-style")), 1), Some(("menu-pause".into(), Some("Dialogue"))), "from a heading too");
         // A closed category: its heading.
         let mut f = open();
-        f.put(&heading(&list, &l, "weapon-lower"), false);
+        f.put(&heading(&list, &l, "vats-style"), false);
         let closed = project(&l, &list, SettingsScope::Tab("Gameplay"), &Visibility::default(), &NONE, &f);
-        assert_eq!(to(&closed, k("difficulty"), 1), Some(("[Gameplay > Camera]".into(), Some("Camera"))));
+        assert_eq!(to(&closed, k("difficulty"), 1), Some(("[Gameplay > V.A.T.S.]".into(), Some("V.A.T.S."))));
         // A tab without headings is one section: its first row; an empty one, nothing.
         let debug = project(&l, &list, SettingsScope::Tab("Debug"), &Visibility::default(), &NONE, &open());
         assert_eq!(step_heading(&debug, Some(k("god-mode")), 1), Some((k("god-mode"), None)));
@@ -1415,9 +1771,9 @@ mod tests {
         let vis = Visibility::default();
         // A test aid chooses a hidden slider on another tab: its colour, on its tab.
         let (scope, sel, _) = normalize(&l, &list, SettingsScope::Tab("Gameplay"), Some(k("hud-red")), &vis, &NONE, &open());
-        assert_eq!((scope, sel), (SettingsScope::Tab("Display"), Some(k("hud-colour"))));
+        assert_eq!((scope, sel), (SettingsScope::Tab("Interface"), Some(k("hud-colour"))));
         // Shown: itself.
-        let (_, sel, _) = normalize(&l, &list, SettingsScope::Tab("Display"), Some(k("hud-red")), &Visibility { colours: [true, false], ..Visibility::default() }, &NONE, &open());
+        let (_, sel, _) = normalize(&l, &list, SettingsScope::Tab("Interface"), Some(k("hud-red")), &Visibility { colours: [true, false], ..Visibility::default() }, &NONE, &open());
         assert_eq!(sel, Some(k("hud-red")));
         // A row its module hides: the row it names.
         let RowId::Setting(hard) = k("hardcore") else { unreachable!() };
@@ -1466,7 +1822,7 @@ mod tests {
         assert_eq!(RowId::Heading(heading(&list, &l, "difficulty")).name(&list), "[Gameplay > Game]");
         assert_eq!(key(&list, "god-mode").name(&list), "god-mode");
         // Changed, the tabs, Defaults and Back: no Search line (#6625).
-        assert_eq!(rail(&l).len(), 1 + TAB_ORDER.len() + 2);
+        assert_eq!(rail(&l).len(), 2 + TAB_ORDER.len() + 2);
         // Every Controls row has its place in the table.
         for c in ControlRow::all() {
             assert!(l.control_placement(&c.table_name()).is_some(), "{} has no place", c.name());
@@ -1523,7 +1879,7 @@ mod tests {
         closed.put(&heading(&list, &l, "menu-pause"), false);
         let e = project(&l, &list, SettingsScope::Search, &vis, &found, &closed);
         let heads: Vec<String> = e.iter().filter_map(|e| if let ViewEntry::Crumb(p) = e { Some(p.path()) } else { None }).collect();
-        assert_eq!(heads, ["Gameplay > Game", "Gameplay > Dialogue", "Display > Colours", "Controls > Input", "Debug"]);
+        assert_eq!(heads, ["Gameplay > Game", "Gameplay > Dialogue", "Interface > Colours", "Controls > Input", "Debug"]);
         assert!(e.iter().all(|e| !matches!(e, ViewEntry::Heading(_))), "crumbs, never a tab's headings");
         // A hidden colour channel is found as its colour, once; a controller's row as the Input Device row.
         // (The tweaks' Hide HUD key (#1892) is found by its words too, its controller button as
@@ -1559,7 +1915,7 @@ mod tests {
         let found = Found { search: Vec::new(), changed: rows };
         let e = project(&l, &list, SettingsScope::Changed, &Visibility::default(), &found, &open());
         assert_eq!(names(&list, &e), ["<Game>", "difficulty", "", "<Colours>", "hud-colour", "", "<Input>", "device", "", "<Debug>", "god-mode"]);
-        assert_eq!(heading_of(&e, k("hud-colour")).map(|p| p.path()).as_deref(), Some("Display > Colours"));
+        assert_eq!(heading_of(&e, k("hud-colour")).map(|p| p.path()).as_deref(), Some("Interface > Colours"));
         // LB/RB go from place to place.
         assert_eq!(step_heading(&e, Some(k("difficulty")), 1).map(|(id, _)| id), Some(k("hud-colour")));
         assert!(project(&l, &list, SettingsScope::Changed, &Visibility::default(), &NONE, &open()).is_empty());

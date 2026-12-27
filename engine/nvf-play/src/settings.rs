@@ -510,6 +510,9 @@ impl Settings {
     /// value is kept intact and is still read/written by the settings file.
     pub fn disabled_status(&self, world: &World, i: usize) -> Option<&'static str> {
         let key = self.0.get(i)?.key;
+        if let Some(why) = crate::settings_layout::coming_later(key) {
+            return Some(why);
+        }
         if let Some(status) = self.2.iter().find(|(k, _)| *k == key).and_then(|(_, f)| f(world)) {
             return Some(status);
         }
@@ -952,6 +955,9 @@ fn take(world: &mut World, i: usize, apply: impl FnOnce(&mut World) -> bool) -> 
     let (Some(s), Some(c)) = (settings.list().get(i).copied(), settings.choices(i)) else { return false };
     let before = (c.save)(world);
     probe(world, s.key, EditPhase::Begin);
+    // The row itself is his once it is kept (`own` below, or `keep`), so a revert finds what was set aside.
+    let mut kept = kept_now(world);
+    kept.retain(|(row, _)| *row != i);
     // Rows `apply` sets on its way (a preset's) write the INI once, below (StoreHold).
     hold_store(world);
     if !apply(world) {
@@ -962,6 +968,7 @@ fn take(world: &mut World, i: usize, apply: impl FnOnce(&mut World) -> bool) -> 
         return false;
     }
     pipeline_change(world, s.key, (c.save)(world) != before);
+    own_changed(world, &kept);
     let name = (c.chosen)(world);
     if c.ask_keep {
         // Chosen again while waiting: the one before the first goes back.
@@ -1334,6 +1341,56 @@ pub struct KeptRows(pub Vec<(usize, String)>);
 fn own(world: &mut World, i: usize) {
     if let Some(mut k) = world.get_resource_mut::<KeptRows>() {
         k.0.retain(|(r, _)| *r != i);
+    }
+}
+
+/// Rows `apply` changes are changed for this run only: the INI keeps what the player chose
+/// ([`KeptRows`]) until he changes them himself. For what the game lowers by itself.
+pub fn for_this_run<R>(world: &mut World, apply: impl FnOnce(&mut World) -> R) -> R {
+    let before = texts_now(world);
+    let r = apply(world);
+    let now = texts_now(world);
+    let mut kept = world.get_resource_or_insert_with(KeptRows::default);
+    for (i, (was, is)) in before.into_iter().zip(now).enumerate() {
+        if was != is && !kept.0.iter().any(|(row, _)| *row == i) {
+            kept.0.push((i, was.1));
+        }
+    }
+    r
+}
+
+/// Put row `key` at `text`, as the INI has it, without writing the INI; false: no such row, or
+/// not one of its states.
+pub fn load_row(world: &mut World, key: &str, text: &str) -> bool {
+    let Some(settings) = world.get_resource::<Settings>() else { return false };
+    let Some(i) = settings.index(key) else { return false };
+    if let Some(c) = settings.choices(i) {
+        return (c.load)(world, text);
+    }
+    let s = settings.list()[i];
+    let value = if s.slider.is_some() { text.trim().parse().ok() } else { parse_switch(text).map(|on| if on { 1.0 } else { 0.0 }) };
+    let Some(v) = value else { return false };
+    s.put(world, v);
+    true
+}
+
+/// The kept rows ([`KeptRows`]) and what each stands at now.
+fn kept_now(world: &World) -> Vec<(usize, String)> {
+    let Some(kept) = world.get_resource::<KeptRows>().filter(|k| !k.0.is_empty()) else { return Vec::new() };
+    let now = texts_now(world);
+    kept.0.iter().filter_map(|(i, _)| Some((*i, now.get(*i)?.1.clone()))).collect()
+}
+
+/// After a change of the player's: the kept rows it changed too (a preset's) are his now.
+fn own_changed(world: &mut World, before: &[(usize, String)]) {
+    if before.is_empty() {
+        return;
+    }
+    let now = kept_now(world);
+    for (i, text) in before {
+        if now.iter().any(|(row, t)| row == i && t != text) {
+            own(world, *i);
+        }
     }
 }
 
@@ -2149,6 +2206,32 @@ reach=0.5
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A stored choice a run set aside is still in the INI after another one was tried and put
+    /// back; once one is kept, that is.
+    #[test]
+    fn trying_a_choice_and_going_back_keeps_the_one_set_aside() {
+        let dir = std::env::temp_dir().join(format!("nvf-settings-aside-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "[Settings]\nsize=1920x1080;kept\n").unwrap();
+        let mut app = App::new();
+        app.insert_resource(Size("800x600".into())).init_resource::<Time<Real>>().insert_resource(SettingsFile(Some(path.clone())));
+        add_choice_list(&mut app, Setting { slider: None, ..setting("size", "Test") }, sizes());
+        app.insert_resource(KeptRows(vec![(0, "1920x1080;kept".into())]));
+        let w = app.world_mut();
+        let ini = || std::fs::read_to_string(&path).unwrap();
+        assert!(pick(w, 0, "1280x800"));
+        assert!(ini().contains("size=1920x1080;kept"), "while it waits: {}", ini());
+        revert(w);
+        assert_eq!(w.resource::<Size>().0, "800x600");
+        assert!(ini().contains("size=1920x1080;kept"), "put back: {}", ini());
+        assert!(pick(w, 0, "1280x800"));
+        keep(w);
+        assert!(ini().contains("size=1280x800;kept"), "kept: {}", ini());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Issue #6632: what the player types into a slider's row, fitted to its range and steps.
     #[test]
     fn a_typed_value_is_held_to_the_sliders_range_and_steps() {
@@ -2292,6 +2375,32 @@ reach=0.5
         assert!(pick(w, 0, "1280x800"));
         assert!(w.resource::<KeptRows>().0.is_empty());
         assert!(std::fs::read_to_string(&path).unwrap().contains("size=1280x800;kept"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the game lowers for a run is not saved over the player's choice, whatever else he
+    /// changes; the row he changes himself is.
+    #[test]
+    fn a_row_lowered_for_this_run_keeps_the_players_choice_in_the_ini() {
+        let dir = std::env::temp_dir().join(format!("nvf-settings-lowered-{}", std::process::id()));
+        let path = dir.join("NVForever.ini");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "[Settings]\nsize=1920x1080;kept\n").unwrap();
+        let mut app = App::new();
+        app.init_resource::<Lamp>().insert_resource(Size("1920x1080".into()));
+        app.insert_resource(SettingsFile(Some(path.clone())));
+        add_choice_list(&mut app, setting("size", "Test"), ChoiceList { ask_keep: false, ..sizes() });
+        add_setting(&mut app, setting("lamp", "Test"));
+        let w = app.world_mut();
+        assert!(for_this_run(w, |w| load_row(w, "size", "800x600;kept")));
+        for_this_run(w, |w| load_row(w, "size", "1280x800;kept"));
+        assert!(!load_row(w, "nothing", "1"));
+        assert_ne!(w.resource::<Size>().0, "1920x1080", "lowered");
+        flip(w, 1);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("size=1920x1080;kept"), "his own stays saved");
+        assert!(pick(w, 0, "800x600"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("size=800x600;kept"), "his new choice is saved");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

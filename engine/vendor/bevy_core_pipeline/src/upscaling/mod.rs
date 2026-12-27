@@ -18,13 +18,21 @@ pub static NVF_HDR_HUD_NITS: core::sync::atomic::AtomicU32 = core::sync::atomic:
 /// NVForever HDR output: the SDR range decoded with gamma 2.2 (as an SDR monitor shows it).
 pub static NVF_HDR_GAMMA22: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
 
-/// The paper white the window blit uses: 0 unless the window's surface is fp16 scRGB.
+/// The paper white the window blit uses: 0 unless the window's surface is an HDR one.
 pub fn nvf_hdr_paper_white() -> u32 {
     use core::sync::atomic::Ordering::Relaxed;
     if !bevy_render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) {
         return 0;
     }
     NVF_HDR_HUD_NITS.load(Relaxed).clamp(80, 1000)
+}
+
+/// NVForever HDR output: whether a window image in `format` is drawn as HDR now: fp16 (scRGB),
+/// or 10 bits while the surface is HDR10.
+pub fn nvf_hdr_window_format(format: TextureFormat) -> bool {
+    use bevy_render::view::window::{NVF_HDR10_ACTIVE, NVF_HDR10_FORMAT};
+    let hdr10 = NVF_HDR10_ACTIVE.load(core::sync::atomic::Ordering::Relaxed);
+    nvf_hdr_paper_white() > 0 && format == if hdr10 { NVF_HDR10_FORMAT } else { TextureFormat::Rgba16Float }
 }
 
 pub use node::upscaling;
@@ -106,8 +114,7 @@ fn prepare_view_upscaling_pipelines(
         };
 
         // NVForever HDR output: only a window blit can use the HDR transfer function.
-        let hdr = nvf_hdr_paper_white() > 0
-            && target_format == TextureFormat::Rgba16Float
+        let hdr = nvf_hdr_window_format(target_format)
             && camera.is_some_and(|c| matches!(c.target, Some(bevy_camera::NormalizedRenderTarget::Window(_))));
         let key = nvf_upscaling_key(
             target_format,
@@ -148,5 +155,7 @@ pub fn nvf_upscaling_key(
         source_space: ResolvedCompositingSpace::space(resolved_space),
         hdr,
         hdr_gamma22: hdr && gamma22,
+        // The only HDR window in this format.
+        hdr10: hdr && target_format == bevy_render::view::window::NVF_HDR10_FORMAT,
     }
 }

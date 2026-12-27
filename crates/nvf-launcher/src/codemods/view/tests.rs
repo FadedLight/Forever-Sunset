@@ -1822,11 +1822,11 @@ fn add_saves_only_what_was_checked_and_only_for_the_same_text() {
     let words = window.settle(&mut browser, &home);
     assert!(!shows(&words, "Add") && has(&words, "Check it again"), "{words:?}");
     browser.add_checked(&home);
-    assert_eq!(install::sources(&home).unwrap().len(), 1);
+    assert_eq!(install::sources(&home).unwrap().len(), 1 + PRESET.len());
 
     browser.panel.as_mut().unwrap().input = "New/Source".into();
     window.click(&mut browser, &home, "Add");
-    assert_eq!(install::sources(&home).unwrap().len(), 2);
+    assert_eq!(install::sources(&home).unwrap().len(), 2 + PRESET.len());
     assert!(install::read_saved(&home, &repo).unwrap().is_some());
     assert!(browser.catalogs.iter().any(|(r, c)| r.matches(&repo) && c.is_ok()));
     assert_eq!(browser.note.as_ref().unwrap().0, "Source added.");
@@ -1891,7 +1891,7 @@ fn removing_a_source_with_mods_lists_them_and_names_what_needs_them() {
         assert!(shows(&words, text), "{text} in {words:?}");
     }
     window.click(&mut browser, &home, "Cancel");
-    assert!(browser.removal.is_none() && install::sources(&home).unwrap().len() == 2);
+    assert!(browser.removal.is_none() && install::sources(&home).unwrap().len() == 2 + PRESET.len());
 }
 
 #[test]
@@ -1908,7 +1908,7 @@ fn keep_mods_removes_only_the_source() {
     };
     let done = apply(&home, "", action, &|| Ok(())).unwrap();
     assert!(done.sources_changed);
-    assert_eq!(install::sources(&home).unwrap().len(), 1);
+    assert_eq!(install::sources(&home).unwrap().len(), 1 + PRESET.len());
     assert!(home.root.join("codemods/dep-mod").exists());
     assert!(switches(&home).contains("dep-mod=1") && switches(&home).contains("top-mod=1"));
 }
@@ -1929,7 +1929,7 @@ fn remove_mods_too_removes_them_and_turns_off_what_needed_them() {
     };
     // The mods changed since the list was shown: nothing is removed.
     assert!(apply(&home, "", action(Vec::new()), &|| Ok(())).is_err());
-    assert!(home.root.join("codemods/dep-mod").exists() && install::sources(&home).unwrap().len() == 2);
+    assert!(home.root.join("codemods/dep-mod").exists() && install::sources(&home).unwrap().len() == 2 + PRESET.len());
     // A game runs: nothing is removed.
     assert!(apply(&home, "", action(dependents.clone()), &|| Err("running".into())).is_err());
     assert!(home.root.join("codemods/dep-mod").exists());
@@ -1938,7 +1938,7 @@ fn remove_mods_too_removes_them_and_turns_off_what_needed_them() {
     assert!(!home.root.join("codemods/dep-mod").exists());
     assert!(home.root.join("codemods/top-mod").exists(), "the other source's mod stays");
     assert!(switches(&home).contains("top-mod=0"), "{}", switches(&home));
-    assert_eq!(install::sources(&home).unwrap().len(), 1);
+    assert_eq!(install::sources(&home).unwrap().len(), 1 + PRESET.len());
 }
 
 #[test]
@@ -2083,7 +2083,7 @@ fn a_panel_opened_from_a_link_knows_the_sources_and_check_refuses_one_already_ad
     let mut window = Window::new();
     window.size = egui::vec2(1180.0, 900.0);
     let words = window.settle(&mut browser, &home);
-    assert!(browser.refresh.is_none() && browser.sources.len() == 2, "read, not fetched");
+    assert!(browser.refresh.is_none() && browser.sources.len() == 2 + PRESET.len(), "read, not fetched");
     assert!(browser.is_off(&repo_of("Community/CodeMods")));
     assert!(shows(&words, "Switch on"), "{words:?}");
     assert!(shows(&words, "Off · its mods are not listed in Browse"), "{words:?}");

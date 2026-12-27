@@ -15,7 +15,7 @@ settings row and view preparation.
 
 ## Using it
 
-**Settings > Display > Upscaling and Anti-Aliasing > Upscaler** offers Off (the default), SGSR 2, FSR 3.1 and DLSS
+**Settings > Graphics > NVIDIA, Upscaling and DirectX 12 > Upscaler** offers Off (the default), SGSR 2, FSR 3.1 and DLSS
 ([dlss-upscaling](dlss-upscaling.md)); **Upscaling mode** below it, Native AA, Quality,
 Balanced, Performance and Ultra Performance (hidden while Upscaler is Off). They
 are saved as `upscaler` and `upscaler-quality`; an older INI's single `fsr-upscaling` line,
@@ -631,7 +631,7 @@ libraries' sources and headers.
   check follows initialization. The player's executable directory is trusted against
   concurrent writers [design]. The engine path only opens local files. Restart the game
   after installing the files.
-- **The setting.** Settings > Display > Upscaling and Anti-Aliasing > FSR library (`fsr-library`, under DLSS
+- **The setting.** Settings > Graphics > NVIDIA, Upscaling and DirectX 12 > FSR library (`fsr-library`, under DLSS
   model; dimmed, reading `FSR only`, while FSR is not the upscaler that draws, as DLSS model is
   for DLSS): Built-in, or Game folder, shown with the library found in short words
   (`Game folder (SDK 2)`, `(SDK 1)`, `(downloaded)`, `(none found)`, or `(SDK 2 failed)` /

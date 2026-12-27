@@ -39,6 +39,65 @@ pub fn programs() -> [String; 3] {
     [format!("nvforever{s}"), format!("nvf-viewer{s}"), format!("fnvtool{s}")]
 }
 
+/// Nuclear Sunset fork: the folder of a release that holds the game and what it reads, so the
+/// folder a player opens shows one program. Releases up to 2026.12.13, and the Linux ones, have
+/// everything beside the launcher; every function here takes both.
+pub const GAME_DIR: &str = "Game";
+
+/// The launcher's name in a release with [`GAME_DIR`]: what the player sees and starts.
+pub fn app_exe() -> String {
+    format!("{}{}", crate::fork::NAME, std::env::consts::EXE_SUFFIX)
+}
+
+/// Whether the release in `dir` keeps the game in [`GAME_DIR`].
+pub fn apart(dir: &Path) -> bool {
+    dir.join(GAME_DIR).join(&programs()[0]).is_file()
+}
+
+/// The folder of the game program, its schemas and its languages, of the release in `dir`.
+pub fn programs_dir(dir: &Path) -> PathBuf {
+    if apart(dir) {
+        dir.join(GAME_DIR)
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// The game program of the release in `dir`, when it is there. With [`GAME_DIR`] it is never the
+/// small helper of the same name beside the launcher ([`helpers`]).
+pub fn game_program(dir: &Path) -> Option<PathBuf> {
+    Some(programs_dir(dir).join(&programs()[0])).filter(|p| p.is_file())
+}
+
+/// The launcher to start in `dir`.
+pub fn launcher_program(dir: &Path) -> PathBuf {
+    let app = dir.join(app_exe());
+    if apart(dir) && app.is_file() {
+        app
+    } else {
+        dir.join(launcher_exe())
+    }
+}
+
+/// The two old program names a release with [`GAME_DIR`] still carries at its top, as small
+/// programs that only start the real ones (src/bin/forever-sunset-helper.rs): launchers up to
+/// 2026.12.13 refuse an archive without `nvforever` there and start `nvforever-launcher` after
+/// the update, and a player's shortcuts and Mod Organizer entries name them.
+fn helpers() -> [String; 2] {
+    [launcher_exe(), programs()[0].clone()]
+}
+
+/// A helper is a few hundred kilobytes, the real programs tens of megabytes and more.
+const HELPER_MAX: u64 = 4 << 20;
+
+/// The files of `payload` that `install` gets: all, but a helper only where that old name is in
+/// use already.
+fn wanted(install: &Path, payload: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    let unused = |f: &PathBuf| helpers().iter().any(|h| f == Path::new(h)) && !install.join(f).exists();
+    let apart = apart(payload);
+    files.iter().filter(|f| !(apart && unused(f))).cloned().collect()
+}
+
 /// A release's file, as GitHub's release list gives it.
 pub use crate::news::Asset;
 
@@ -75,7 +134,9 @@ pub fn choose_asset<'a>(assets: &'a [Asset], tag: &str, target: &str) -> Option<
     assets.iter().find(|a| a.name == name).map(|a| (a, kind))
 }
 
-/// Where this repository's releases keep their files on GitHub, before and after its move.
+/// Where this repository's releases keep their files on GitHub.
+/// Nuclear Sunset fork: this fork's releases, so an update never brings upstream's launcher
+/// back (`fork.rs`).
 pub use crate::news::REPO_DOWNLOADS;
 
 /// Whether the launcher's test aids work: in tests and debug builds only, never in a release's
@@ -202,8 +263,8 @@ pub fn check_install(dir: &Path, game: Option<&GameInstall>) -> Result<(), Strin
     if dir.ancestors().any(|a| a.join("engine").join("Cargo.toml").is_file()) {
         return Err("This launcher is a build of the source code: update it with git and cargo.".into());
     }
-    if !dir.join(&programs()[0]).is_file() {
-        return Err(format!("{} is not beside the launcher, so this is not a release folder the updater can change.", programs()[0]));
+    if game_program(dir).is_none() {
+        return Err(format!("{} is not with the launcher, so this is not a release folder the updater can change.", programs()[0]));
     }
     guard_write(&dir.join(launcher_exe()), game).map_err(|e| e.to_string())
 }
@@ -268,7 +329,7 @@ pub fn unpack(archive: &Path, kind: ArchiveKind, dest: &Path) -> Result<PathBuf,
     }?;
     let root = payload_root(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let need = &programs()[0];
-    if !root.join(need).is_file() {
+    if game_program(&root).is_none() {
         return Err(format!("the archive has no {need}: not an NVForever release for this system"));
     }
     Ok(root)
@@ -392,7 +453,7 @@ pub fn previous_version(install: &Path) -> Option<(String, PathBuf)> {
             let name = e.file_name().to_string_lossy().into_owned();
             let v = name.strip_prefix('v')?.to_string();
             let p = e.path();
-            (safe_component(&v) && p.join(&programs()[0]).is_file()).then_some((v, p))
+            (safe_component(&v) && game_program(&p).is_some()).then_some((v, p))
         })
         .collect();
     found.sort_by(|a, b| news::cmp_versions(&b.0, &a.0));
@@ -442,10 +503,30 @@ pub fn plan(install: &Path, payload_files: &[PathBuf], exists: impl Fn(&Path) ->
 /// not open a running program for writing (sharing violation), Linux neither (ETXTBSY).
 pub fn busy_program(install: &Path) -> Option<String> {
     let busy_code = if cfg!(windows) { 32 } else { 26 };
-    programs().into_iter().find(|p| {
-        let path = install.join(p);
-        path.is_file() && matches!(fs::OpenOptions::new().write(true).open(&path), Err(e) if e.raw_os_error() == Some(busy_code))
-    })
+    let busy = |path: PathBuf| path.is_file() && matches!(fs::OpenOptions::new().write(true).open(&path), Err(e) if e.raw_os_error() == Some(busy_code));
+    programs().into_iter().find(|p| busy(install.join(p)) || busy(install.join(GAME_DIR).join(p)))
+}
+
+/// How long [`busy_program_settled`] waits, and how often it looks.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+const SETTLE_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// [`busy_program`], asked again for up to [`SETTLE`]: a program just closed (or a virus
+/// scanner reading it) can hold its file for a moment longer, and is not running.
+fn busy_program_settled(install: &Path) -> Option<String> {
+    still_busy(|| busy_program(install), SETTLE, SETTLE_STEP)
+}
+
+/// What `busy` names once it has named something for all of `wait`; `None` as soon as it does not.
+fn still_busy(mut busy: impl FnMut() -> Option<String>, wait: std::time::Duration, step: std::time::Duration) -> Option<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let p = busy()?;
+        if start.elapsed() >= wait {
+            return Some(p);
+        }
+        std::thread::sleep(step);
+    }
 }
 
 /// The journal of a swap under way (`update/swap.json`): written once every new file is
@@ -576,7 +657,19 @@ fn commit(install: &Path, journal: &Journal, game: Option<&GameInstall>) -> Resu
     for rel in &journal.retire {
         let p = install.join(rel);
         if p.exists() {
-            fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if let Err(e) = fs::remove_file(&p) {
+                // The launcher itself, running under a name the other layout does not have: moved
+                // aside as above, and gone at the next start.
+                let old = with_suffix(&p, OLD_SUFFIX);
+                let _ = fs::remove_file(&old);
+                fs::rename(&p, &old).map_err(|_| format!("{}: {e}", p.display()))?;
+            }
+        }
+        // The folders this empties go too; `remove_dir` leaves one that still holds anything.
+        for dir in p.ancestors().skip(1).take_while(|d| *d != install) {
+            if fs::remove_dir(dir).is_err() {
+                break;
+            }
         }
     }
     let manifest = Manifest { version: journal.version.clone(), files: journal.copy.clone() };
@@ -803,11 +896,11 @@ pub fn install(install: &Path, ready: &Ready, current: &str, game: Option<&GameI
         return Ok(finished);
     }
     check_install(install, game)?;
-    if let Some(p) = busy_program(install) {
+    if let Some(p) = busy_program_settled(install) {
         return Err(format!("{p} is running: close it, then install."));
     }
     let exists = |p: &Path| p.exists();
-    let plan = plan(install, &ready.files, exists, read_manifest(install).as_ref(), current, &ready.version)?;
+    let plan = plan(install, &wanted(install, &ready.payload, &ready.files), exists, read_manifest(install).as_ref(), current, &ready.version)?;
     apply(install, &ready.payload, &plan, game)?;
     let _ = fs::remove_dir_all(&ready.staging);
     Ok(ready.version.clone())
@@ -818,7 +911,7 @@ pub fn install(install: &Path, ready: &Ready, current: &str, game: Option<&GameI
 /// aside. Refused when `dir` already holds a game program (that is an update's job) or would be
 /// inside the game folder.
 pub fn install_new(dir: &Path, ready: &Ready, game: Option<&GameInstall>) -> Result<String, String> {
-    if dir.join(&programs()[0]).exists() {
+    if game_program(dir).is_some() || dir.join(&programs()[0]).exists() {
         return Err(format!("{} already holds NVForever", dir.display()));
     }
     if game.is_some_and(|g| g.contains(dir)) {
@@ -827,7 +920,7 @@ pub fn install_new(dir: &Path, ready: &Ready, game: Option<&GameInstall>) -> Res
     guard_write(dir, game).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let exists = |p: &Path| p.exists();
-    let plan = plan(dir, &ready.files, exists, None, NOTHING_BEFORE, &ready.version)?;
+    let plan = plan(dir, &wanted(dir, &ready.payload, &ready.files), exists, None, NOTHING_BEFORE, &ready.version)?;
     apply(dir, &ready.payload, &plan, game)?;
     // Nothing was set aside: no previous version to keep.
     let _ = fs::remove_dir(&plan.backup);
@@ -846,23 +939,101 @@ pub fn roll_back(install: &Path, current: &str, game: Option<&GameInstall>) -> R
         return Err(format!("an interrupted update to v{finished} was just finished: start the launcher again, then roll back"));
     }
     check_install(install, game)?;
-    if let Some(p) = busy_program(install) {
+    if let Some(p) = busy_program_settled(install) {
         return Err(format!("{p} is running: close it, then roll back."));
     }
     let (version, dir) = previous_version(install).ok_or("no previous version is kept")?;
     if version == current {
         return Err(format!("the kept version is this one (v{current})"));
     }
-    let files = list_files(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let files = wanted(install, &dir, &list_files(&dir).map_err(|e| format!("{}: {e}", dir.display()))?);
     let exists = |p: &Path| p.exists();
     let plan = plan(install, &files, exists, read_manifest(install).as_ref(), current, &version)?;
+    let was_apart = apart(install);
     apply(install, &dir, &plan, game)?;
+    if was_apart && !apart(install) {
+        // Back to a release with everything in one folder: its game looks beside the launcher.
+        move_beside_game(&install.join(GAME_DIR), install, game);
+        let _ = fs::remove_dir(install.join(GAME_DIR));
+    }
     Ok(version)
+}
+
+/// What NVForever or the player puts beside the game program and no release holds: NVIDIA's and
+/// AMD's downloaded files and Microsoft's shader compiler. They follow the game.
+const BESIDE_GAME: [&str; 4] = ["dlss", "ffx", "dxcompiler.dll", "dxil.dll"];
+
+fn move_beside_game(from: &Path, to: &Path, game: Option<&GameInstall>) {
+    for name in BESIDE_GAME {
+        move_over(&from.join(name), &to.join(name), game);
+    }
+}
+
+/// Move `from` to `to` when `to` is free and both may be written; whether it did. One that cannot
+/// be moved stays and is said.
+fn move_over(from: &Path, to: &Path, game: Option<&GameInstall>) -> bool {
+    if from.symlink_metadata().is_err() || to.symlink_metadata().is_ok() || guard_write(from, game).is_err() || guard_write(to, game).is_err() {
+        return false;
+    }
+    let done = to.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::rename(from, to));
+    if let Err(e) = &done {
+        eprintln!("warning: {} could not be moved to {}: {e}", from.display(), to.display());
+    }
+    done.is_ok()
+}
+
+/// What the releases without [`GAME_DIR`] had beside the launcher and one with it keeps
+/// elsewhere. Only these names are ever tidied; anything else in the folder is the player's.
+/// Not `docs/nuclear-sunset`: Windows knows one folder by both spellings, so it is the new
+/// release's `Docs/nuclear-sunset`, and the swap has set the old files of the same names aside.
+const OLD_PLACES: [&str; 10] = [
+    "lang", "nvforever.cmd", "nvf-viewer.cmd", "START-HERE.txt", "README.md", "README-release.md", "LICENSE", "LEGAL.md", "NUCLEAR-SUNSET.md",
+    "THIRD-PARTY-LICENSES.txt",
+];
+/// The start file players put their own folder and profile in: it stays, and works through the helper.
+const PLAY_FILE: &str = "Play Nuclear Sunset.cmd";
+
+/// At the launcher's start, with no swap pending, in a release with [`GAME_DIR`]:
+/// - after an update from a release without it, what that one left at the top is moved into the
+///   kept previous version, so a roll back has all of it (with none kept, `update/leftovers`),
+///   and the downloaded files move to the game;
+/// - in a new install (no old release was ever here) the two helpers go: nothing uses them.
+///
+/// Nothing is deleted but the helpers, and nothing the player made is touched.
+pub fn settle_layout(install: &Path, game: Option<&GameInstall>) {
+    if !apart(install) || check_install(install, game).is_err() || journal_path(install).exists() {
+        return;
+    }
+    // Every old release has it, and it is moved last: a start cut short part-way is finished by the next.
+    let left = install.join("schemas").join("fnv").is_dir();
+    if !left && !install.join(UPDATE_DIR).exists() {
+        for h in helpers().map(|h| install.join(h)) {
+            if install.join(app_exe()).is_file() && fs::metadata(&h).is_ok_and(|m| m.is_file() && m.len() < HELPER_MAX) && guard_write(&h, game).is_ok() {
+                let _ = fs::remove_file(&h);
+            }
+        }
+        return;
+    }
+    move_beside_game(install, &install.join(GAME_DIR), game);
+    let kept = previous_version(install).map(|(_, dir)| dir).filter(|dir| !apart(dir));
+    if left {
+        let leftovers = install.join(UPDATE_DIR).join("leftovers");
+        for rel in OLD_PLACES.map(PathBuf::from).into_iter().chain(programs().into_iter().skip(1).map(PathBuf::from)).chain([PathBuf::from("schemas")]) {
+            let from = install.join(&rel);
+            if !kept.as_ref().is_some_and(|k| move_over(&from, &k.join(&rel), game)) {
+                move_over(&from, &leftovers.join(&rel), game);
+            }
+        }
+    }
+    // The old updater sets the player's start file aside with the rest of its release: back it goes.
+    if let Some(kept) = kept {
+        move_over(&kept.join(PLAY_FILE), &install.join(PLAY_FILE), game);
+    }
 }
 
 /// Start the launcher now in `install` (the new one, after a swap) and say why.
 pub fn restart(install: &Path, why: &str) -> std::io::Result<()> {
-    std::process::Command::new(install.join(launcher_exe())).arg(why).current_dir(install).spawn().map(|_| ())
+    std::process::Command::new(launcher_program(install)).arg(why).current_dir(install).spawn().map(|_| ())
 }
 
 #[cfg(test)]
@@ -899,19 +1070,18 @@ mod tests {
         assert!(choose_asset(&assets, "v0.7.0", "x86_64-pc-windows-msvc").is_none());
         assert!(choose_asset(&assets, "v0.8.0", "aarch64-apple-darwin").is_none());
         assert_eq!(checksums_asset(&assets).unwrap().name, CHECKSUMS);
-        // Under the present owner and under the organisation it moves to (#9647).
-        for owner in ["LootJunkieAzza", "Forever-Engine"] {
-            let ours = format!("https://github.com/{owner}/NVForever/releases/download/v0.8.0/NVForever-v0.8.0-x86_64-pc-windows-msvc.zip");
-            assert!(fetchable(&ours, "v0.8.0", "NVForever-v0.8.0-x86_64-pc-windows-msvc.zip"), "{owner}");
-            assert!(!fetchable(&ours, "v0.8.0", "SHA256SUMS.txt"), "the address must name the asset itself");
-        }
-        let [base, moved] = REPO_DOWNLOADS;
+        let [base] = REPO_DOWNLOADS;
+        let ours = format!("{base}v0.8.0/NVForever-v0.8.0-x86_64-pc-windows-msvc.zip");
+        assert!(fetchable(&ours, "v0.8.0", "NVForever-v0.8.0-x86_64-pc-windows-msvc.zip"));
+        assert!(!fetchable(&ours, "v0.8.0", "SHA256SUMS.txt"), "the address must name the asset itself");
         assert!(fetchable("http://127.0.0.1:8765/y.zip", "v0.8.0", "y.zip"), "the tests' local server");
         for bad in [
             format!("{base}v0.7.0/x.zip"),
             format!("{base}v0.8.0/../v0.7.0/x.zip"),
             format!("{base}v0.8.0/"),
-            format!("{moved}v0.7.0/x.zip"),
+            // Nuclear Sunset fork: never upstream's releases, under either owner.
+            "https://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.0/x.zip".to_string(),
+            "https://github.com/Forever-Engine/NVForever/releases/download/v0.8.0/x.zip".to_string(),
             "https://github.com/Forever-Engine/else/releases/download/v0.8.0/x.zip".to_string(),
             "https://github.com/Forever-Engine-x/NVForever/releases/download/v0.8.0/x.zip".to_string(),
             "https://github.com/someone/else/releases/download/v0.8.0/x.zip".to_string(),
@@ -1091,6 +1261,154 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// A release with its game in `Game` ([`GAME_DIR`]), as package.ps1 lays it out.
+    fn fixture_apart(dir: &Path, version: &str) {
+        put(&dir.join(app_exe()), &format!("app {version}"));
+        for h in helpers() {
+            put(&dir.join(&h), &format!("helper {h} {version}"));
+        }
+        for p in programs() {
+            put(&dir.join(GAME_DIR).join(&p), &format!("{p} {version}"));
+        }
+        put(&dir.join(GAME_DIR).join("schemas").join("a.toml"), &format!("a {version}"));
+        put(&dir.join("Docs").join("LICENSE"), "licence");
+        put(&dir.join("Docs").join("nuclear-sunset").join("notes.md"), &format!("notes {version}"));
+        put(&dir.join("Read me first.txt"), &format!("read {version}"));
+    }
+
+    /// 2026.12.13 as a player unpacked it and used it: everything beside the launcher.
+    fn fixture_flat(dir: &Path) {
+        fixture_install(dir, "2026.12.13");
+        put(&dir.join(&programs()[2]), "fnvtool 2026.12.13");
+        for f in ["schemas/fnv/a.toml", "lang/en.toml", "docs/nuclear-sunset/notes.md", "nvforever.cmd", "START-HERE.txt", "README.md"] {
+            put(&dir.join(f), "old");
+        }
+        put(&dir.join(PLAY_FILE), "the player's own profile");
+        put(&dir.join("dlss").join("a.dll"), "downloaded");
+    }
+
+    fn ready_from(payload: &Path, version: &str) -> Ready {
+        Ready { version: version.into(), payload: payload.to_path_buf(), files: list_files(payload).unwrap(), staging: payload.with_file_name("staging") }
+    }
+
+    fn top(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    /// What the launcher of 2026.12.13 does with a release that has `Game`: it knows nothing of
+    /// the helpers and copies every file, so [`wanted`] is left out.
+    fn update_as_the_old_launcher(install: &Path, payload: &Path, version: &str) {
+        let p = plan(install, &list_files(payload).unwrap(), |p| p.exists(), read_manifest(install).as_ref(), "2026.12.13", version).unwrap();
+        apply(install, payload, &p, None).unwrap();
+        // It leaves the folders it emptied.
+        for dir in ["schemas/fnv", "lang", "docs/nuclear-sunset"] {
+            fs::create_dir_all(install.join(dir)).unwrap();
+        }
+    }
+
+    /// Everything in `dir` but the updater's own folder, with its text.
+    fn contents(dir: &Path) -> Vec<(String, String)> {
+        list_files(dir).unwrap().iter().filter(|f| !f.starts_with(UPDATE_DIR)).map(|f| (slash(f), read(&dir.join(f)))).collect()
+    }
+
+    #[test]
+    fn an_old_install_updates_to_the_game_folder_and_back() {
+        // With and without a manifest: installed by an earlier update, or unpacked by hand.
+        for manifest in [false, true] {
+            let d = tmp(if manifest { "apart-manifest" } else { "apart-hand" });
+            let (install, payload) = (d.join("NVForever"), d.join("payload"));
+            fixture_flat(&install);
+            if manifest {
+                let theirs = ["dlss", "my notes.txt"];
+                let files = list_files(&install).unwrap().iter().filter(|f| !theirs.iter().any(|t| f.starts_with(t))).map(|f| slash(f)).collect();
+                write_json(&manifest_path(&install), &Manifest { version: "2026.12.13".into(), files }).unwrap();
+            }
+            let before = contents(&install);
+            fixture_apart(&payload, "2027.1.2");
+
+            update_as_the_old_launcher(&install, &payload, "2027.1.2");
+            // It starts the old launcher name: the helper, which starts the new launcher.
+            assert!(read(&install.join(launcher_exe())).starts_with("helper"));
+            assert_eq!(launcher_program(&install), install.join(app_exe()));
+            if !manifest {
+                // A start cut short after its first move: the next one does the rest.
+                let kept = previous_version(&install).unwrap().1;
+                fs::rename(install.join("lang"), kept.join("lang")).unwrap();
+            }
+            settle_layout(&install, None);
+
+            let mut want = vec!["Docs".to_string(), app_exe(), GAME_DIR.into(), PLAY_FILE.into(), "Read me first.txt".into(), "my notes.txt".into(), launcher_exe(), programs()[0].clone(), UPDATE_DIR.into()];
+            want.sort();
+            // NTFS keeps the old folder's spelling: `docs` may stand for `Docs`.
+            let mut have: Vec<String> = top(&install).into_iter().map(|n| if n == "docs" { "Docs".into() } else { n }).collect();
+            have.sort();
+            have.dedup();
+            assert_eq!(have, want, "manifest: {manifest}");
+            // Every file of the new release is there with its own text, its guides too.
+            for f in list_files(&payload).unwrap() {
+                assert_eq!(read(&install.join(&f)), read(&payload.join(&f)), "{}, manifest: {manifest}", f.display());
+            }
+            assert_eq!(read(&install.join(PLAY_FILE)), "the player's own profile");
+            assert_eq!(read(&install.join(GAME_DIR).join("dlss").join("a.dll")), "downloaded");
+            assert_eq!(game_program(&install), Some(install.join(GAME_DIR).join(&programs()[0])));
+            assert_eq!(check_install(&install, None), Ok(()));
+            // A second start changes nothing.
+            let settled = contents(&install);
+            settle_layout(&install, None);
+            assert_eq!(contents(&install), settled);
+
+            // Back to the old release: every file of it, where it was.
+            assert_eq!(roll_back(&install, "2027.1.2", None), Ok("2026.12.13".into()));
+            assert_eq!(contents(&install), before, "manifest: {manifest}");
+            assert!(!install.join(GAME_DIR).exists());
+            assert_eq!(launcher_program(&install), install.join(launcher_exe()));
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn a_new_install_shows_one_program_and_stays_so() {
+        let d = tmp("apart-new");
+        let (install, payload) = (d.join("Forever Sunset"), d.join("payload"));
+        fixture_apart(&install, "2027.1.2");
+        settle_layout(&install, None);
+        let mut want = vec!["Docs".to_string(), app_exe(), GAME_DIR.into(), "Read me first.txt".into()];
+        want.sort();
+        assert_eq!(top(&install), want);
+
+        // The next update does not bring the helpers, and a roll back has the whole release.
+        let before = contents(&install);
+        fixture_apart(&payload, "2027.1.9");
+        assert_eq!(super::install(&install, &ready_from(&payload, "2027.1.9"), "2027.1.2", None), Ok("2027.1.9".into()));
+        settle_layout(&install, None);
+        want.push(UPDATE_DIR.into());
+        want.sort();
+        assert_eq!(top(&install), want);
+        assert_eq!(read(&install.join(app_exe())), "app 2027.1.9");
+        assert_eq!(previous_version(&install).unwrap().0, "2027.1.2");
+        assert_eq!(roll_back(&install, "2027.1.9", None), Ok("2027.1.2".into()));
+        assert_eq!(contents(&install), before);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_without_a_release_is_left_alone() {
+        let d = tmp("apart-none");
+        fixture_flat(&d.join("flat"));
+        let before = contents(&d.join("flat"));
+        settle_layout(&d.join("flat"), None);
+        assert_eq!(contents(&d.join("flat")), before, "a release without Game is as it was");
+        // A big program under a helper's name is not a helper.
+        let odd = d.join("odd");
+        fixture_apart(&odd, "2027.1.2");
+        fs::File::create(odd.join(&programs()[0])).unwrap().set_len(HELPER_MAX).unwrap();
+        settle_layout(&odd, None);
+        assert!(odd.join(&programs()[0]).is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn update_and_roll_back_a_fixture_install() {
         let d = tmp("swap");
@@ -1167,6 +1485,25 @@ mod tests {
         assert!(check_install(here.parent().unwrap(), None).is_err(), "a cargo build of this checkout");
         assert_eq!(busy_program(&d), None);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A program just closed is not called running; one that keeps its file is, after the wait.
+    #[test]
+    fn a_program_just_closed_is_waited_for() {
+        let ms = std::time::Duration::from_millis;
+        let mut left = 3;
+        let closing = || {
+            left -= 1;
+            (left > 0).then(|| "nvforever.exe".to_string())
+        };
+        assert_eq!(still_busy(closing, ms(60_000), ms(1)), None, "let go at the third look");
+        let mut looks = 0;
+        let running = || {
+            looks += 1;
+            Some("nvforever.exe".to_string())
+        };
+        assert_eq!(still_busy(running, ms(20), ms(1)).as_deref(), Some("nvforever.exe"));
+        assert!(looks > 1, "asked more than once");
     }
 
     /// A local HTTP server answering `files` by path (404 otherwise), one request per

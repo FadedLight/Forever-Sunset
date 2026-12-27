@@ -672,7 +672,10 @@ not played later. Why: a pointer swept over the settings page's rows asked for o
 frame, and copies asked for within one output block start on the same sample and add up,
 two to five at once, up to +13.7 dB over one copy [observed: issue #8383, measured from a
 player's recording; hypothesis: the block is the output device's buffer, a 46.44 ms
-grid]. 70 ms is longer than `ui_menu_focus.wav` (55 ms) and that block. What the original
+grid]. 70 ms is longer than `ui_menu_focus.wav` (55 ms) and that block. On Linux, whose output takes sound in
+longer blocks, the gap is that block instead (92.9 ms at 44.1 kHz, #8618); PipeWire's
+callbacks can come 128 ms apart now and then, so two moves can still start together there
+once in a while [observed: PipeWire 1.0.5, null sink]. What the original
 does on a fast sweep is not known (observer check 8383-menu-hover-sound-sweep).
 
 All at the listener. The caps (MISC 0x0000000F `Caps001`) name no sound [observed in the
@@ -1204,10 +1207,26 @@ As built (`nvf_play::occlusion`, the decoders in `nvf_play::sfx`):
   sound is the low-passed sound 10.5 dB down. At `k` = 0 the sample is untouched, bit for
   bit, so with the switch off nothing changes. The reverb takes the muffled sound.
 - **Not built**: sound around corners through interior portals (`rooms.rs`'s room and
-  portal graph), reverb shaped by the space around the listener, HRTF.
+  portal graph), HRTF.
 - **Check**: the `sound occlusion summary` line at the end of a run with the switch on
   (checks, rays, checks at least half and wholly blocked, frames that cast and their mean
   time); smoke scenario `sound-occlusion-doc-mitchell`.
+
+### 14.9 Echo from the room
+
+[design] NVForever's own feature, off by default; not a claim about the original, whose echo
+is the cell's fixed preset (§14.6). Sound tab switch `room-echo` or `nvforever --room-echo`.
+As built (`nvf_play::room_echo`):
+
+- 24 rays all around the listener's eye, 4 times a second, against what sound occlusion's
+  rays meet (§14.8), up to 60 m; the last few seconds averaged, a jump (a door) starts anew.
+- From the mean distance, the share of open directions and what each Havok material takes of
+  a sound (low and high): the decay by Eyring's formula, the level from the area that takes
+  sound, the first echo from the nearest quarter of the walls. Over 80 % open sky: no echo.
+- It takes the place of the cell's preset in the same reverb, so the sends and switches of
+  §14.6 hold; a Code Mod's reverb zone or listener override wins.
+- Not built: echoes from separate directions, a change under a sound already playing.
+- Check: the `echo summary` line; smoke scenario `room-echo-cave`. Not yet heard by the owner.
 
 ## 15. Sounds the records name that were not played (ESM audit group 5)
 
@@ -1276,7 +1295,7 @@ Submerged 2,846, Start at Random Position 110. 2,423 keep the attenuation curve
   lapping]. The type is the cell's `XCWT`, else the worldspace's, as for radiation
   (`radiation.rs`); a placed water volume's is its PWAT's.
 - **SOUN 2D** (`nvf_play::sfx`, `nvf_play::ambient`): a sound with the 2D flag played at
-  a place is not panned. Nor does its loudness fall with distance, unless it also has 2D
+  a place is not panned, nor is one with 2D Radius (#9507). Nor does its loudness fall with distance, unless it also has 2D
   Radius: §15.6 (until #3444 it did).
 - **Start at Random Position**: a loop with the flag starts at a random point of its
   file instead of its start [documented: the flag's name].
@@ -1483,8 +1502,14 @@ From the ESM audit (docs/handoff/esm-full-audit-2026-10-24.md, gaps 7, 15, 17). 
 - **As built** (`sfx::no_radii`, `sfx::placed_gain`): a one-shot at a place (object keys,
   PlaySound3D, doors, explosions, random markers in reach; not other actors', below) with
   2D and without 2D Radius is as loud at any distance [documented, above]. With both flags the radii hold [observed,
-  above]; 2D Radius alone is as before: by its radii, as the original, but panned, which the
-  original's is not. A stereo file with neither flag fades here and not in the original.
+  above]. 2D Radius, alone or with 2D, is not panned (`sfx::unpanned`, #9507) [observed, above],
+  a placed loop's neither [design: loops were not tried]; both channels of its file play as they are.
+- **A stereo file with neither flag** (#9507): as loud at any distance and on no side when a
+  **script** plays it with `PlaySound3D` [observed, above], unless its reference is in no
+  loaded cell [design: its place may be another space's; there it fades as before]. The rest
+  fade and are panned as before [design, not as the original if the rule is the file's]: objects' sound keys, doors, impacts,
+  explosions, other shots, random markers. Whole from any distance, a mistaken guess there
+  would be heard all the time; `fnvtool world sound-files` lists what they would be.
 - **Kept** [design]: a placed loop (a sound marker, an object's own sound) still sounds
   within its maximum distance and falls toward it whatever its flags: heard from anywhere,
   one marker would sound over its whole worldspace. A Play At Random marker is still only

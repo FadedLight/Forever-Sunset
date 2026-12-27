@@ -39,6 +39,16 @@ fn talk_frames() -> u64 {
     7200
 }
 
+/// Decode an [`Input`] here so callers need not instantiate its serde visitors.
+pub fn parse_input_value(raw: &Json) -> Result<Input, serde_json::Error> {
+    serde_json::from_value(raw.clone())
+}
+
+/// Decode a single [`Action`] using the same value deserializer as the pilot.
+pub fn parse_action_value(raw: &Json) -> Result<Action, serde_json::Error> {
+    serde_json::from_value(raw.clone())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
@@ -226,6 +236,9 @@ pub enum Action {
     GetQuest { quest: String, fields: Vec<String>, #[serde(default)] label: Option<String> },
     SampleVar { quest: String, var: String, frames: u64, #[serde(default)] runs: Option<usize>, #[serde(default)] skip: usize, #[serde(default)] values: bool, #[serde(default)] label: Option<String> },
     WaitFrames { frames: u64 },
+    /// The start menu's frames, as the engine runs them before a game ([`Game::came_through_start_menu`]):
+    /// MenuMode 4 and 1013 blocks of the running quests and loaded references, at 60 frames a second.
+    StartMenuFrames { frames: u32 },
     AddItem { to: String, item: String, count: i32 },
     RemoveItem { from: String, item: String, count: i32 },
     RemoveAllItems { from: String, #[serde(default)] to: Option<String> },
@@ -556,7 +569,7 @@ fn frames_after(a: &Action) -> u64 {
         Action::Hit { .. } => 11,
         Action::AddItemRead { .. } | Action::IsCurrentPackage { .. } => 1,
         Action::GetRef { fields: Some(_), .. } => 0,
-        Action::GetQuest { .. } | Action::SampleVar { .. } | Action::WaitFrames { .. } | Action::AdvanceSeconds { .. } => 0,
+        Action::GetQuest { .. } | Action::SampleVar { .. } | Action::WaitFrames { .. } | Action::AdvanceSeconds { .. } | Action::StartMenuFrames { .. } => 0,
         Action::SampleRefVar { .. } | Action::SampleItems { .. } | Action::MenuGap { .. } => 0,
         Action::Note { .. } => 0,
         // Saving and loading take no game time: the chain goes on in the same frame.
@@ -1463,6 +1476,7 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
         }
         Action::GetQuest { .. } | Action::SampleVar { .. } | Action::SampleRefVar { .. } => unreachable!("handled by the caller"),
         Action::WaitFrames { .. } | Action::AdvanceSeconds { .. } | Action::Note { .. } => {}
+        Action::StartMenuFrames { frames } => g.came_through_start_menu(*frames, 1.0 / 60.0),
         Action::Call { line, label: l } => {
             let c = call_line(g, line)?;
             match c.value {
@@ -3256,5 +3270,37 @@ fn snapshot_restore_reconstructs_story_locked_and_reconciles_control_holds() {
         assert_eq!(restored.player.controls_disabled, [false, false, false, false, true, false, false]);
         assert_eq!(restored.story_locked, [false; 7]);
         assert!(restored.player.controls_disabled_by.is_none());
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn runner_values_round_trip() {
+        let action = json!({"op": "trigger_enter", "trigger": "0x800"});
+        let doc = json!({"format": ACTIONS_FORMAT, "actions": [action]});
+        let raw: Json = serde_json::from_str(&doc.to_string()).unwrap();
+        let input = parse_input_value(&raw).unwrap();
+        assert_eq!(input.format, ACTIONS_FORMAT);
+        let single = parse_action_value(&raw["actions"][0]).unwrap();
+        for step in [&input.actions[0], &single] {
+            assert!(matches!(step, Action::TriggerEnter { trigger, .. } if trigger == "0x800"));
+        }
+    }
+
+    #[test]
+    fn runner_values_preserve_errors() {
+        let action = json!({"op": "trigger_enter"});
+        let doc = json!({"format": ACTIONS_FORMAT, "actions": [action]});
+        assert_eq!(
+            parse_input_value(&doc).unwrap_err().to_string(),
+            serde_json::from_value::<Input>(doc).unwrap_err().to_string()
+        );
+        assert_eq!(
+            parse_action_value(&action).unwrap_err().to_string(),
+            serde_json::from_value::<Action>(action).unwrap_err().to_string()
+        );
     }
 }

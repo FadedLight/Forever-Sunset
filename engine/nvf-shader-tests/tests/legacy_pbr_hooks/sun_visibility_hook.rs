@@ -6,13 +6,36 @@
 /// Every statement it adds is under `@if(NVF_SUN_VISIBILITY)`, and the fog block is kept
 /// word for word under `@if(DISTANCE_FOG && !NVF_SUN_VISIBILITY)`, so without the shader
 /// def the text a pipeline compiles is the display-value patch's.
-pub const HOOK_EDITS: [(&str, &str, Place); 6] = [
+pub const HOOK_EDITS: [(&str, &str, Place); 8] = [
     (
         "import bevy_render::maths::{E, powsafe};\n",
         "// NVForever sun visibility (nvforever sun_visibility.rs).
-@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode};
+@if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::{nvf_sun_visibility, nvf_sun_visibility_parts, nvf_sun_debug_value, nvf_sun_debug_mode, nvf_wetness, nvf_wet_tint};
 ",
         Place::After,
+    ),
+    (
+        "    var output_color: vec4<f32> = in.material.base_color;\n",
+        "    // NVForever Wet World (nvforever sun_visibility.rs `wet`, Nuclear Sunset fork): what
+    // faces up gets darker by the wet colour and glossier while the world is wet.
+    @if(NVF_SUN_VISIBILITY)
+    let nvf_wet = nvf_wetness(in.N);
+    @if(NVF_SUN_VISIBILITY)
+    if nvf_wet > 0.0 {
+        output_color = vec4<f32>(output_color.rgb * mix(vec3<f32>(1.0), nvf_wet_tint(), nvf_wet), output_color.a);
+    }
+",
+        Place::After,
+    ),
+    (
+        "    let perceptual_roughness = in.material.perceptual_roughness;\n",
+        "    @if(!NVF_SUN_VISIBILITY)
+    let perceptual_roughness = in.material.perceptual_roughness;
+    // NVForever Wet World: wet surfaces are glossier.
+    @if(NVF_SUN_VISIBILITY)
+    let perceptual_roughness = mix(in.material.perceptual_roughness, min(in.material.perceptual_roughness, 0.2), nvf_wet);
+",
+        Place::Replace,
     ),
     (
         "    // directional lights (direct)\n",

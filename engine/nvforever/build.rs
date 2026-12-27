@@ -60,8 +60,22 @@ fn main() {
         // stall of every allocating thread at some cell crossings
         // (docs/design/streaming-hitches.md section 3.6). Nothing else changes.
         res.set_manifest(MANIFEST);
+        // What Windows shows for the program (Task Manager, the file's Details).
+        res.set("ProductName", "Forever Sunset").set("FileDescription", "Forever Sunset (game)");
+        if let Some(build) = fork_build() {
+            res.set("ProductVersion", &build);
+        }
         res.compile().expect("embedding the program icon (needs the Windows SDK's rc.exe)");
     }
+}
+
+/// Nuclear Sunset fork: the release this is a build of (the launcher's `fork::BUILD`).
+fn fork_build() -> Option<String> {
+    let path = "../../crates/nvf-launcher/src/fork.rs";
+    println!("cargo:rerun-if-changed={path}");
+    let text = std::fs::read_to_string(path).ok()?;
+    let rest = text.split_once("pub const BUILD: &str = \"")?.1;
+    rest.split_once('"').map(|(build, _)| build.to_string())
 }
 
 /// The GPU-switching drivers' requests (#9135): `src/bin/nvforever.rs` declares

@@ -47,6 +47,43 @@ why = "#1232: ResetQuest in functions/quest.rs broke the MCM pages for three wee
 paths = ["crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/quest.rs"]
 scenarios = ["pause-mods-page", "pause-mods-page-jam", "pause-mods-json-menu"]
 
+# Nuclear Sunset fork: its own files, which no scenario tests by name yet (their unit tests do).
+# A change to one still has to start the game, load, draw and run the scripts.
+[[rule]]
+name = "nuclear-sunset-scripts"
+always = true
+why = "the fork's script timing, trait limit question, MAPMO settings and the xNVSE byte reader run in every load order: the scripts must still compile and a new game start."
+paths = [
+  "crates/fnv-game/src/mapmo_ini.rs", "crates/fnv-game/src/script_times.rs", "crates/fnv-game/src/trait_limit.rs",
+  "crates/fnv-script/src/decode/xnvse.rs", "crates/fnv-script/src/lineup.rs",
+]
+scenarios = ["script-sweep", "new-game-pipeline-gate"]
+
+[[rule]]
+name = "nuclear-sunset-game"
+always = true
+why = "the fork's looks, renderer row, controller reader, ray tracing clusters and test tools are registered at every start: the game must still start, load and draw."
+paths = [
+  "engine/nvf-play/src/away.rs", "engine/nvf-clusters/src/", "engine/nvf-play/src/bug_hunt.rs", "engine/nvf-play/src/bug_log.rs",
+  "engine/nvf-play/src/mod_list.rs", "engine/nvf-play/src/sweep.rs", "engine/nvf-play/src/test_room.rs",
+  "engine/nvf-play/src/test_room/", "engine/nvforever/src/cinema.rs", "engine/nvforever/src/height_fog.rs",
+  "engine/nvforever/src/hot_shaders.rs", "engine/nvforever/src/hot_tune.rs", "engine/nvforever/src/nvr_look.rs",
+  "engine/nvforever/src/renderer_choice.rs", "engine/nvforever/src/sony_pad.rs", "engine/nvforever/src/sony_pad/",
+]
+scenarios = ["load-phases-goodsprings"]
+
+[[rule]]
+name = "nuclear-sunset-launcher"
+always = true
+why = "the fork's launcher pages read the settings menu the game writes; nothing starts the launcher's window in a smoke run."
+paths = [
+  "crates/nvf-launcher/src/app/dash.rs", "crates/nvf-launcher/src/fork.rs", "crates/nvf-launcher/src/pad.rs",
+  "crates/nvf-launcher/src/pad/", "crates/nvf-launcher/src/presets.rs", "crates/nvf-launcher/src/shortcuts.rs",
+  "crates/nvf-launcher/src/front.rs",
+  "crates/nvf-launcher/src/bin/forever-sunset-helper.rs",
+]
+scenarios = ["settings-launcher-menu"]
+
 [[rule]]
 name = "dependencies"
 always = true
@@ -56,6 +93,17 @@ scenarios = [
   "load-phases-goodsprings", "new-game-pipeline-gate", "tiles-hud-hardcore", "save-write", "save-load",
   "esm-coverage", "script-sweep",
 ]
+
+[[rule]]
+name = "launcher-look"
+always = true
+why = "#6949: the launcher's styles and button pictures. No scenario starts the launcher, so none tests these files: the launcher's own tests do. A change selects the crate's baseline, as it would without this rule."
+paths = [
+  "crates/nvf-launcher/src/app/parts.rs", "crates/nvf-launcher/src/app/styles.rs", "crates/nvf-launcher/src/blend.rs",
+  "crates/nvf-launcher/src/button_look.rs", "crates/nvf-launcher/src/skin.rs", "crates/nvf-launcher/src/skin_geometry.rs",
+  "crates/nvf-launcher/src/skin_paint.rs",
+]
+scenarios = ["settings-launcher-menu"]
 
 [[rule]]
 name = "vendored-rapier"
@@ -91,6 +139,10 @@ baseline = ["bsa-check-shipped", "damaged-archive-stops-start"]
 
 [[crate]]
 dir = "crates/fnv-codemod"
+baseline = ["codemod-hello"]
+
+[[crate]]
+dir = "crates/fnv-codemod-wit"
 baseline = ["codemod-hello"]
 
 [[crate]]
@@ -148,6 +200,10 @@ baseline = ["nav-walks", "shoot-bottles", "ragdoll-floats"]
 [[crate]]
 dir = "crates/fnv-save"
 baseline = ["save-write", "save-load", "walkthrough-roundtrip"]
+
+[[crate]]
+dir = "crates/fnv-save-convert"
+baseline = ["save-write", "save-load"]
 
 [[crate]]
 dir = "crates/fnv-script"
@@ -248,6 +304,10 @@ baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
 [[crate]]
 dir = "engine/nvf-rtgi-live"
 baseline = ["rtgi-entry-start", "rtgi-window-goodsprings"]
+
+[[crate]]
+dir = "engine/nvf-clusters"
+none = "Off unless its row is on; its own check (cargo run -p nvf-clusters --example clusters-check) builds and traces on the GPU."
 
 [[crate]]
 dir = "engine/nvf-shader-tests"

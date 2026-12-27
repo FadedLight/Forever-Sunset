@@ -263,7 +263,8 @@ fn frame_generation_reason(windows: bool, availability: u8, phase: Option<&downl
 
 /// Whether the start's Frame generation choice is DLSS (`main`, from the command line and the
 /// INI as the row's own rule reads them): DLSS-G stays loaded from the start; otherwise it is
-/// unloaded before the window's swapchain is made and loaded when chosen (`frame_gen.rs`).
+/// unloaded before the window's swapchain is made, and DLSS chosen later waits for the next
+/// start (#9543, `crate::frame_gen::dlssg_wanted`).
 static FG_AT_START: AtomicBool = AtomicBool::new(false);
 
 /// `main` tells the loader the start's choice ([`FG_AT_START`]).
@@ -510,6 +511,15 @@ static DROPPED: Mutex<usize> = Mutex::new(0);
 /// once, and counted at the shutdown (`report_sl`).
 #[cfg_attr(not(windows), allow(dead_code))] // read and written by `note_sl`/`report_sl` only
 static SL_SAID: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// The most distinct Streamline log lines folded at once (#8610 follow-up), so a line carrying
+/// a pointer or handle (`0x7ff6…`, whose hex letters `sl_key` keeps) cannot keep adding keys
+/// and slow every callback over a long session. Past this, a new line takes the place of the
+/// oldest one that never repeated: Streamline's start alone says about 260 different lines, and
+/// with the list closed after them `Exceeded VRAM budget` was written 30,403 times in one
+/// session [observed: a log of 2026-12-26]. With only repeated lines left, a new one is pushed
+/// unfolded.
+#[cfg(windows)]
+const SL_SAID_CAP: usize = 256;
 
 fn push(level: Level, text: String) {
     let mut pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -541,6 +551,14 @@ fn note_sl(level: Level, text: &str) {
     if let Some(entry) = said.iter_mut().find(|(k, _)| *k == key) {
         entry.1 += 1;
         return;
+    }
+    if said.len() >= SL_SAID_CAP {
+        let Some(once) = said.iter().position(|(_, count)| *count == 1) else {
+            drop(said);
+            push(level, format!("DLSS: sl: {text}"));
+            return;
+        };
+        said.remove(once);
     }
     said.push((key, 1));
     drop(said);
@@ -656,6 +674,42 @@ fn ngx_errors_total() -> u64 {
     NGX.total()
 }
 
+/// The size DLSS draws at when that is not the chosen mode's (`sizing::overridden`): width and
+/// height in one, 0: the mode's own.
+static MODE_OVERRIDDEN: AtomicU64 = AtomicU64::new(0);
+
+/// What the player is told once when NVIDIA's setting decides the mode.
+pub(crate) const OVERRIDDEN_NOTE: &str = "NVIDIA's own settings choose the DLSS mode now ({size}), not this row. NVIDIA App, Graphics: set DLSS Override - Super Resolution to the application's setting.";
+
+pub(crate) fn set_mode_overridden(size: Option<UVec2>) {
+    MODE_OVERRIDDEN.store(size.map_or(0, |s| u64::from(s.x) << 32 | u64::from(s.y)), Ordering::Relaxed);
+}
+
+/// The size NVIDIA's own setting makes DLSS draw at, where it overrides the chosen mode.
+pub(crate) fn mode_overridden() -> Option<UVec2> {
+    let v = MODE_OVERRIDDEN.load(Ordering::Relaxed);
+    (v != 0).then(|| UVec2::new((v >> 32) as u32, v as u32))
+}
+
+/// [`OVERRIDDEN_NOTE`] while it is so and DLSS draws.
+pub(crate) fn overridden_note(world: &World) -> Option<String> {
+    let size = mode_overridden()?;
+    (crate::upscaler::effective(world).upscaler() == crate::upscaler::Upscaler::Dlss)
+        .then(|| fnv_util::words::trf(OVERRIDDEN_NOTE, &[("size", &format!("{}x{}", size.x, size.y))]))
+}
+
+/// Tells the player once a run ([`OVERRIDDEN_NOTE`]).
+fn tell_overridden(world: &mut World, mut told: Local<bool>) {
+    if *told || mode_overridden().is_none() {
+        return;
+    }
+    let Some(text) = overridden_note(world) else { return };
+    let Some(mut corner) = world.get_resource_mut::<nvf_play::corner_messages::CornerMessages>() else { return };
+    corner.push(text.clone().into());
+    *told = true;
+    warn!("DLSS: {text}");
+}
+
 /// Writes the waiting lines to the log.
 fn drain_log() {
     let lines = std::mem::take(&mut *PENDING.lock().unwrap_or_else(PoisonError::into_inner));
@@ -686,7 +740,7 @@ impl Plugin for DlssInitPlugin {
     /// `NVF_DLSS_PRELOAD=0` unless DLSS is chosen (`upscaler::UpscalerStartup::loads_streamline`).
     fn build(&self, app: &mut App) {
         LOADER_RAN.store(true, Ordering::Relaxed);
-        app.add_systems(First, drain_log);
+        app.add_systems(First, (drain_log, tell_overridden));
         start(app);
     }
 
@@ -1132,8 +1186,13 @@ pub fn render_plugin(benchmarking: bool) -> bevy::render::RenderPlugin {
     // Benchmark diagnostics need timestamps. Pipeline-statistics queries can be left
     // open by the exterior prepass when its draw list is still being built.
     let disabled_features = benchmarking.then_some(wgpu::Features::PIPELINE_STATISTICS_QUERY);
+    let mut settings = bevy::render::settings::WgpuSettings { adapter_name, adapter_choice, memory_hints, disabled_features, ..default() };
+    // DX12's compiler: the DXC beside the program when the working folder has none (renderer_choice.rs).
+    if let Some(compiler) = crate::renderer_choice::dx12_compiler() {
+        settings.dx12_shader_compiler = compiler;
+    }
     bevy::render::RenderPlugin {
-        render_creation: bevy::render::settings::WgpuSettings { adapter_name, adapter_choice, memory_hints, disabled_features, ..default() }.into(),
+        render_creation: settings.into(),
         ..default()
     }
 }

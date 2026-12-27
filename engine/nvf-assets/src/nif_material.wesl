@@ -82,6 +82,7 @@ import bevy_pbr::{
 @if(NVF_SURFACE_WEATHER && !PREPASS_PIPELINE) import nvf_assets::terrain_pbr::{wet_ground, wet_clothing};
 @if(TERRAIN_ANTI_TILING) import nvf_assets::terrain_pbr::{terrain_footprint_from_derivatives, terrain_pbr_standard};
 @if(NVF_TERRAIN_MACRO && !PREPASS_PIPELINE) import nvf_assets::terrain_macro::terrain_macro_apply;
+@if(NVF_GROUND_DETAIL && !PREPASS_PIPELINE) import nvf_assets::terrain_macro::terrain_grain_apply;
 
 @if(PREPASS_PIPELINE) import bevy_pbr::{
     prepass::io::{VertexOutput, FragmentOutput},
@@ -130,7 +131,7 @@ import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_mate
 @if(NVF_PBR_VIEW_OCCLUSION && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_OCCLUSION_TEXTURE_BIT;
 @if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE) import nvf_assets::nif_surface_bindings::height_texel;
 @if((NVF_PBR_VIEW_HEIGHT || NVF_SURFACE_WEATHER) && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_DEPTH_MAP_BIT;
-@if((NVF_SKIN_SSS || NVF_OUTFIT || NVF_PHYSICAL_PBR) && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT;
+@if((NVF_SKIN_SSS || NVF_OUTFIT || NVF_PHYSICAL_PBR || NVF_METAL_RUST) && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT;
 @if(NVF_PBR_PARALLAX_MASK && !PREPASS_PIPELINE) import bevy_pbr::render::pbr_types as parallax_mask_types;
 @if(MESH_TERRAIN_BLEND) import nvf_assets::nif_surface_bindings::{mesh_terrain_lookup, mesh_terrain_view, mesh_terrain_shading, mesh_terrain_unlit_view, mesh_terrain_diagnostic, mesh_terrain_blend_normal, mesh_terrain_target_colour, mesh_terrain_target_normal, mesh_terrain_face_up, MeshTerrainInputs, LOOKUP_SUCCESS, LAND_ROUGHNESS, LAND_REFLECTANCE};
 @if(!NIF_SURFACE_BLEND) import nvf_assets::nif_surface_bindings::{env_cube_texel, env_mask_texel, env_mask_alpha};
@@ -1088,8 +1089,15 @@ fn nif_fragment(
     // black bright almost to the black edge: a glow card's soft wash became a board.
     var vin = in;
     @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) vin.uv = in.uv + eye_shift;
+    // An additive shape's (z 2) by the power add_display takes back, so the stored value is
+    // what the display-value sum adds: the sRGB curve's straight foot near black came back as
+    // several grey levels, and a glow card ended in a step at its black outline (#9699).
     @if(VERTEX_COLORS) if surface.emissive_rule.z > 0.5 {
-        vin.color = vec4(display_to_linear(in.color.rgb), in.color.a);
+        var vertex_light = display_to_linear(in.color.rgb);
+        @if(!ADD_LINEAR) if surface.emissive_rule.z > 1.5 {
+            vertex_light = pow(max(in.color.rgb, vec3(0.0)), vec3(2.2));
+        }
+        vin.color = vec4(vertex_light, in.color.a);
     }
     @if(!TERRAIN_ANTI_TILING) var pbr_input = pbr_input_from_standard_material(vin, is_front);
     @if(TERRAIN_ANTI_TILING) var pbr_input = terrain_pbr_standard(vin, is_front, terrain_fp);
@@ -1332,6 +1340,34 @@ fn nif_fragment(
             pbr_input.material.perceptual_roughness = clamp(sqrt(a_filtered), r_cal, 0.98);
             pbr_input.material.reflectance = min(pbr_input.material.reflectance, vec3(0.38));
         }
+    }
+    // NVF_METAL_RUST (the Metal and rust row) [design]: the game's textures have no roughness
+    // map, so each pixel is judged by what they do have. Dark, saturated, warm colour under a
+    // low specular mask is rust (or raw wood and brick, as dull): rough, little highlight and
+    // hardly any environment map. Colourless and strongly masked is bare metal: smoother, a
+    // stronger highlight and reflection. Gold and brass, bright or strongly masked, are neither.
+    // Shapes shaded from an authored set, and outfits under Physical lighting, have their own.
+    @if(NVF_METAL_RUST && !PREPASS_PIPELINE) var metal_shine = 1.0;
+    @if(NVF_METAL_RUST && !PREPASS_PIPELINE && !NVF_OUTFIT && VERTEX_UVS_A) if surface.emissive_rule.w < 0.5 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_SPECULAR_TEXTURE_BIT) != 0u {
+        let c = pbr_input.material.base_color.rgb;
+        let c_max = max(c.r, max(c.g, c.b));
+        let sat = (c_max - min(c.r, min(c.g, c.b))) / max(c_max, 1e-4);
+        let mask = normal_map_texel(in.instance_index, (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy).a;
+        let warm = select(0.0, 1.0, c.r >= c.g && c.g >= c.b);
+        let rust = warm * smoothstep(0.55, 0.80, sat) * (1.0 - smoothstep(0.30, 0.60, c_max)) * (1.0 - smoothstep(0.35, 0.70, mask));
+        let bare = (1.0 - smoothstep(0.15, 0.40, sat)) * smoothstep(0.25, 0.60, mask);
+        let rough = pbr_input.material.perceptual_roughness;
+        pbr_input.material.perceptual_roughness = clamp(mix(mix(rough, max(rough, 0.92), rust), rough * 0.72, bare), 0.15, 1.0);
+        pbr_input.material.reflectance = min(pbr_input.material.reflectance * mix(1.0, 0.35, rust) * (1.0 + 0.5 * bare), vec3(1.0));
+        metal_shine = mix(1.0, 0.15, rust) * (1.0 + 0.35 * bare);
+    }
+    // NVF_RIM_LIGHT (the Rim light row): how round the shape is here, 1 for people and creatures.
+    // A flat wall or floor seen at a slant is all edge and must not glow, so a still shape takes
+    // the rim only where its own normal turns within a few tens of units [design].
+    @if(NVF_RIM_LIGHT && !PREPASS_PIPELINE) var rim_round = 1.0;
+    @if(NVF_RIM_LIGHT && !PREPASS_PIPELINE && !SKINNED) {
+        let bend = length(fwidth(normalize(pbr_input.world_normal)));
+        rim_round = smoothstep(0.015, 0.060, bend / max(distance(view.world_position, in.world_position.xyz) * 0.0011, 1e-3));
     }
     // NVF_PBR_PARALLAX_MASK (nvf-assets authored.rs `parallax_mask`, a development switch, off
     // unless NVF_PBR_PARALLAX_MASK=1 at the start): an alpha-tested shape may carry a height
@@ -1631,7 +1667,13 @@ fn nif_fragment(
             );
             pbr_input.material.base_color = vec4(tm.albedo, pbr_input.material.base_color.a);
             pbr_input.N = tm.normal;
-            pbr_input.material.perceptual_roughness = tm.roughness;
+            // Display lighting keeps the game's own gloss.
+            @if(NVF_PHYSICAL_PBR) pbr_input.material.perceptual_roughness = tm.roughness;
+        }
+        @if(NVF_GROUND_DETAIL && !PREPASS_PIPELINE) {
+            let grain = terrain_grain_apply(in.world_position.xyz, view.world_position.xyz, pbr_input.material.base_color.rgb, pbr_input.N, pbr_input.material.perceptual_roughness);
+            pbr_input.material.base_color = vec4(grain.albedo, pbr_input.material.base_color.a);
+            pbr_input.N = grain.normal;
         }
         @if(!PREPASS_PIPELINE && SHADE_LIGHT) pbr_input = apply_shade_light(pbr_input);
         // [design] The existing outfit classification also covers non-physical views.
@@ -1709,7 +1751,29 @@ fn nif_fragment(
         // The lit colour without the hot light, for the environment map's received-light
         // debug switch below.
         @if(!NIF_SURFACE_BLEND) let lit_rgb = out.color.rgb;
-        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a);
+        // NVF_RIM_LIGHT: a Schlick-shaped edge light, the light the fragment receives (its lit
+        // colour over its own) half in the surface's colour, so an edge in the dark stays dark
+        // [design]. Half as strong under Physical lighting, whose highlights have a Fresnel term.
+        @if(NVF_RIM_LIGHT && !PREPASS_PIPELINE && !BLEND_MULTIPLY) {
+            let rim_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+            if rim_round > 0.0 && rim_mode != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && rim_mode != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_PREMULTIPLIED && rim_mode != STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD {
+                let own = pbr_input.material.base_color.rgb;
+                let received = clamp(out.color.rgb / max(own, vec3(0.04)), vec3(0.0), vec3(1.0));
+                let edge = 1.0 - saturate(dot(pbr_input.N, pbr_input.V));
+                var rim_strength = 0.16;
+                @if(NVF_PHYSICAL_PBR) rim_strength = 0.08;
+                let rim = rim_strength * rim_round * edge * edge * edge * edge;
+                out.color = vec4(out.color.rgb + received * mix(own, vec3(1.0), 0.5) * pbr_input.diffuse_occlusion * rim, out.color.a);
+            }
+        }
+        // emissive_rule.y on a lit shape (nif_spawn.rs `shape_emissive_rule`): an ordinary lit
+        // emitter's light only fills the pixel up to its surface colour [hypothesis, nif.md §6
+        // "Emissive light"]. (y is otherwise read only on the unlit path below.)
+        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if surface.emissive_rule.y > 0.5 {
+            out.color = vec4(min(out.color.rgb + hot_e, max(out.color.rgb, pbr_input.material.base_color.rgb)), out.color.a);
+        } else {
+            out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a);
+        }
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) out.color = vec4(out.color.rgb + hot_e, out.color.a);
         // Environment map (nif_material.rs NifSurface::env, env_how; docs/spec-notes/nif.md
         // §6 "Window glass and environment maps", "Environment maps on other shapes"): the
@@ -1757,8 +1821,8 @@ fn nif_fragment(
                 mask = env_mask_alpha(in.instance_index, (standard_material(in.instance_index).uv_transform * vec3(in.uv, 1.0)).xy);
             }
             var reflection = env_cube_texel(in.instance_index, dir) * surface.env.x * mask * env_fade;
-            // × the scene light (env_how.y 2, the default for shapes without the window
-            // flag; env_scene_light above).
+            // × the scene light (env_how.y 2, the default for every shape, window shapes
+            // too since #6255 and #8583; env_scene_light above).
             if surface.env_how.y > 1.5 {
                 reflection *= env_scene_light();
             }
@@ -1774,7 +1838,9 @@ fn nif_fragment(
             // modulate by received fragment lighting (unless NVF_PLAY_DEBUG_ENV_LIGHT already
             // applied it above) and a Schlick-shaped Fresnel weight so dark satin/gunmetal
             // surfaces stay natural head-on and in shade instead of turning into bright chrome
-            // in linear HDR space, while keeping window panes (env_how.z >= 0.5) bright [design].
+            // in linear HDR space. Window shapes (env_how.z >= 0.5) skip this weight: a pane's
+            // reflection shows from its unlit side, dimmed only by the scene light [design].
+            @if(NVF_METAL_RUST && !PREPASS_PIPELINE) reflection *= select(1.0, metal_shine, surface.env_how.z < 0.5);
             if surface.env_how.z < 0.5 {
                 let ndotv = max(dot(pbr_input.N, pbr_input.V), 0.0001);
                 let fresnel_w = select(0.18 + 0.82 * pow(1.0 - ndotv, 3.0), 0.08 + 0.92 * pow(1.0 - ndotv, 4.0), surface.env.y < 0.5);

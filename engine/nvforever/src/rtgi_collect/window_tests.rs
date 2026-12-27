@@ -180,7 +180,7 @@ fn lamp(w: &mut World, parent: Option<Entity>, at: [f32; 3], range: f32) -> Enti
 
 /// The window's light (#3009, the exterior window's sun): the lamps under its loaded exterior cells
 /// whose sphere meets its box (one inside, one outside whose sphere reaches in), not those whose
-/// sphere stays out, of another cell or of none; the directional and the ambient of the frame, as a
+/// sphere stays out, of another cell or of none (but a marked one of none, the war show's); the directional and the ambient of the frame, as a
 /// room's capture reads them; and the same directional and ambient alone (`Lighting::sky`).
 #[test]
 fn a_window_takes_the_lamps_that_reach_its_box_and_the_sun() {
@@ -191,13 +191,17 @@ fn a_window_takes_the_lamps_that_reach_its_box_and_the_sun() {
     lamp(&mut w, Some(near), [1150.0, 500.0, 500.0], 100.0);
     lamp(&mut w, Some(interior), [500.0; 3], 100.0);
     lamp(&mut w, None, [400.0; 3], 100.0);
+    for at in [[600.0; 3], [1150.0, 500.0, 500.0]] {
+        let open = lamp(&mut w, None, at, 100.0);
+        w.entity_mut(open).insert(super::capture::WindowLamp);
+    }
     let sun = Transform::IDENTITY.looking_to(Vec3::new(0.6, -0.8, 0.0), Vec3::Y);
     w.spawn((DirectionalLight { illuminance: 1000.0, color: Color::linear_rgb(0.9, 0.8, 0.7), ..default() }, GlobalTransform::from(sun), InheritedVisibility::VISIBLE));
     let window = scope([near].into_iter().collect());
     let (o, census) = w.run_system_once(move |c: Capture| c.take_box(&window, &CaptureLimits::default(), true)).unwrap().unwrap();
     let mut at: Vec<[f32; 3]> = o.lamps.iter().map(|l| l.position).collect();
     at.sort_by(|a, b| a[0].total_cmp(&b[0]));
-    assert_eq!(at, [[500.0; 3], [1050.0, 500.0, 500.0]], "{inside:?} {reaching:?}");
+    assert_eq!(at, [[500.0; 3], [600.0; 3], [1050.0, 500.0, 500.0]], "{inside:?} {reaching:?}");
     assert_eq!(census.transient, 0);
     let e = bevy::camera::Exposure::default().exposure();
     let to_source = o.directionals.first().map(|d| d.to_source.0).unwrap_or_default();

@@ -16,6 +16,8 @@ WIT contract lives in
 
 ## Manifest (`codemod.toml`) & capabilities
 
+Mods that say `api = "0.4.1"` load as `0.4`: there is no 0.4.1, and write `0.4` in a new mod.
+
 Set `api = "0.4"` in `codemod.toml` and request only the permissions your mod
 uses. Requesting any `0.4` token in an older manifest (`0.1`–`0.3.1`) fails
 load validation; missing a required token fails component preflight and runtime

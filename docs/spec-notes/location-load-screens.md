@@ -1,7 +1,7 @@
 # Spec note: optional location-specific loading screen preference (`location-load-screens`, #3844)
 
 Covers the optional, off-by-default NVForever setting `location-load-screens`
-(`Display › Interface` — **Location-specific loading screens**), preferring matching
+(`Interface › Menus and HUD` — **Location-specific loading screens**), preferring matching
 location-specific `LSCR` records over generic loading screens when entering a cell or
 worldspace, per the 2026-11-24 owner ruling on `#3607` (`docs/design/extender-compat.md`
 §2 and §8: JIP LN `[GamePatches]` are not read from `jip_nvse.ini`; wanted patches become
@@ -30,7 +30,7 @@ from JIP LN's plugin) or unobserved edge cases (`[hypothesis]`):
   `location-load-screens` (**Location-specific loading screens**), registered in
   `engine/nvf-play/src/loading.rs` (`LocationLoadScreens` resource, synced live into
   `Loading::prefer_location` by `sync_location_load_screens`), placed under the existing
-  `Display › Interface` category in `crates/nvf-settings-layout/src/lib.rs` (after
+  `Interface › Menus and HUD` category in `crates/nvf-settings-layout/src/lib.rs` (after
   `crosshair-style`, before the scale sliders), persisted in `NVForever.ini` `[Settings]`,
   and **off by default** (`false`).
 - **[design] Deterministic selection among multiple matching screens and script-forced

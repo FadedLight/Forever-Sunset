@@ -82,7 +82,7 @@ pub fn dir_of(channel: Channel, this: Channel, here: &Path) -> Option<PathBuf> {
 
 /// Whether `dir` holds an install a launcher can be started from: the launcher and the game.
 pub fn installed(dir: &Path) -> bool {
-    dir.join(update::launcher_exe()).is_file() && dir.join(&update::programs()[0]).is_file()
+    update::launcher_program(dir).is_file() && update::game_program(dir).is_some()
 }
 
 /// At start: the folder of the other channel's launcher to hand over to, when the INI wants

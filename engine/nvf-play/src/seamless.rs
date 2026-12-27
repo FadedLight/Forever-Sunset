@@ -13,10 +13,10 @@
 //! loading screen at every load door.
 //!
 //! This module holds the types every part shares (the contract):
-//! - [`SeamlessSettings`]: the `seamless-doors` settings row (NVF Features, off) and the
-//!   `seamless-door-transition` row under it ([`DoorTransition`], Instant by default): a
-//!   faded choice fades every crossing to black and back, its third standing the door used
-//!   ajar ([`Ajar`]) [design, #8227].
+//! - [`SeamlessSettings`]: the `seamless-doors` settings row (NVF Features, on by default
+//!   here) and the `seamless-door-transition` row under it ([`DoorTransition`], Instant by
+//!   default): a faded choice fades every crossing to black and back, its third standing the
+//!   door used ajar ([`Ajar`]) [design, #8227].
 //! - [`Staged`]: whether doors go through with no loading screen now, the transition now,
 //!   the staged place (its door link and phase) and a crossing under way. Written by
 //!   [`stage`] (the rows, the selection, readiness), activation (`activate.rs`:
@@ -65,8 +65,9 @@ use fnv_world::doorway::DoorFrame;
 use crate::settings::{add_choice_list, add_setting, ChoiceList, Setting};
 use crate::Location;
 
-/// The settings row (`seamless-doors`, NVF Features › World Interaction), off by default.
-#[derive(Resource, Default, Debug, Clone, Copy)]
+/// The settings row (`seamless-doors`, NVF Features › World Interaction), ON by default
+/// [owner 2026-12-13: the doors go through without a loading screen unless switched off].
+#[derive(Resource, Debug, Clone, Copy)]
 pub struct SeamlessSettings {
     pub on: bool,
     /// The `seamless-door-transition` row: how a crossing looks (#8227).
@@ -137,6 +138,12 @@ impl Staged {
     /// The door a crossing under way has ajar, if any ([`Crossing::ajar_at`]).
     pub fn ajar(&self, now: f32) -> Option<Ajar> {
         self.crossing.as_ref()?.ajar_at(now)
+    }
+}
+
+impl Default for SeamlessSettings {
+    fn default() -> Self {
+        Self { on: true, transition: DoorTransition::default() }
     }
 }
 
@@ -548,8 +555,8 @@ impl Plugin for SeamlessPlugin {
         stage::build(app);
         fade::build(app);
         swap::build(app);
-        // NVF Features › World Interaction, off by default [owner 2026-12-04, #5771; confirmed
-        // owner 2026-12-06, #6118].
+        // NVF Features › World Interaction, on by default [owner 2026-12-13; it was off from
+        // owner 2026-12-04, #5771, confirmed 2026-12-06, #6118].
         add_setting(
             app,
             Setting {

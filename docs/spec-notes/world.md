@@ -757,6 +757,12 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     moved with it every frame, with the model's particle systems emitting there (world
     space particles stay where they fell). Log: `weather fx: precipitation <model> on for
     <weather>` / `… off`.
+  - **Rain without a model** [design, 2026-12-06]: no weather in the masters has a `MODL`
+    (above), so the lens rain and Wet World (which the NVR look gates on
+    `WeatherFx::falling()`) never ran. `falling()` is now also true while a shown weather
+    rains: Rainy in its flags or class (`weather_fx::rains`) and past its precipitation fade
+    bytes (`rain_falls`). Log: `weather fx: rain falls / stops (<weather>)`. No 3D drops are
+    drawn without a model.
   - **Lightning** flashes in a weather with a lightning frequency above 0 that is Rainy
     or has a Thunder sound [hypothesis: TriggerLightningFX "only work[s] when ... it is
     raining"; the clear weathers' 255 would otherwise flash], over the same share of the
@@ -938,7 +944,8 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     weather uses layer 3 (`LowerLayer`). The original shows scattered clouds over Freeside
     at noon; ours showed none, in the 3 November build as well. `CloudDome` is 0 to 6 %
     farther from the centre than `atmosphere.nif`'s dome, and the renderer's sort bias on
-    the blended sky parts also acts as a depth bias of about 14 % of the distance, so the
+    the blended sky parts then also acted as a depth bias of about 14 % of the distance
+    (taken out since, #8371: it now orders the draws only), so the
     shape failed the depth test against the dome at its own size, at 0.97 and at 0.9 of
     it; at 0.75 it is drawn. The same texture on layer 3 (`NVWastelandHazy`) always showed
     [observed: own renders; the bias mechanism is a hypothesis that fits these figures].
@@ -1320,10 +1327,13 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   the Mojave 23:00 views by several EV (windmill and buildings far lighter than the
   original's, whose frames match ours without adaptation). With the mask those views
   match; the Dead Money exteriors, the Strip and Primm (fx audit spots) move by 0.1 EV
-  or less. Still lifted: a view that is mostly sky with a dark object (the windmill seen
-  60° up, 10 % / 50 % / 90 % levels (0, 0, 1) original, (10, 27, 131) ours): the dark
+  or less. A view that is mostly sky with a dark object was still lifted (the windmill
+  seen 60° up, 10 % / 50 % / 90 % levels (0, 0, 1) original, (10, 27, 131) ours): the dark
   object alone averages under the reference. The original's meter may be a plain
-  average, which bright lights and the moon would hold up [hypothesis, unchecked].
+  average, which bright lights and the moon would hold up [hypothesis, unchecked]. As
+  built since 2026-12-25: the lift fades with the world's share of the picture, all of it
+  from three tenths, none up to a tenth (`eye_adapt.rs` `lift_share`) [engineering choice;
+  not yet compared with the original's frame again].
   The Strip at night (2026-10-25): its adapter NVTheStripNightIS sets Target LUM 4, so
   the reference is −5.3 EV, and with Bevy's default meter (the 10-90 % of the histogram)
   the frames of the owner's spot (also `fx_strip_b`) were lifted about 0.3 EV (sidewalk
@@ -1604,6 +1614,10 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   original at noon shows no reflection either, not of the sky nor of the pipe above it,
   only a dim grey-olive body (about sRGB 70,69,54) [observed: capture `gs_source`,
   2026-11-06], which fits the rule. Since the change both are drawn without reflection.
+  A placeable water that a script enables is drawn the same way (#9483) [design: nothing in
+  its record tells the two apart]. Until then it was its model's untextured shape: the
+  water of the X-17 Meteorological Station (REFR 0x0301581E), which the station's script
+  enables [observed: the player's log on #9483].
   Still different, and not this rule's: the body colour. The fountain is darker in ours
   (about 17,40,21, the deep colour lit, against the original's 61,77,39, about the
   shallow colour lit) and the trough bluer (about 70,82,83, NVCleanWaterGS's shallow

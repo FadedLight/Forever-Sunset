@@ -497,6 +497,12 @@ pub(super) fn layout_hud_overlay(ui: &Ui, root: TileId, measure: &Measure<'_>, t
     layout_in(ui, root, measure, Context { t15, locus: Locus::ExplicitFalse, ..Default::default() }, true)
 }
 
+/// [`layout_hud_overlay`] keeping hidden subtrees, for the HUD Layout editor's boxes
+/// (`crate::hud_layout`) [design].
+pub(crate) fn layout_hud_overlay_all(ui: &Ui, root: TileId, measure: &Measure<'_>, t15: bool) -> Vec<DrawItem> {
+    layout_in(ui, root, measure, Context { t15, locus: Locus::ExplicitFalse, ..Default::default() }, false)
+}
+
 /// [design] Lay out an isolated live subtree rooted at `root` without inheriting ancestor
 /// offsets, clips, alpha, or hidden flags from tiles above `root` (used by projected-UI
 /// painting so a subtree kept hidden in the main HUD can render into an off-screen target).

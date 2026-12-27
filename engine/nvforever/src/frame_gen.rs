@@ -155,17 +155,94 @@ impl Default for DlssgFrames {
 }
 
 /// What the row asks of DLSS Frame Generation this frame, for the render world
-/// (`dlss/frame_gen.rs` `follow_request`): on when DLSS is chosen and can run
-/// ([`dlss_unavailable_reason`]), and the frames to generate.
+/// (`dlss/frame_gen.rs` `follow_request`): whether DLSS-G is to be loaded ([`dlssg_wanted`]),
+/// whether it is only held (loaded with its mode off, as in menus: no upscaler draws), and the
+/// frames to generate.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DlssgRequest {
     pub on: bool,
+    pub held: bool,
     pub frames: u32,
+}
+
+/// `NVF_DLSSG_LIVE_LOAD=1`: DLSS-G is loaded in play as soon as it is chosen, as before #9543,
+/// to look for the cause of that freeze on a card that can run it.
+static LIVE_LOAD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("NVF_DLSSG_LIVE_LOAD").is_ok_and(|v| v.trim() == "1"));
+
+/// What stands between a DLSS choice and generated frames, for [`dlssg_wanted`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DlssgBar {
+    None,
+    /// No upscaler DLSS-G can work with draws: its mode goes off, it may stay loaded.
+    Upscaler,
+    /// Anything else (the files, the GPU, vsync): it must not be loaded.
+    Other,
+}
+
+/// Whether DLSS-G is to be loaded, and whether it is only held with its mode off (#9543).
+///
+/// Loading it in play (`slSetFeatureLoaded(true)` and a new swapchain) froze two players' games
+/// as play resumed, one of them after minutes of generated frames before it was unloaded
+/// [observed: the logs of #9543]; what is waited for there is not known. So [design]:
+/// - it is loaded only at the start of the game, for a DLSS choice saved by then; chosen later
+///   it waits for the next start ([`dlssg_waits`]). `live` (`NVF_DLSSG_LIVE_LOAD=1`) loads it
+///   at once;
+/// - the upscaler going off no longer unloads it: its mode goes off, as in every menu, so it
+///   generates again when an upscaler draws again, with nothing loaded in between.
+fn dlssg_wanted(chosen: bool, bar: DlssgBar, loaded: bool, live: bool) -> (bool, bool) {
+    if !chosen {
+        return (false, false);
+    }
+    match bar {
+        DlssgBar::None => (loaded || live, false),
+        DlssgBar::Upscaler => (loaded, loaded),
+        DlssgBar::Other => (false, false),
+    }
+}
+
+/// Why a DLSS choice that could run does not yet, in the log's words.
+const DLSSG_WAITS: &str = "it starts at the next start of the game: loading it in play can freeze the game, #9543";
+
+/// The Frame generation row's note while its DLSS choice waits for the next start.
+pub(crate) const DLSSG_WAITS_NOTE: &str = "DLSS frame generation starts the next time the game starts; no frames are generated until then.";
+
+/// Whether DLSS is chosen and could run, but was not loaded at this start ([`dlssg_wanted`]).
+fn dlssg_waits(world: &World) -> bool {
+    waits(chosen_dlss(world), || dlss_unavailable_reason(world).is_none(), crate::dlss::frame_generation_loaded(), *LIVE_LOAD)
+}
+
+fn waits(chosen: bool, can_run: impl FnOnce() -> bool, loaded: bool, live: bool) -> bool {
+    chosen && !loaded && !live && can_run()
+}
+
+fn chosen_dlss(world: &World) -> bool {
+    world.get_resource::<FrameGeneration>().is_some_and(|f| f.kind == FrameGenKind::Dlss)
+}
+
+/// The row's note while FSR's frame generation runs on a screen of 75 Hz or less.
+pub(crate) const SLOW_SCREEN_NOTE: &str = "This screen's refresh rate holds the game itself under 40 frames a second with FSR (about 30 at 60 Hz): smoother to watch, but more input lag. Off answers faster.";
+
+/// Whether FSR's frame generation holds the real frames under 40 a second on this screen.
+fn slow_screen(refresh: Option<u32>) -> bool {
+    (1..40).contains(&real_frame_cap(refresh))
+}
+
+/// The Frame generation row's note now: [`DLSSG_WAITS_NOTE`] or [`SLOW_SCREEN_NOTE`] while it is
+/// true.
+pub(crate) fn note_now(world: &World) -> Option<String> {
+    let note = if dlssg_waits(world) {
+        DLSSG_WAITS_NOTE
+    } else if usable(world) && slow_screen(world.get_resource::<crate::frame_pace::Refresh>().and_then(|r| r.millihertz)) {
+        SLOW_SCREEN_NOTE
+    } else {
+        return None;
+    };
+    Some(fnv_util::words::tr(note).to_string())
 }
 
 /// Why the row's DLSS choice cannot run now, in the settings page's words: the loader's reason
 /// (`dlss::frame_generation_unavailable`: the files, the GPU, Windows' GPU scheduling, the
-/// driver), no upscaler drawing (DLSS-G takes the upscaler's depth and motion), or Vertical sync
+/// driver), no upscaler drawing (DLSS-G takes the upscaler's depth and motion), HDR output, or Vertical sync
 /// (DLSS-G requires vsync off on Vulkan [observed: its requirements' "vsync off required yes",
 /// fork-notes `fg-spike-results.md`; documented: "VSync with Frame Generation is only supported
 /// on D3D12", `ProgrammingGuideDLSS_G.md` §22.5]). Variable refresh is no bar: while DLSS-G is
@@ -174,14 +251,46 @@ pub struct DlssgRequest {
 pub fn dlss_unavailable_reason(world: &World) -> Option<&'static str> {
     if let Some(why) = crate::dlss::frame_generation_unavailable(|| crate::settings::dlss_download_offered(world)) {
         Some(why)
-    } else if crate::upscaler::effective(world).sgsr2().is_some() || crate::upscaler::effective(world).bilinear().is_some() {
-        Some("Needs FSR 3.1 or DLSS")
-    } else if !crate::upscaler::temporal_active(world) {
-        Some("Needs an upscaler")
-    } else if world.resource::<crate::frame_pace::FramePace>().sync == crate::frame_pace::DisplaySync::Vsync {
+    } else if let Some(why) = dlssg_upscaler_reason(world) {
+        Some(why)
+    } else if scrgb_only() {
+        // DLSS-G takes no FP16 scRGB back buffer; with HDR it wants 10 bits in HDR10
+        // [documented: `ProgrammingGuideDLSS_G.md` §11.0]. While it is loaded the window is
+        // HDR10 (`hdr.rs` `ask_hdr10`), where the screen's surface offers that. With scRGB it ran
+        // with status eOk yet presented one frame per real frame [observed: RTX 4060 Ti, driver
+        // 621.47, 2026-12-12, "430 real frames, 430 presented"].
+        Some("Needs HDR10")
+    } else if world.resource::<crate::frame_pace::FramePace>().sync.bars_dlssg() {
         Some("Needs vsync off")
     } else {
         None
+    }
+}
+
+/// The window is HDR and its surface offers scRGB but no HDR10.
+fn scrgb_only() -> bool {
+    use bevy::render::view::window::{NVF_HDR10_OFFERED, NVF_HDR_SURFACE_ACTIVE};
+    crate::hdr::on() && NVF_HDR_SURFACE_ACTIVE.load(Ordering::Relaxed) && !NVF_HDR10_OFFERED.load(Ordering::Relaxed)
+}
+
+/// Why DLSS-G cannot work with what draws the world now: it takes an upscaler's depth and motion.
+fn dlssg_upscaler_reason(world: &World) -> Option<&'static str> {
+    let effective = crate::upscaler::effective(world);
+    if effective.sgsr2().is_some() || effective.bilinear().is_some() {
+        Some("Needs FSR 3.1 or DLSS")
+    } else if !effective.is_temporal() {
+        Some("Needs an upscaler")
+    } else {
+        None
+    }
+}
+
+/// [`dlss_unavailable_reason`] for [`dlssg_wanted`]. Vertical sync bars DLSS-G whatever draws.
+fn dlssg_bar(world: &World) -> DlssgBar {
+    match dlss_unavailable_reason(world) {
+        None => DlssgBar::None,
+        Some(why) if dlssg_upscaler_reason(world) == Some(why) && !world.resource::<crate::frame_pace::FramePace>().sync.bars_dlssg() => DlssgBar::Upscaler,
+        Some(_) => DlssgBar::Other,
     }
 }
 
@@ -378,10 +487,14 @@ fn add_switch_systems(app: &mut App) {
 
 /// DLSS Frame Generation's request for the render world, before the frame pacing: with Variable
 /// refresh, the window's present mode follows it (`frame_pace::apply_vsync`), so the swapchain
-/// DLSS-G's load makes in this frame's extraction is already made with vsync off.
+/// DLSS-G's load makes in this frame's extraction is already made with vsync off. DLSS-G is
+/// loaded or unloaded only in an extraction, while this world waits, so whether it is loaded
+/// does not change under this system.
 fn request_dlssg(world: &mut World) {
+    let (on, held) = dlssg_wanted(chosen_dlss(world), dlssg_bar(world), crate::dlss::frame_generation_loaded(), *LIVE_LOAD);
     let request = DlssgRequest {
-        on: world.resource::<FrameGeneration>().kind == FrameGenKind::Dlss && dlss_unavailable_reason(world).is_none(),
+        on,
+        held,
         // At most what the GPU allows once it is known (`DLSSGState::numFramesToGenerateMax`).
         frames: world.resource::<DlssgFrames>().0.clamp(1, match crate::dlss::frame_generation_max() {
             0 => 3,
@@ -423,12 +536,17 @@ fn follow_switch(world: &mut World) {
 /// What [`log_switch`] last said: the choice, why it cannot run, the refresh rate.
 type SwitchState = (FrameGenKind, Option<&'static str>, Option<u32>);
 
+/// What [`log_switch`] says of a DLSS choice that could run but waits for the next start.
+fn dlss_waits_line() -> String {
+    format!("frame generation: DLSS chosen: {DLSSG_WAITS}")
+}
+
 fn log_switch(world: &World, mut said: Local<Option<SwitchState>>) {
     let kind = world.resource::<FrameGeneration>().kind;
     let reason = match kind {
         FrameGenKind::Off => None,
         FrameGenKind::Fsr => unavailable_reason(world),
-        FrameGenKind::Dlss => dlss_unavailable_reason(world),
+        FrameGenKind::Dlss => dlss_unavailable_reason(world).or_else(|| dlssg_waits(world).then_some(DLSSG_WAITS)),
     };
     let refresh = world.resource::<crate::frame_pace::Refresh>().millihertz;
     let now = (kind, reason, refresh);
@@ -439,6 +557,7 @@ fn log_switch(world: &World, mut said: Local<Option<SwitchState>>) {
     *said = Some(now);
     let on = kind == FrameGenKind::Fsr;
     match (kind, reason) {
+        (FrameGenKind::Dlss, Some(DLSSG_WAITS)) => return info!("{}", dlss_waits_line()),
         (FrameGenKind::Dlss, Some(why)) => return warn!("frame generation: DLSS chosen but not running ({why})"),
         (FrameGenKind::Dlss, None) => {
             return info!("frame generation: DLSS Frame Generation (NVIDIA, through Streamline; the generated frames per real frame on the Generated frames row; latency reduction on)")
@@ -1061,6 +1180,8 @@ pub(crate) struct WindowHdr {
     /// The HUD's white in nits over scRGB's 80.
     pub scale: f32,
     pub gamma22: bool,
+    /// The window is HDR10: BT.2020's primaries and the PQ curve after the scale.
+    pub hdr10: bool,
 }
 
 impl WindowHdr {
@@ -1068,16 +1189,17 @@ impl WindowHdr {
     /// same rule as the vendored `upscaling` module's pipeline key).
     pub(crate) fn of(format: wgpu::TextureFormat) -> Option<Self> {
         let nits = bevy::core_pipeline::upscaling::nvf_hdr_paper_white();
-        (nits > 0 && format == wgpu::TextureFormat::Rgba16Float).then(|| WindowHdr {
+        bevy::core_pipeline::upscaling::nvf_hdr_window_format(format).then(|| WindowHdr {
             scale: nits as f32 / 80.0,
             gamma22: bevy::core_pipeline::upscaling::NVF_HDR_GAMMA22.load(Ordering::Relaxed),
+            hdr10: format == bevy::render::view::window::NVF_HDR10_FORMAT,
         })
     }
 
-    /// The blit's fragment shader: a plain copy, or Bevy's HDR window blit.
-    fn shader(hdr: Option<Self>) -> String {
-        let Some(hdr) = hdr else { return BLIT.to_string() };
-        let gamma = if hdr.gamma22 {
+    /// `fn window_encode`: the frame's linear colour as the window's image holds it, what the
+    /// vendored `blit.wesl` does.
+    pub(crate) fn encode_wgsl(self) -> String {
+        let gamma = if self.gamma22 {
             "    let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
     let enc = select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
     color = select(color, pow(enc, vec3<f32>(2.2)), color <= vec3<f32>(1.0));
@@ -1085,12 +1207,31 @@ impl WindowHdr {
         } else {
             ""
         };
-        BLIT.replace(
+        let hdr10 = if self.hdr10 { HDR10_WGSL } else { "" };
+        format!("fn window_encode(frame: vec3<f32>) -> vec3<f32> {{\n    var color = frame;\n{gamma}    color = color * {:?};\n{hdr10}    return color;\n}}\n", self.scale)
+    }
+
+    /// The blit's fragment shader: a plain copy, or Bevy's HDR window blit.
+    fn shader(hdr: Option<Self>) -> String {
+        let Some(hdr) = hdr else { return BLIT.to_string() };
+        let body = BLIT.replace(
             "    return vec4<f32>(textureSample(source, nearest, in.uv).rgb, 1.0);",
-            &format!("    var color = textureSample(source, nearest, in.uv).rgb;\n{gamma}    return vec4<f32>(color * {:?}, 1.0);", hdr.scale),
-        )
+            "    return vec4<f32>(window_encode(textureSample(source, nearest, in.uv).rgb), 1.0);",
+        );
+        format!("{}{body}", hdr.encode_wgsl())
     }
 }
+
+/// scRGB light (1.0 is 80 nits) to HDR10: BT.709 to BT.2020 [documented: ITU-R BT.2087-0], then
+/// the PQ curve over 10,000 nits [documented: SMPTE ST 2084]. The same as `blit.wesl`'s.
+const HDR10_WGSL: &str = "    let wide = max(vec3<f32>(
+        dot(color, vec3<f32>(0.6274039, 0.3292830, 0.0433131)),
+        dot(color, vec3<f32>(0.0690973, 0.9195404, 0.0113623)),
+        dot(color, vec3<f32>(0.0163914, 0.0880133, 0.8955953)),
+    ), vec3<f32>(0.0));
+    let y = pow(min(wide * 0.008, vec3<f32>(1.0)), vec3<f32>(0.1593017578125));
+    color = pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3<f32>(78.84375));
+";
 
 const BLIT: &str = "
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -1415,11 +1556,13 @@ mod tests {
         let plain = WindowHdr::shader(None);
         assert_eq!(plain, BLIT);
         for gamma22 in [true, false] {
-            let hdr = WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22 }));
+            let hdr = WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22, hdr10: false }));
             assert!(hdr.contains("color * 2.5"), "{hdr}");
             assert_eq!(hdr.contains("pow(enc, vec3<f32>(2.2))"), gamma22, "{hdr}");
         }
-        for source in [plain, WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true })), WindowHdr::shader(Some(WindowHdr { scale: 1.0, gamma22: false }))] {
+        let hdr10 = WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true, hdr10: true }));
+        assert!(hdr10.contains("78.84375") && !WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true, hdr10: false })).contains("78.84375"));
+        for source in [plain, hdr10, WindowHdr::shader(Some(WindowHdr { scale: 2.5, gamma22: true, hdr10: false })), WindowHdr::shader(Some(WindowHdr { scale: 1.0, gamma22: false, hdr10: false }))] {
             let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         }
@@ -1561,6 +1704,34 @@ mod tests {
         app.world_mut().resource_mut::<DlssgFrames>().0 = 2;
         app.update();
         assert_eq!(app.world().resource::<Seen>().0, 2, "the frame pacing sees this frame's request");
+    }
+
+    /// #9543: DLSS-G is loaded in play only with the comparison aid; the upscaler going off
+    /// keeps it loaded with its mode off, anything else unloads it.
+    #[test]
+    fn dlssg_is_not_loaded_in_play() {
+        use DlssgBar::{None as Free, Other, Upscaler};
+        for live in [false, true] {
+            assert_eq!(dlssg_wanted(true, Free, true, live), (true, false), "loaded at the start: runs");
+            assert_eq!(dlssg_wanted(true, Upscaler, true, live), (true, true), "the upscaler off: held, not unloaded");
+            assert_eq!(dlssg_wanted(true, Other, true, live), (false, false), "Vertical sync: unloaded");
+            assert_eq!(dlssg_wanted(false, Free, true, live), (false, false), "the row off: unloaded");
+            assert_eq!(dlssg_wanted(true, Upscaler, false, live), (false, false), "nothing to hold");
+        }
+        assert_eq!(dlssg_wanted(true, Free, false, false), (false, false), "chosen in play: not loaded");
+        assert_eq!(dlssg_wanted(true, Free, false, true), (true, false), "the aid loads it at once");
+    }
+
+    /// The row says so exactly while the choice waits for the next start.
+    #[test]
+    fn a_dlss_choice_made_in_play_waits_for_the_next_start() {
+        assert!(waits(true, || true, false, false));
+        assert!(!waits(true, || true, true, false), "loaded at the start");
+        assert!(!waits(true, || true, false, true), "the aid loads it at once");
+        assert!(!waits(true, || false, false, false), "it cannot run: the row gives that reason");
+        assert!(!waits(false, || true, false, false), "not chosen");
+        assert!(DLSSG_WAITS_NOTE.chars().count() <= 200 && SLOW_SCREEN_NOTE.chars().count() <= 200);
+        assert_eq!([Some(60_000), Some(75_000), Some(120_000), None].map(slow_screen), [true, true, false, false]);
     }
 
     #[test]

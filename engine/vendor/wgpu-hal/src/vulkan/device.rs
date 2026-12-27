@@ -2789,7 +2789,7 @@ impl crate::Device for super::Device {
             .flags(conv::map_acceleration_structure_flags(desc.flags))
             .geometries(&geometries);
 
-        let mut raw = Default::default();
+        let mut raw = vk::AccelerationStructureBuildSizesInfoKHR::default();
         unsafe {
             ray_tracing_functions
                 .acceleration_structure
@@ -2799,6 +2799,12 @@ impl crate::Device for super::Device {
                     &primitive_counts,
                     &mut raw,
                 )
+        }
+
+        // NVForever (2026-12-25, nvf_own_blas.rs): room for either build.
+        if let Some((structure, scratch)) = super::nvf_own_blas::takes(self.shared.raw.handle(), desc.flags, desc.entries).and_then(|(own, t)| own.sizes(t.vertex_count / 3)) {
+            raw.acceleration_structure_size = raw.acceleration_structure_size.max(structure);
+            raw.build_scratch_size = raw.build_scratch_size.max(scratch);
         }
 
         crate::AccelerationStructureBuildSizes {

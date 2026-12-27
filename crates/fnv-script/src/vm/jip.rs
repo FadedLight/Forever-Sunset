@@ -144,7 +144,9 @@ pub const JIP_NAMES: [&str; 1] = ["JIP NVSE Plugin"];
 /// (`fnv_ui`), which is all the plugin does for a mod that asks whether it is there.
 /// `"yUI"` stays out of [`PLUGINS`] so unmodded vanilla sessions leave it absent, while
 /// `Host::dynamic_plugin_version` reports `"yUI"` at `140.0` only when yUI/ySI Data files
-/// are installed.
+/// are installed (Nuclear Sunset's yUI.ini counts, so its Quick Select, which stops its set-up
+/// when `GetPluginVersion "yUI" < 140`, still finds it [observed: NS QuickSelect.esp source,
+/// 2026-11-20]).
 ///
 /// ITR NVSE as `"itr-nvse"` at `20300` (its 2.3.0) [observed, operator report: the
 /// `itr230` capture set, 2026-12-04, asks `IsPluginInstalled`/`GetPluginVersion
@@ -155,7 +157,7 @@ pub const JIP_NAMES: [&str; 1] = ["JIP NVSE Plugin"];
 ///
 /// Still not reported: the plugins whose registered name no page gives (One111, ppNVSE,
 /// vheyes-nvse and the smaller ones): ext-version.md §6.
-pub const PLUGINS: [(&str, f64); 22] = [
+pub const PLUGINS: [(&str, f64); 23] = [
     ("JIP NVSE Plugin", JIP_VERSION),
     ("JIP LN NVSE", JIP_VERSION),
     // Legacy Lutana NVSE alias: Lutana NVSE was merged into JIP LN NVSE in v40.00
@@ -190,6 +192,12 @@ pub const PLUGINS: [(&str, f64); 22] = [
     // "Engine Optimizations; version 100", "HighResLocalMaps; version 12" (#4491)].
     ("Engine Optimizations", 100.0),
     ("HighResLocalMaps", 12.0),
+    // FNV Mod Limit Fix registers "MLF" [documented: GetPluginVersion's list,
+    // ext-version.md §2a]. It lifts the original's cap on files open at once; NVForever
+    // has no such cap, so the work is the engine's own and mods' "Mod Limit Fix is not
+    // installed correctly" checks must pass [observed: a tester's start-up message box,
+    // 2026-11-27; design]. Its number is not read yet.
+    ("MLF", UNOBSERVED_VERSION),
     // `"Plugins+"` (registered name in `docs/spec-notes/ext-version.md` §2a;
     // correspondence with `ppNVSE` is [hypothesis]). Reports `UNOBSERVED_VERSION`
     // pending an original-game capture [design].

@@ -131,6 +131,8 @@ pub struct PhysState {
     /// caches keyed on loaded physics refs (e.g. `crate::mines`) never alias equal-length
     /// cell swaps [design].
     ref_cell_or_created_rev: u64,
+    /// Created references held where they were put, and where ([`PhysState::pin_created`]).
+    pinned: HashMap<u32, [f32; 3]>,
     /// Placed references with one dynamic collision object, in the world now.
     pub placed_dynamic: BTreeMap<u32, PlacedDynamic>,
     /// Placed references whose pose [`PhysState::settle_placed`] wrote to the simulation
@@ -309,6 +311,7 @@ impl PhysState {
             static_piles: HashSet::new(),
             pile_grounds: Vec::new(),
             ref_cell_or_created_rev: 0,
+            pinned: HashMap::new(),
             placed_dynamic: BTreeMap::new(),
             moved_now: Vec::new(),
             follow_only: BTreeSet::new(),
@@ -1911,6 +1914,12 @@ impl PhysState {
     /// Add a reference's collision if it is in the world and has any (`shapes` builds it
     /// once it is known to be). Returns whether it now has collision.
     fn apply(&mut self, ctx: &LoadCtx, pl: Option<Placement>, shapes: impl FnOnce(&Placement) -> RefShapes) -> bool {
+        let mut shapes = Some(shapes);
+        self.apply_dyn(ctx, pl, &mut |pl| (shapes.take().unwrap())(pl))
+    }
+
+    #[inline(never)]
+    fn apply_dyn(&mut self, ctx: &LoadCtx, pl: Option<Placement>, shapes: &mut dyn FnMut(&Placement) -> RefShapes) -> bool {
         let counts = &mut self.stats.counts;
         let Some(pl) = pl else {
             *counts.entry("unreadable").or_default() += 1;
@@ -2358,6 +2367,15 @@ impl PhysState {
         self.bump_ref_cell_or_created();
     }
 
+    /// Hold created reference `id` where it is put, `at`: its collision is built static,
+    /// so it neither falls nor is pushed (the test room's weapons on its walls) [design].
+    /// Asked before its collision is added; kept across resets, so a cell loading again
+    /// holds it too. A reference of that ID elsewhere (a save loaded gives IDs out again)
+    /// is not held.
+    pub fn pin_created(&mut self, id: u32, at: [f32; 3]) {
+        self.pinned.insert(id, at);
+    }
+
     /// Add a created reference's collision: its base form's model at the simulation's
     /// pose, scale 1. Returns whether it now has collision. A model whose collision is
     /// several dynamic bodies falls as one ([`one_dynamic_body`]).
@@ -2422,6 +2440,8 @@ impl PhysState {
             Some((_, o)) => Arc::new(vec![o.clone()]),
             None => objects,
         };
+        let held = self.pinned.get(&id).is_some_and(|at| (0..3).all(|i| (at[i] - s.pos[i]).abs() < 1.0));
+        let objects = if held { Arc::new(held_still(&objects)) } else { objects };
         // A created reference that does not move keeps its scale (the arm-wrestling table made
         // at 1.1, `fnv_game::armwrestle_table`); a loose one is at 1, as its pose is read back
         // from its body at 1 (`settle_created`).
@@ -3146,10 +3166,13 @@ impl PhysState {
 
     /// Put the player's character (created on first use) where an actor teleported to
     /// `feet` comes to rest: `fnv_phys`'s arrival rule, the one `fnvtool sim run` applies
-    /// (physics.md §6.2).
+    /// (physics.md §6.2) [design, #9267]. Other actors are no floor: the ray leaves out every actor's
+    /// capsule and hit volume (`no_actors`), so a script's `SetPos` into a creature's
+    /// body leaves the player where it asked instead of on top of it, and a ghosted
+    /// (`SetGhost 1`) or `tcl` actor never lifts the player either (#9267).
     pub fn arrive_player(&mut self, feet: [f32; 3]) -> Arrival {
         let params = self.player.as_ref().map_or_else(CharacterParams::default, |c| c.params);
-        let mut filter = Filter { exclude_layers: fnv_phys::layers::character_ignores(), ..Default::default() };
+        let mut filter = Filter { exclude_layers: fnv_phys::layers::character_ignores(), no_actors: true, ..Default::default() };
         if let Some(c) = &self.player {
             filter.exclude.push(c.key());
         }
@@ -4094,6 +4117,11 @@ pub fn one_dynamic_body(objects: &[fnv_collide::CollisionObject]) -> Option<fnv_
         shape: Arc::new(fnv_collide::Shape::Compound { children }),
         ..first.clone()
     })
+}
+
+/// `objects` with every dynamic body made static, where it stands.
+pub fn held_still(objects: &[fnv_collide::CollisionObject]) -> Vec<fnv_collide::CollisionObject> {
+    objects.iter().map(|o| fnv_collide::CollisionObject { motion: if o.motion == Motion::Dynamic { Motion::Static } else { o.motion }, ..o.clone() }).collect()
 }
 
 /// #7900: a trigger's model is read through the cell loader's cache at once when the

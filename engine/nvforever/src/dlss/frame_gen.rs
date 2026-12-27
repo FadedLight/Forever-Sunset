@@ -117,6 +117,10 @@
 //!   forbids parallel Vulkan calls during `slSetFeatureLoaded`].
 //!   While DLSS-G is unloaded frame generation does not run (`super::frame_generation_running`):
 //!   vsync and the frame cap are frame pacing's again.
+//!   **In play only off is done** (#9543): the on half froze players' games as play resumed, for a
+//!   cause not known, so DLSS chosen in play waits for the next start, and the upscaler going
+//!   off holds the mode off instead of unloading DLSS-G (`crate::frame_gen::dlssg_wanted`).
+//!   `NVF_DLSSG_LIVE_LOAD=1` does the on half as before, for comparisons.
 //! - **Exit** ([`exit_watch`], in the extraction before Bevy's `extract_windows`): on `AppExit`
 //!   the mode is set off for the frame being extracted, which is still presented; on a window
 //!   closing the mode is set off at once (`extract_windows` queues the surface's removal, which
@@ -187,6 +191,7 @@ use super::ffi::{
     BOOL_TRUE, BUFFER_DEPTH, BUFFER_HUDLESS_COLOR, DLSSG_QUEUE_BLOCK_NO_CLIENT_QUEUES, DLSSG_QUEUE_BLOCK_PRESENTING_CLIENT_QUEUE, BUFFER_MOTION_VECTORS, BUFFER_UI_ALPHA, BUFFER_UI_COLOR_AND_ALPHA, DLSSG_FLAG_RETAIN_RESOURCES_WHEN_OFF, DLSSG_MODE_OFF, DLSSG_MODE_ON, LIFECYCLE_VALID_UNTIL_PRESENT,
 };
 use super::{frame_token, note_fg};
+use crate::frame_gen::WindowHdr;
 use crate::upscaler::prep::{PreparedUpscale, UpscaleCamera};
 
 /// How often the state line is said.
@@ -229,7 +234,7 @@ struct Decision {
 }
 
 /// The frame without the HUD, or the UI colour and alpha: two textures used in turn, at the
-/// output size, in [`ENCODED_FORMAT`].
+/// output size, in the window's encoding ([`ENCODED_FORMAT`], [`HDR10_UI_FORMAT`]).
 struct Hudless {
     textures: [wgpu::Texture; 2],
     views: [wgpu::TextureView; 2],
@@ -237,7 +242,7 @@ struct Hudless {
 }
 
 impl Hudless {
-    fn new(device: &wgpu::Device, size: wgpu::Extent3d, label: &'static str) -> Self {
+    fn new(device: &wgpu::Device, size: wgpu::Extent3d, label: &'static str, format: wgpu::TextureFormat) -> Self {
         let textures: [wgpu::Texture; 2] = std::array::from_fn(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -245,7 +250,7 @@ impl Hudless {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: ENCODED_FORMAT,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
@@ -260,11 +265,15 @@ struct Period {
     since: Instant,
     real: u64,
     presented: u64,
+    /// Real frames presented with the mode on, and the last reason a frame was not tagged
+    /// ([`refusal`]), so a ratio of 1.00 says why on the same line.
+    mode_on: u64,
+    refused: Option<&'static str>,
 }
 
 impl Period {
     fn new(now: Instant) -> Self {
-        Self { since: now, real: 0, presented: 0 }
+        Self { since: now, real: 0, presented: 0, mode_on: 0, refused: None }
     }
 }
 
@@ -286,6 +295,8 @@ struct FrameGen {
     /// This frame's constants were set for this frame number ([`set_constants`]).
     constants: Option<u32>,
     decision: Option<Decision>,
+    /// Why this frame was not tagged ([`refusal`], or the tagging failed), for the ratio line.
+    refused: Option<&'static str>,
     hudless: Option<Hudless>,
     kept: VecDeque<(Vec<wgpu::Texture>, Vec<wgpu::TextureView>)>,
     last_state_line: Option<Instant>,
@@ -306,6 +317,8 @@ struct FrameGen {
     last_index: Option<u32>,
     /// The live toggle's switch, done in the next extraction ([`toggle_switch`]).
     pending_load: Option<bool>,
+    /// The request holds the mode off while DLSS-G stays loaded (no upscaler draws).
+    held: bool,
     /// The app is exiting: the mode stays off ([`exit_watch`]).
     exiting: bool,
     /// The mode was set off at once for an exit ([`exit_mode_off`]): once a run.
@@ -320,6 +333,8 @@ struct FrameGen {
     /// (the module comment's "UI buffer").
     ui_colour: Option<Hudless>,
     ui_colour_pass: Option<Fullscreen>,
+    /// The HDR10 window the passes and textures here were made for; `None`: an SDR one.
+    window: Option<WindowHdr>,
     /// The HUD-less copy's encoding pass.
     hudless_pass: Option<Fullscreen>,
     /// The UI buffer was tagged once (said).
@@ -365,9 +380,9 @@ struct Fullscreen {
 }
 
 impl Fullscreen {
-    /// `body` after [`COMMON_WGSL`] (the vertex stage and `encode`); `inputs` textures.
-    fn new(device: &wgpu::Device, label: &'static str, body: &str, inputs: u32, format: wgpu::TextureFormat) -> Self {
-        let source = format!("{COMMON_WGSL}{body}");
+    /// `body` after [`common`] (the vertex stage and `encode`); `inputs` textures.
+    fn new(device: &wgpu::Device, label: &'static str, body: &str, inputs: u32, format: wgpu::TextureFormat, window: Option<WindowHdr>) -> Self {
+        let source = format!("{}{body}", common(window));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let entries: Vec<wgpu::BindGroupLayoutEntry> = (0..inputs)
             .map(|binding| wgpu::BindGroupLayoutEntry {
@@ -444,14 +459,38 @@ impl Fullscreen {
 /// [documented: `source/platforms/sl.chi/vulkan.cpp` `getFormat`].
 const ENCODED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// The full-screen vertex stage and the sRGB encoding (IEC 61966-2-1), in every pass here.
-const COMMON_WGSL: &str = "
+/// The HUD-less copy's format on an HDR10 window: the window's own, holding the same PQ values
+/// [documented: `ProgrammingGuideDLSS_G.md` §5.1 "same color space", §11.0].
+const HDR10_HUDLESS_FORMAT: wgpu::TextureFormat = bevy::render::view::window::NVF_HDR10_FORMAT;
+/// The UI colour and alpha's format on an HDR10 window: 10 bits would leave the alpha two
+/// [documented: `ProgrammingGuideDLSS_G.md` §11.0, enough alpha precision].
+const HDR10_UI_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// How the window's HDR10 image is drawn now; `None` while it is SDR.
+fn window_hdr10() -> Option<WindowHdr> {
+    WindowHdr::of(HDR10_HUDLESS_FORMAT).filter(|w| w.hdr10)
+}
+
+/// The vertex stage, `encode` (what the window's image holds for a linear colour) and `STEPS`
+/// (the HUD-less copy's steps) for an HDR10 `window` or an SDR one.
+fn common(window: Option<WindowHdr>) -> String {
+    match window {
+        Some(w) => format!("{VERTEX_WGSL}const STEPS: f32 = 1023.0;\n{}fn encode(c: vec3<f32>) -> vec3<f32> {{\n    return window_encode(c);\n}}\n", w.encode_wgsl()),
+        None => format!("{VERTEX_WGSL}const STEPS: f32 = 255.0;\n{SRGB_WGSL}"),
+    }
+}
+
+/// The full-screen vertex stage, in every pass here.
+const VERTEX_WGSL: &str = "
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
     return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
 }
+";
 
+/// The sRGB encoding (IEC 61966-2-1).
+const SRGB_WGSL: &str = "
 fn encode(c: vec3<f32>) -> vec3<f32> {
     let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
     return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3<f32>(0.0031308));
@@ -510,8 +549,8 @@ const UI_BUFFER_WGSL: &str = "
 @fragment
 fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(position.xy);
-    let f = encode(textureLoad(final_color, p, 0).rgb) * 255.0;
-    let h = round(textureLoad(hudless, p, 0).rgb * 255.0);
+    let f = encode(textureLoad(final_color, p, 0).rgb) * STEPS;
+    let h = round(textureLoad(hudless, p, 0).rgb * STEPS);
     return vec4<f32>(select(0.0, 1.0, any(abs(f - h) > vec3<f32>(0.75))), 0.0, 0.0, 0.0);
 }
 ";
@@ -533,6 +572,23 @@ impl FrameGen {
         self.presented_off = true;
     }
 
+    /// The window's image is encoded another way now (HDR switched, its brightness moved): the
+    /// passes and the textures made for the old way go (the frames under way keep theirs).
+    fn follow_window(&mut self, window: Option<WindowHdr>) {
+        if self.window == window {
+            return;
+        }
+        if self.window.is_some() != window.is_some() {
+            self.hudless = None;
+            self.ui_colour = None;
+            self.ui_said = false;
+        }
+        self.window = window;
+        self.hudless_pass = None;
+        self.ui_colour_pass = None;
+        self.ui = None;
+    }
+
     fn new(get_state: SlDlssgGetState, set_options: SlDlssgSetOptions, loaded: bool) -> Self {
         Self {
             get_state,
@@ -545,6 +601,7 @@ impl FrameGen {
             min_size: 0,
             constants: None,
             decision: None,
+            refused: None,
             hudless: None,
             kept: VecDeque::new(),
             last_state_line: None,
@@ -557,6 +614,7 @@ impl FrameGen {
             toggle: None,
             last_index: None,
             pending_load: None,
+            held: false,
             exiting: false,
             exit_off: false,
             ui_source: None,
@@ -564,6 +622,7 @@ impl FrameGen {
             ui_layer: None,
             ui_colour: None,
             ui_colour_pass: None,
+            window: None,
             hudless_pass: None,
             ui_said: false,
             just_switched: false,
@@ -747,7 +806,29 @@ struct Facts {
 /// reason: the constants' `reset` tells DLSS-G [documented: `ProgrammingGuideDLSS_G.md` §5.2,
 /// mode off and null tags only where the inputs are not valid (menus, loading, pause)].
 fn may_generate(f: Facts) -> bool {
-    f.playing && f.reconstructed && f.constants && f.to_window && f.inputs && f.size_ok && !f.failed
+    refusal(f).is_none()
+}
+
+/// The first fact that keeps a frame from being generated, in the log's words; `None` when
+/// it may be. A ratio of 1.00 with the mode reported on said nothing about which one before.
+fn refusal(f: Facts) -> Option<&'static str> {
+    if !f.playing {
+        Some("not in play")
+    } else if !f.reconstructed {
+        Some("the upscaler drew its spatial fallback, not a reconstructed frame")
+    } else if !f.constants {
+        Some("no constants for the frame (no previous view, or slSetConstants failed)")
+    } else if !f.to_window {
+        Some("the camera does not draw into the window's image")
+    } else if !f.inputs {
+        Some("no prepass motion, or the main texture cannot be copied from")
+    } else if !f.size_ok {
+        Some("the output is below DLSS-G's minimum size")
+    } else if f.failed {
+        Some("DLSS-G failed, is held off for a window change, or is not loaded")
+    } else {
+        None
+    }
 }
 
 /// The main texture can be copied from on the cameras an upscaler draws, for the frame without
@@ -825,8 +906,9 @@ fn tag(
         to_window,
         inputs: motion.is_some() && main.usage().contains(wgpu::TextureUsages::COPY_SRC),
         size_ok: prepared.output_size.min_element() >= fg.min_size,
-        failed: fg.status_failed.is_some() || fg.window_off || !fg.loaded,
+        failed: fg.status_failed.is_some() || fg.window_off || fg.held || !fg.loaded,
     };
+    fg.refused = refusal(facts);
     let tagged = match motion.filter(|_| may_generate(facts)) {
         Some(motion) => tag_inputs(fg, &mut ctx, &adapter, index, prepared, (main, target.main_texture_view()), &motion.texture.texture, &motion.texture.default_view),
         None => {
@@ -839,6 +921,9 @@ fn tag(
             false
         }
     };
+    if !tagged && fg.refused.is_none() {
+        fg.refused = Some("the inputs could not be tagged (see the warning said once above)");
+    }
     fg.last_index = Some(index);
     fg.decision = Some(Decision { generate: tagged, render: prepared.render_size, output: prepared.output_size });
 }
@@ -857,8 +942,10 @@ fn tag_inputs(
     motion_view: &wgpu::TextureView,
 ) -> bool {
     let device = ctx.render_device().wgpu_device().clone();
+    fg.follow_window(window_hdr10());
+    let window = fg.window;
     if fg.hudless.as_ref().is_none_or(|h| h.textures[0].size() != main.size()) {
-        fg.hudless = Some(Hudless::new(&device, main.size(), "dlssg_hudless"));
+        fg.hudless = Some(Hudless::new(&device, main.size(), "dlssg_hudless", if fg.window.is_some() { HDR10_HUDLESS_FORMAT } else { ENCODED_FORMAT }));
     }
     let Some(hudless) = fg.hudless.as_mut() else { return false };
     let at = hudless.next;
@@ -883,7 +970,7 @@ fn tag_inputs(
         return false;
     };
     {
-        let pass = fg.hudless_pass.get_or_insert_with(|| Fullscreen::new(&device, "dlssg_hudless", HUDLESS_WGSL, 1, ENCODED_FORMAT));
+        let pass = fg.hudless_pass.get_or_insert_with(|| Fullscreen::new(&device, "dlssg_hudless", HUDLESS_WGSL, 1, if window.is_some() { HDR10_HUDLESS_FORMAT } else { ENCODED_FORMAT }, window));
         let encoder = ctx.command_encoder();
         pass.draw(&device, encoder, &[main_view], &hudless_view);
         let transition = |texture, state| wgpu::TextureTransition { texture, selector: None, state };
@@ -929,7 +1016,7 @@ fn wanted(fg: &FrameGen, decision: Option<Decision>) -> Applied {
     let back_buffers = 0;
     let last = fg.applied;
     let (render, output) = decision.map(|d| (d.render, d.output)).or(last.map(|a| (a.render, a.output))).unwrap_or_default();
-    let on = decision.is_some_and(|d| d.generate) && fg.status_failed.is_none() && !fg.window_off && fg.loaded && !fg.exiting;
+    let on = decision.is_some_and(|d| d.generate) && fg.status_failed.is_none() && !fg.window_off && !fg.held && fg.loaded && !fg.exiting;
     Applied { on, frames: fg.requested_frames.clamp(1, fg.max_frames.max(1)), render, output, back_buffers }
 }
 
@@ -1028,6 +1115,10 @@ fn state(world: &mut World) {
         let period = fg.period.get_or_insert_with(|| Period::new(now));
         period.real += 1;
         period.presented += u64::from(state.num_frames_actually_presented);
+        period.mode_on += u64::from(!off_now);
+        if let Some(why) = fg.refused {
+            period.refused = Some(why);
+        }
     }
     let is_on = fg.applied.is_some_and(|a| a.on);
     {
@@ -1049,7 +1140,11 @@ fn state(world: &mut World) {
     }
     {
         if let Some(period) = fg.period.as_mut().filter(|p| now.duration_since(p.since) >= RATIO_EVERY) {
-            let line = ratio_line(now.duration_since(period.since), period.real, period.presented, fg.status_failed.as_deref());
+            let mut line = ratio_line(now.duration_since(period.since), period.real, period.presented, fg.status_failed.as_deref());
+            line.push_str(&format!("; mode on for {} of them", period.mode_on));
+            if let Some(why) = period.refused {
+                line.push_str(&format!(", some not generated: {why}"));
+            }
             *period = Period::new(now);
             note_fg(Level::INFO, line);
         }
@@ -1087,8 +1182,8 @@ fn wait_for_inputs(world: &mut World) {
 }
 
 /// The UI alpha's pass.
-fn ui_pass_for(device: &wgpu::Device, format: wgpu::TextureFormat) -> UiPass {
-    UiPass { pass: Fullscreen::new(device, "dlssg_ui_buffer", UI_BUFFER_WGSL, 2, format), textures: None, next: 0 }
+fn ui_pass_for(device: &wgpu::Device, format: wgpu::TextureFormat, window: Option<WindowHdr>) -> UiPass {
+    UiPass { pass: Fullscreen::new(device, "dlssg_ui_buffer", UI_BUFFER_WGSL, 2, format, window), textures: None, next: 0 }
 }
 
 /// The tags a frame that is not generated sets null (DLSS-G's inputs, the HUD-less and
@@ -1123,7 +1218,8 @@ fn ui_buffer(
             if !fg.ui_said {
                 fg.ui_said = true;
                 let what = if layer {
-                    format!("{ENCODED_FORMAT:?} UI colour and alpha (the UI drawn alone over transparent black, premultiplied, sRGB-encoded as the back buffer with the HUD-less copy)")
+                    let (format, encoded) = if fg.window.is_some() { (HDR10_UI_FORMAT, "HDR10 (PQ)") } else { (ENCODED_FORMAT, "sRGB-encoded") };
+                    format!("{format:?} UI colour and alpha (the UI drawn alone over transparent black, premultiplied, {encoded} as the back buffer with the HUD-less copy)")
                 } else {
                     "R16Float UI alpha (1 where the frame differs from its HUD-less copy, 0 elsewhere)".to_string()
                 };
@@ -1176,7 +1272,7 @@ fn draw_ui_layer(
         }
     }
     if fg.ui_colour.as_ref().is_none_or(|c| c.textures[0].size() != main.size()) {
-        fg.ui_colour = Some(Hudless::new(&device, main.size(), "dlssg_ui_color_alpha"));
+        fg.ui_colour = Some(Hudless::new(&device, main.size(), "dlssg_ui_color_alpha", if fg.window.is_some() { HDR10_UI_FORMAT } else { ENCODED_FORMAT }));
     }
     let (Some((_, layer_view)), Some(colour)) = (fg.ui_layer.as_ref(), fg.ui_colour.as_mut()) else { return Err("no UI layer texture".to_string()) };
     let layer_view = layer_view.clone();
@@ -1190,7 +1286,8 @@ fn draw_ui_layer(
     };
     let Some(mut ui_res) = described else { return Err("the UI colour and alpha has no Vulkan handle".to_string()) };
     crate::fg_ui_layer::draw(world, ui, camera, ctx, &layer_view)?;
-    let pass = fg.ui_colour_pass.get_or_insert_with(|| Fullscreen::new(&device, "dlssg_ui_color_alpha", UI_COLOUR_WGSL, 3, ENCODED_FORMAT));
+    let window = fg.window;
+    let pass = fg.ui_colour_pass.get_or_insert_with(|| Fullscreen::new(&device, "dlssg_ui_color_alpha", UI_COLOUR_WGSL, 3, if window.is_some() { HDR10_UI_FORMAT } else { ENCODED_FORMAT }, window));
     let encoder = ctx.command_encoder();
     pass.draw(&device, encoder, &[main_view, hudless_view, &layer_view], &ui_view);
     encoder.transition_resources(std::iter::empty(), std::iter::once(wgpu::TextureTransition { texture: &ui_texture, selector: None, state: wgpu::TextureUses::RESOURCE }));
@@ -1218,7 +1315,8 @@ fn draw_ui_alpha(
     let main: &wgpu::Texture = target.main_texture();
     let main_view: &wgpu::TextureView = target.main_texture_view();
     let device = ctx.render_device().wgpu_device().clone();
-    let pass = fg.ui.get_or_insert_with(|| ui_pass_for(&device, UI_FORMAT));
+    let window = fg.window;
+    let pass = fg.ui.get_or_insert_with(|| ui_pass_for(&device, UI_FORMAT, window));
     if pass.textures.as_ref().is_none_or(|(t, _)| t[0].width() != main.width() || t[0].height() != main.height()) {
         let textures: [wgpu::Texture; 2] = std::array::from_fn(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -1262,12 +1360,17 @@ fn draw_ui_alpha(
 /// The Frame generation row's request, read in the extraction (`crate::frame_gen::DlssgRequest`):
 /// the frames to generate, and the live switch: off at once when DLSS is no longer what the row
 /// asks for (or can be had). Loading waits for FSR's presenter to release the surface in
-/// [`toggle_switch`], after `crate::frame_gen::ReleasePresenter` joins its threads.
+/// [`toggle_switch`], after `crate::frame_gen::ReleasePresenter` joins its threads. The game asks
+/// for no load in play (`crate::frame_gen::dlssg_wanted`, #9543), except with the comparison aid.
 fn follow_request(request: Extract<Option<Res<crate::frame_gen::DlssgRequest>>>) {
     let Some(request) = request.as_deref().copied() else { return };
     let mut guard = frame_gen();
     let Some(fg) = guard.as_mut() else { return };
     fg.requested_frames = request.frames.clamp(1, 3);
+    if fg.held != request.held {
+        fg.held = request.held;
+        note_fg(Level::INFO, if request.held { "held: no upscaler draws; DLSS-G stays loaded, its mode off" } else { "no longer held" });
+    }
     if request.on == fg.loaded {
         // A newer choice cancels a switch that has not reached Streamline yet.
         fg.toggle = None;
@@ -1580,14 +1683,17 @@ mod tests {
     #[test]
     fn the_passes_shaders_are_valid_wgsl() {
         use wgpu::naga;
-        for body in [HUDLESS_WGSL, UI_COLOUR_WGSL, UI_BUFFER_WGSL] {
-            let source = format!("{COMMON_WGSL}{body}");
-            let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
+        let hdr10 = |gamma22| Some(WindowHdr { scale: 3.0, gamma22, hdr10: true });
+        for window in [None, hdr10(true), hdr10(false)] {
+            for body in [HUDLESS_WGSL, UI_COLOUR_WGSL, UI_BUFFER_WGSL] {
+                let source = format!("{}{body}", common(window));
+                let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
+            }
         }
     }
 
-    /// `encode` of `COMMON_WGSL`, one channel.
+    /// `encode` of `SRGB_WGSL`, one channel.
     fn encode(x: f32) -> f32 {
         let x = x.clamp(0.0, 1.0);
         if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }
@@ -1720,6 +1826,10 @@ mod tests {
         fg.window_off = true;
         assert!(!wanted(&fg, Some(decision)).on, "held off for a window change");
         fg.window_off = false;
+        fg.held = true;
+        assert!(!wanted(&fg, Some(decision)).on, "held: no upscaler it can work with draws");
+        fg.held = false;
+        assert!(wanted(&fg, Some(decision)).on, "no longer held: on again, nothing loaded");
         fg.loaded = false;
         assert!(!wanted(&fg, Some(decision)).on, "unloaded");
         fg.loaded = true;

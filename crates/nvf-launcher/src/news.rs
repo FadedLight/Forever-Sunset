@@ -18,14 +18,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const SITE_NEWS: &str = "https://nv-forever.com/news.json";
-pub const RELEASES: &str = "https://api.github.com/repos/LootJunkieAzza/NVForever/releases?per_page=10";
+/// This fork's releases, not upstream's (`fork.rs`).
+pub const RELEASES: &str = crate::fork::RELEASES;
 pub const SITE: &str = "https://nv-forever.com";
-/// Where the main repository's releases keep their files on GitHub: under its owner, and under
-/// the organisation it is to move to (#9647). GitHub redirects [`RELEASES`] after a move, but
-/// the list it leads to names the files under the new owner [observed: spf13/hugo, now
-/// gohugoio/hugo, 2026-12-22], so a launcher from before the move has to accept both.
-pub const REPO_DOWNLOADS: [&str; 2] =
-    ["https://github.com/LootJunkieAzza/NVForever/releases/download/", "https://github.com/Forever-Engine/NVForever/releases/download/"];
+/// Where this repository's releases keep their files on GitHub. Nuclear Sunset fork: this
+/// fork's releases only (`fork.rs`), so no update brings upstream's launcher back.
+pub const REPO_DOWNLOADS: [&str; 1] = [crate::fork::DOWNLOADS];
 const CACHE_FILE: &str = "launcher-news.json";
 /// The longest a news image may be; a bigger one is left out.
 #[cfg(feature = "desktop")]
@@ -197,7 +195,9 @@ pub enum Source {
 #[cfg(feature = "desktop")]
 pub fn fetch() -> Result<(Vec<Post>, Source), String> {
     let agent = agent();
-    let (mut posts, source) = select_posts(get_text(&agent, SITE_NEWS), || release_list(&agent))?;
+    // Nuclear Sunset fork: this fork's release notes only; the site's posts are upstream's
+    // releases, which this launcher does not install (`fork.rs`).
+    let (mut posts, source) = select_posts(Err("the site's news is upstream's".into()), || release_list(&agent))?;
     std::thread::scope(|s| {
         for p in &mut posts {
             if let Some(url) = p.image.clone().filter(|u| u.starts_with("https://")) {
@@ -355,7 +355,7 @@ struct ListedRelease {
 impl From<ListedRelease> for Latest {
     fn from(r: ListedRelease) -> Latest {
         Latest {
-            version: r.tag_name.trim_start_matches('v').to_string(),
+            version: crate::fork::version_of_tag(&r.tag_name).to_string(),
             tag: r.tag_name,
             url: r.html_url,
             notes: r.body.unwrap_or_default().replace("\r\n", "\n"),
@@ -502,8 +502,8 @@ pub fn fetch_nightly_list() -> Result<Vec<Latest>, String> {
 /// The site's next release, if it announces one.
 #[cfg(feature = "desktop")]
 pub fn fetch_next_release() -> Result<Option<NextRelease>, String> {
-    let js = get_text(&agent(), SITE_CONFIG)?;
-    Ok(parse_next_release(&js))
+    // Nuclear Sunset fork: the site's countdown is upstream's next release, not this fork's.
+    Ok(None)
 }
 
 #[cfg(all(test, feature = "desktop"))]

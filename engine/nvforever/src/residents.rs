@@ -391,11 +391,72 @@ const OBSTACLE_REACH: f32 = 24.0;
 const OBSTACLE_LOW: f32 = 28.0;
 const OBSTACLE_HIGH: f32 = fnv_nav::jump::JUMP_HEIGHT + 8.0;
 
+/// The longest a jump over an obstacle is held to its way, seconds [design: a jump of
+/// `fnv_nav::jump::JUMP_HEIGHT` lands after 0.85 s on the level; past this the actor hangs
+/// on something, and the stuck rule takes over in the air as well].
+const LEAP_MAX: f32 = 1.5;
+
+/// How far from its first jump an actor's climb is still the same one, game units [design].
+const SAME_CLIMB: f32 = 128.0;
+
+/// An actor's jumps at an obstacle (actor-jumps.md §4): what is decided at the take-off
+/// holds until it lands, whatever the frames between.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Leap {
+    /// In the air on it, or about to take off, until then at the latest.
+    until: Option<f32>,
+    /// The way it jumped when that was not its path's (a detour): kept to in the air.
+    along: Option<[f32; 2]>,
+    /// Where it first took off, and the greatest height it has landed at since.
+    from: [f32; 3],
+    top: f32,
+}
+
+impl Leap {
+    /// It takes off at `feet`, heading `h` with its path going `dir`, after `before`.
+    fn take_off(before: Option<&Leap>, feet: [f32; 3], h: [f32; 2], dir: [f32; 2], now: f32) -> Leap {
+        let same = before.filter(|l| (feet[0] - l.from[0]).hypot(feet[1] - l.from[1]) <= SAME_CLIMB);
+        Leap { until: Some(now + LEAP_MAX), along: (h[0] * dir[0] + h[1] * dir[1] < 0.99).then_some(h), from: same.map_or(feet, |l| l.from), top: same.map_or(feet[2], |l| l.top) }
+    }
+
+    /// Whether it is still on its jump at `feet`; `down`: standing, no jump asked for.
+    /// The second: it landed more than a step above any place it had landed at, which is
+    /// getting on, though no nearer along its path.
+    fn step(&mut self, feet: [f32; 3], down: bool, now: f32) -> (bool, bool) {
+        let Some(until) = self.until else { return (false, false) };
+        if !down {
+            return (now < until, false);
+        }
+        self.until = None;
+        let climbed = feet[2] > self.top + fnv_phys::CharacterParams::default().step_height;
+        if climbed {
+            self.top = feet[2];
+        }
+        (false, climbed)
+    }
+}
+
+/// On the ground and not on its way up: on a jump that rises along an edge the controller
+/// calls the body grounded for some frames, which is no landing and no ground to jump
+/// from again (#9899).
+fn standing(ch: &fnv_phys::Character) -> bool {
+    ch.grounded && ch.vertical_speed <= 0.0
+}
+
+/// The way of an actor in the air on a [`Leap`]: the one it jumped (`along`), or its path's
+/// (`dir`). Its stuck rule counts on and advises nothing (`Unstuck::aloft`).
+fn keep_way(rule: Option<&mut Unstuck>, feet: [f32; 3], along: Option<[f32; 2]>, dir: [f32; 2], dt: f32) -> Advice {
+    if let Some(u) = rule {
+        u.aloft(feet, dir, dt);
+    }
+    Advice::Head(along.unwrap_or(dir))
+}
+
 /// What an actor walking with physics does at a ledge link or an obstacle: its velocity
 /// over the ledge, and whether it jumps now.
 fn hop_or_obstacle(phys: &mut PhysState, id: u32, f: &fnv_nav::Follower, walker: &Walker, want: [f32; 2], stats: &mut [usize; 6], hopped: &mut HashMap<u32, (usize, usize)>) -> ([f32; 2], bool) {
     let Some(b) = phys.npcs.get(&id) else { return (want, false) };
-    let (feet, grounded, radius) = (b.ch.feet, b.ch.grounded && !b.ch.swimming, b.ch.params.radius);
+    let (feet, grounded, radius) = (b.ch.feet, standing(&b.ch) && !b.ch.swimming, b.ch.params.radius);
     if let Some((hop, landing)) = f.hop() {
         // Over a ledge: the arc's speed to the landing, jumping up a climb and stepping
         // off a drop (the controller carries the body through the air).
@@ -445,7 +506,9 @@ fn hop_or_obstacle(phys: &mut PhysState, id: u32, f: &fnv_nav::Follower, walker:
         let past = low.unwrap_or(reach) + radius;
         let from = [feet[0] + dir[0] * past, feet[1] + dir[1] * past, feet[2] + OBSTACLE_HIGH];
         let top = phys.ray(from, [0.0, 0.0, -1.0], OBSTACLE_HIGH + OBSTACLE_LOW, filter.clone()).map(|hit| hit.point[2]);
+        // Up to an item out of reach from its way it does (issue #9899).
         let way = f.path.legs.get(f.leg).and_then(|l| l.points.get(f.next)).map_or(feet[2], |p| p[2]);
+        let way = walker.climbs_for(feet, way).map_or(way, |z| z.max(way));
         let step = fnv_phys::CharacterParams::default().step_height;
         if fnv_nav::jump::obstacle_lands_on_top(top, feet[2], way, step) {
             if hopped.insert(id, (usize::MAX, 0)) != Some((usize::MAX, 0)) {
@@ -533,6 +596,8 @@ struct PhysMover<'a> {
     /// The ledge each actor last went over (its path's leg and the hop's take-off point):
     /// counted and logged once.
     hopped: &'a mut HashMap<u32, (usize, usize)>,
+    /// Actors' jumps at obstacles, under way or their last ([`Leap`]).
+    leaps: &'a mut HashMap<u32, Leap>,
     /// The keyframed barrier (a force field, a gate) each actor stands held at: logged once.
     barred: &'a mut HashMap<u32, u32>,
     now: f32,
@@ -713,6 +778,18 @@ impl Mover for PhysMover<'_> {
             give_up(phys, walker, f);
             return None;
         }
+        // On a jump over an obstacle it keeps to its way until it is down (`Leap`).
+        let (mut leaping, mut along) = (false, None);
+        if let Some(l) = self.leaps.get_mut(&id) {
+            let b = &phys.npcs[&id];
+            let (on, climbed) = l.step(feet, (standing(&b.ch) && !b.jump) || b.ch.swimming, self.now);
+            (leaping, along) = (on, l.along);
+            if let Some(u) = self.unstuck.get_mut(&id).filter(|_| climbed) {
+                u.reset();
+            }
+        }
+        // Up on what it climbs for an item out of reach, above its path.
+        let climbing = f.path.legs.last().and_then(|l| l.points.last()).is_some_and(|e| feet[2] > e[2] + phys.npcs[&id].ch.params.step_height && walker.climbs_for(feet, e[2]).is_some());
         let mut steer = f.steer(feet);
         // On its way round a door's open leaf: along that, not along the path.
         let round = matches!(steer, Steer::Walk { .. }).then(|| self.rounds.way(&leaf_round::Asks { id, feet, walker, now: self.now }, self.doors, &mut f)).flatten();
@@ -725,6 +802,8 @@ impl Mover for PhysMover<'_> {
                 f = new;
                 (WalkEvent::Moved, [0.0, 0.0])
             }
+            // Over its goal in the air: it comes down there first.
+            Steer::Arrived | Steer::OffPath if leaping => (WalkEvent::Moved, [0.0, 0.0]),
             Steer::Arrived | Steer::OffPath => {
                 phys.remove_npc(id);
                 walker.travelled += (feet[0] - walker.feet[0]).hypot(feet[1] - walker.feet[1]);
@@ -788,8 +867,9 @@ impl Mover for PhysMover<'_> {
             // player on it ran into the other one it passed (#3341).
             // On a mismatch the walker would end the walk on the navmesh under the feet, or
             // where there is none lift it towards the goal's height: a new path from here
-            // first, as above.
-            Steer::Walk { remaining, .. } if remaining < LAST_STRETCH && f.leg + 1 == f.path.legs.len() && !self.fighting.contains_key(&actor) && !self.creatures_fighting.contains(&id) => {
+            // first, as above. Nor up on a rock, climbing to the item on it: the walker would
+            // take it down through the rock to the navmesh (#9899).
+            Steer::Walk { remaining, .. } if !leaping && !climbing && remaining < LAST_STRETCH && f.leg + 1 == f.path.legs.len() && !self.fighting.contains_key(&actor) && !self.creatures_fighting.contains(&id) => {
                 match (judged && !f.fits_goal(feet)).then(|| walker.off_path(nav, feet, &f)).flatten() {
                     Some(new) => {
                         f = new;
@@ -826,12 +906,16 @@ impl Mover for PhysMover<'_> {
             // the walker does (not counted as being stuck).
             // (Not a sidestep, which keeps its heading: `fnv_nav::Walker::sidestep`.)
             Steer::Walk { dir, .. }
-                if !walker.sidestep && dir != [0.0, 0.0] && (walker.turning || (!walker.moving && heading_delta(walker.heading, heading_of(dir)).abs() > walker.spot_turn_start)) =>
+                if !leaping && !walker.sidestep && dir != [0.0, 0.0] && (walker.turning || (!walker.moving && heading_delta(walker.heading, heading_of(dir)).abs() > walker.spot_turn_start)) =>
             {
                 walker.turning = !walker.face(heading_of(dir), dt);
                 (WalkEvent::Turned, [0.0, 0.0])
             }
-            Steer::Walk { dir, remaining, .. } => match self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, walker.moving_speed()), dir, dt, &f, nav, self.doors, phys) {
+            Steer::Walk { dir, remaining, .. } => match if leaping {
+                keep_way(stuck_rule(self.unstuck, id, walker.moving_speed()), feet, along, dir, dt)
+            } else {
+                self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, walker.moving_speed()), dir, dt, &f, nav, self.doors, phys)
+            } {
                 Advice::Head(h) => {
                     // The heading turns at the walking rate and the actor walks along it
                     // (an arc round a corner), slowing while it is off the way to go
@@ -848,7 +932,12 @@ impl Mover for PhysMover<'_> {
                     let speed = walker.moving_speed().min(remaining / dt.max(1e-3)) * slow;
                     let want = [along[0] * speed, along[1] * speed];
                     // Over a ledge link, or jumping what it walks into.
-                    let (v, jump) = hop_or_obstacle(phys, id, &f, walker, want, self.stats, self.hopped);
+                    let hop = f.hop().is_some();
+                    let (v, jump) = if leaping && !hop { (want, false) } else { hop_or_obstacle(phys, id, &f, walker, want, self.stats, self.hopped) };
+                    if jump && !hop {
+                        let l = Leap::take_off(self.leaps.get(&id), feet, h, dir, self.now);
+                        self.leaps.insert(id, l);
+                    }
                     if let Some(b) = phys.npcs.get_mut(&id) {
                         b.jump |= jump;
                     }
@@ -1553,6 +1642,7 @@ struct Core {
     unstuck: HashMap<u32, Unstuck>,
     skip_until: HashMap<u32, Skip>,
     hopped: HashMap<u32, (usize, usize)>,
+    leaps: HashMap<u32, Leap>,
     barred: HashMap<u32, u32>,
     coasting: HashMap<u32, Coasting>,
     skip_refusals: SkipRefusals,
@@ -1772,6 +1862,42 @@ const RECENTLY_LOADED_HOURS: f64 = 1.0;
 /// hours), from when each was last there.
 fn recently_loaded(loaded_at: &HashMap<FormId, f64>, now: f64) -> HashSet<FormId> {
     loaded_at.iter().filter(|(_, at)| now - **at <= RECENTLY_LOADED_HOURS).map(|(a, _)| *a).collect()
+}
+
+/// Where a load door of the loaded cells (`key`, in worldspace `world`) leads, for the
+/// residents ([`Core::take_cells`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BeyondDoor {
+    /// An interior other than `key` (the original's Mid-Low level).
+    Interior(FormId),
+    /// The exterior cell of another worldspace the door lands in (TTW's Oasis gate, #3052).
+    OtherWorld(FormId),
+}
+
+fn beyond_door(refs: &RefTable, world: u32, key: CellKey, tp: &fnv_sim::refs::Teleport) -> Option<BeyondDoor> {
+    let c = refs.teleport_cell(tp)?;
+    match refs.world_of(c) {
+        None => (key != CellKey::Interior(c.0)).then_some(BeyondDoor::Interior(c)),
+        Some(w) if w.0 != world => Some(BeyondDoor::OtherWorld(c)),
+        // The same worldspace: its cells join when they load.
+        Some(_) => None,
+    }
+}
+
+/// The persistent actors of exterior cell `cell` (a worldspace's persistent references
+/// are filed under the exterior cell containing them, `RefTable::from_index`). Only
+/// persistent ones: the original keeps them in memory wherever they are, so they have a
+/// Low process [documented: GECK wiki (JIP) GetActorsByProcessingLevel, Low "everyone
+/// else"; hypothesis: that this includes a persistent actor of an unloaded worldspace];
+/// an unloaded cell's temporary actors are not handed over.
+fn persistent_actors_in(refs: &RefTable, cell: FormId) -> Vec<FormId> {
+    refs.by_cell
+        .get(&cell)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|r| is_actor(refs, *r) && refs.get(*r).is_some_and(|p| p.in_persistent_group || p.flags & fnv_sim::refs::FLAG_PERSISTENT != 0))
+        .collect()
 }
 
 /// The interiors a load door of the loaded cells leads into (the original's Mid-Low
@@ -2107,6 +2233,11 @@ impl Residents {
         self.core.ai.alert_speeds(actor)
     }
 
+    /// What `actor`'s way to a combat post may use (`fnv_ai::Ai::post_params`).
+    pub fn post_params(&self, game: &mut fnv_game::Game, actor: FormId) -> fnv_nav::PathParams {
+        self.core.ai.post_params(game, actor)
+    }
+
     /// `actor`'s walk as the AI has it: whether it is on its way, its walker's speed and
     /// its calm run (`walk_probe.rs`).
     pub fn walk_of(&self, actor: FormId) -> Option<(bool, f32, f32)> {
@@ -2192,6 +2323,7 @@ impl Residents {
             unstuck: HashMap::new(),
             skip_until: HashMap::new(),
             hopped: HashMap::new(),
+            leaps: HashMap::new(),
             barred: HashMap::new(),
             coasting: HashMap::new(),
             skip_refusals: SkipRefusals::default(),
@@ -2866,32 +2998,29 @@ impl Core {
                 CellKey::Interior(id) => (world.index.cells.get(&id), None),
             };
             let mut behind_doors = Vec::new();
+            let mut other_worlds = Vec::new();
             let mut behind_worlds = Vec::new();
             for r in cell.into_iter().flat_map(|c| c.refs.iter()).chain(persistent.into_iter().flatten()) {
                 if is_actor(refs, FormId(*r)) {
                     self.add(refs, FormId(*r), None);
                 } else if let Some(tp) = refs.get(FormId(*r)).and_then(|d| d.teleport.as_ref()) {
-                    if let Some(c) = refs.teleport_cell(tp) {
-                        match refs.world_of(c) {
-                            None if key != CellKey::Interior(c.0) => behind_doors.push(c),
-                            // A load door into a child worldspace (one with a parent, e.g.
-                            // Oasis behind WastelandDoorToOasis, Freeside, the Strip): hand
-                            // over that child worldspace's persistent actors so e.g. TTW's
-                            // Birch in Oasis can walk out to the gate [design, #3052]. Root
-                            // worldspaces (`parent.is_none()`, e.g. WastelandNV / Wasteland)
-                            // are excluded for both interior and exterior doors so standing
-                            // near an exit gate never dumps the whole wasteland's persistent
-                            // cell into AI at once.
-                            Some(dest_world)
-                                if self.child_world_handoff
-                                    && !behind_worlds.contains(&dest_world)
-                                    && (matches!(key, CellKey::Interior(_)) || dest_world.0 != world.world)
-                                    && world.index.worldspaces.get(&dest_world.0).is_some_and(|ws| ws.parent.is_some()) =>
-                            {
-                                behind_worlds.push(dest_world);
+                    match beyond_door(refs, world.world, key, tp) {
+                        Some(BeyondDoor::Interior(c)) => behind_doors.push(c),
+                        Some(BeyondDoor::OtherWorld(c)) => {
+                            // With the row on, a load door into a child worldspace (one with a
+                            // parent, e.g. Oasis behind WastelandDoorToOasis, Freeside, the
+                            // Strip) hands over all of that worldspace's persistent actors
+                            // [design, #3052]. Root worldspaces (`parent.is_none()`) are left
+                            // out, so an exit gate never puts the whole wasteland's persistent
+                            // cell into AI at once. Otherwise the landing cell's alone.
+                            let child = refs.world_of(c).filter(|w| self.child_world_handoff && world.index.worldspaces.get(&w.0).is_some_and(|ws| ws.parent.is_some()));
+                            match child {
+                                Some(w) if !behind_worlds.contains(&w) => behind_worlds.push(w),
+                                Some(_) => {}
+                                None => other_worlds.push(c),
                             }
-                            _ => {}
                         }
+                        None => {}
                     }
                 }
             }
@@ -2909,6 +3038,22 @@ impl Core {
                 if self.list.len() > had {
                     let names: Vec<&str> = self.list[had..].iter().map(|r| r.label.as_str()).collect();
                     info!("ai: {} behind a door from the loaded cells, in {}: {}", names.len(), c.edid.as_deref().unwrap_or("an interior"), names.join(", "));
+                }
+            }
+            // Through a load door into another worldspace (#3052: TTW's Oasis gate, whose
+            // Birch must walk out to MS10BirchGreetsMarker): the persistent actors of the
+            // cell the door lands in, at the Low level, once, as that cell's own would be
+            // if it loaded. One cell per door, so a few actors, not a worldspace's all.
+            for c in other_worlds {
+                let had = self.list.len();
+                for r in persistent_actors_in(refs, c) {
+                    self.add(refs, r, None);
+                }
+                if self.list.len() > had {
+                    let names: Vec<&str> = self.list[had..].iter().map(|r| r.label.as_str()).collect();
+                    let space = refs.world_of(c).map_or(0, |w| w.0);
+                    let cell_name = world.index.cells.get(&c.0).and_then(|c| c.edid.as_deref()).unwrap_or("an exterior cell");
+                    info!("ai: {} behind a load door into worldspace {space:08X}, in {cell_name}: {}", names.len(), names.join(", "));
                 }
             }
             for dest_world in behind_worlds {
@@ -3988,7 +4133,7 @@ impl Core {
         let searching: HashSet<u32> = self.ai.agents.iter().filter(|(_, a)| a.search.is_some()).map(|(f, _)| f.0).collect();
         let creatures_fighting: HashSet<u32> = self.list.iter().filter(|r| r.creature && game.awareness.get(r.actor).is_some_and(|x| x.state == fnv_game::awareness::State::Combat)).map(|r| r.actor.0).collect();
         let wandering: HashSet<u32> = self.list.iter().filter(|r| r.creature && self.ai.agents.get(&r.actor).and_then(|a| a.sandbox.as_ref()).is_some_and(|s| s.walks_to_wander())).map(|r| r.actor.0).collect();
-        let mut mover = PhysMover { doors, phys: phys.as_deref_mut(), unstuck: &mut self.unstuck, skip_until: &mut self.skip_until, hopped: &mut self.hopped, barred: &mut self.barred, now, stats: &mut moved, held: &held, refusals: &mut self.skip_refusals, rounds: &mut self.leaf_rounds, coasting: &mut self.coasting, fighting: &self.aims, searching: &searching, creatures_fighting: &creatures_fighting, wandering: &wandering };
+        let mut mover = PhysMover { doors, phys: phys.as_deref_mut(), unstuck: &mut self.unstuck, skip_until: &mut self.skip_until, hopped: &mut self.hopped, leaps: &mut self.leaps, barred: &mut self.barred, now, stats: &mut moved, held: &held, refusals: &mut self.skip_refusals, rounds: &mut self.leaf_rounds, coasting: &mut self.coasting, fighting: &self.aims, searching: &searching, creatures_fighting: &creatures_fighting, wandering: &wandering };
         {
             // Every high-process actor's update and the low-process ones due (package,
             // goal and walk; path searches are `nav::find_path` inside).
@@ -4336,6 +4481,8 @@ impl Core {
                         | AiEvent::Detour { .. }
                         | AiEvent::Unreachable { .. }
                         | AiEvent::PutThere { .. }
+                        | AiEvent::PutBack { .. }
+                        | AiEvent::NoDoorInSight { .. }
                         | AiEvent::DoorsClosedToIt { .. }
                         | AiEvent::HeightWaived { .. }
                         | AiEvent::DoorRefused { .. }
@@ -4349,6 +4496,8 @@ impl Core {
                         | AiEvent::NoTalk { .. }
                         | AiEvent::TalkUnseen { .. }
                         | AiEvent::AwaitsTrigger { .. }
+                        | AiEvent::SelfFix { .. }
+                        | AiEvent::TargetGone { .. }
                         | AiEvent::TalkTargetLeft { .. }
                         | AiEvent::WalkUp { .. }
                         | AiEvent::WalkedUp { .. }
@@ -4393,6 +4542,7 @@ impl Core {
                         | AiEvent::FindGoes { .. }
                         | AiEvent::Found { .. }
                         | AiEvent::Bought { .. }
+                        | AiEvent::FindNoWay { .. }
                         | AiEvent::NothingFound { .. }
                         | AiEvent::UsesAt { .. }
                         | AiEvent::UsesItem { .. }
@@ -4666,6 +4816,16 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             from.pos[2],
             nav::space_name(world, from.space)
         ),
+        AiEvent::PutBack { package, from, to } => format!(
+            "put back out of sight at ({:.0}, {:.0}, {:.0}) in {}, for {}, no door leading out of {}",
+            to.pos[0],
+            to.pos[1],
+            to.pos[2],
+            nav::space_name(world, to.space),
+            n(package),
+            nav::space_name(world, from.space)
+        ),
+        AiEvent::NoDoorInSight { package } => format!("stays: no door at all joins it and the place of {}, where it is put once out of sight", n(package)),
         AiEvent::DoorsClosedToIt { package } => format!("stays: the way to the place of {} needs a load door, and it cannot open doors", n(package)),
         AiEvent::HeightWaived { at } => format!("ends its walk off its goal's height, at ({:.0}, {:.0}, {:.0}): no new path helped", at[0], at[1], at[2]),
         AiEvent::NotCarriedOut { package, why } => format!("stays: {} is {why}, not carried out yet", n(package)),
@@ -4718,6 +4878,19 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         AiEvent::FollowNoWay { package, target, why, retry } => format!("finds no way after {} ({}): {why}; stands, tries again in {retry:.0}s", n(target), n(package)),
         AiEvent::NoTalk { package, why } => format!("does not talk ({}): {why}", n(package)),
         AiEvent::AwaitsTrigger { package, away } => format!("waits for the player to step into its trigger location ({}): {away:.0} units away; the player is not walked", n(package)),
+        AiEvent::SelfFix { package, again, stuck_for } => {
+            if *again {
+                format!("self-fix: no way made to the place of {} for {stuck_for:.0} s: its package chosen again (as ResetAI)", n(package))
+            } else {
+                format!("self-fix: no way made to the place of {} for {stuck_for:.0} s: its way planned again", n(package))
+            }
+        }
+        AiEvent::TargetGone { package, target } => format!(
+            "self-fix: {} is gone (disabled, deleted or dead): {} set aside for {} h, the next package chosen",
+            n(target),
+            n(package),
+            fnv_ai::carry::GONE_BLOCK_HOURS
+        ),
         AiEvent::TalkTargetLeft { package, target } => format!("stops walking up to {}, who left for another space; back to its wait location ({})", n(target), n(package)),
         AiEvent::TalkUnseen { package, target, away } => format!("waits to talk to {} ({}): {away:.0} units away, with something solid between", n(target), n(package)),
         AiEvent::Hello { line, away } => format!("says hello to the player from {away:.0} units, line {line}"),
@@ -4898,6 +5071,7 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         AiEvent::FindGoes { package, object, length } => format!("finds {}: goes to it, {length:.0} units ({})", n(object), n(package)),
         AiEvent::Found { package, object, act } => format!("found {}: {} ({})", n(object), serde_json::to_value(act).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), n(package)),
         AiEvent::Bought { package, vendor, item, price } => format!("buys {} from {} for {price} caps ({})", n(item), n(vendor), n(package)),
+        AiEvent::FindNoWay { package, object, why } => format!("finds {}, no way to it: {why} ({})", n(object), n(package)),
         AiEvent::NothingFound { package, found } => format!("finds nothing more ({found} found, {})", n(package)),
         AiEvent::UsesAt { package, thing: Some(t) } => format!("uses {} ({})", n(t), n(package)),
         AiEvent::UsesAt { package, thing: None } => format!("has nothing to use: stays ({})", n(package)),
@@ -5831,7 +6005,7 @@ pub(crate) mod tests {
         residents
     }
 
-    use super::{carries_cell, drawn_twice, level_for, newly_loaded, package_cells, recently_loaded, RunEnd, StopRun, RECENTLY_LOADED_HOURS};
+    use super::{beyond_door, carries_cell, drawn_twice, level_for, newly_loaded, package_cells, persistent_actors_in, recently_loaded, BeyondDoor, RunEnd, StopRun, RECENTLY_LOADED_HOURS};
     use crate::world::CellKey;
     use fnv_ai::ProcessLevel;
     use fnv_sim::FormId;
@@ -5920,6 +6094,59 @@ pub(crate) mod tests {
         // An interior and back to the same worldspace.
         assert_eq!(newly_loaded(&mut seen, &mut world, NORTH, [CellKey::Interior(0x0010_E03B)].into()), vec![CellKey::Interior(0x0010_E03B)]);
         assert_eq!(newly_loaded(&mut seen, &mut world, NORTH, squares(&[(1, 0), (2, 0)])).len(), 2);
+    }
+
+    /// #3052: the Oasis gate (TTW) is a load door from the Capital Wasteland into the
+    /// Oasis worldspace. Its far side is handed over: Birch, persistent in the cell the
+    /// door lands in, joins; a temporary actor there does not; a door into the loaded
+    /// worldspace itself adds nothing, and interiors stay as they were. FormIDs of the
+    /// Oasis side as in the NS load order [observed: `fnvtool world refs --world Oasis`,
+    /// `esm decode` of 0x060A2433]; the Wasteland cell and the interior are made up.
+    #[test]
+    fn a_load_door_into_another_worldspace_hands_over_the_persistent_actors_beyond_it() {
+        use fnv_sim::refs::{PlacedRef, Teleport};
+        use fnv_sim::RefTable;
+        const WASTELAND: u32 = 0x0607_EA1F;
+        const OASIS: u32 = 0x060A_0C2B;
+        const OASIS_CELL: u32 = 0x060A_0C35; // OasisCell01, grid (-3, 28)
+        const WASTE_CELL: u32 = 0x0000_7001; // made up: Wasteland (-3, 28)
+        const INTERIOR: u32 = 0x0000_7002; // made up
+        const OASIS_DOOR: u32 = 0x060A_2432; // OasisDoorToWasteland
+        const BIRCH: u32 = 0x0602_A2C5; // MS10BirchRef, persistent
+        const TEMP: u32 = 0x0000_7003; // made up: a temporary actor in the same cell
+        let placed = |id: u32, sig: &[u8; 4], cell: u32, persistent: bool, pos: [f32; 3]| PlacedRef {
+            id: FormId(id), sig: *sig, edid: None, base: FormId(1), cell: Some(FormId(cell)), stored_in: Some(FormId(cell)), plugin: 0,
+            flags: if persistent { fnv_sim::refs::FLAG_PERSISTENT } else { 0 }, in_persistent_group: persistent, pos, rot: [0.0; 3],
+            scale: None, count: None, ammo: None, health: None, owner: None, lock: None, teleport: None, enable_parent: None, linked: None,
+            patrol_idle: None, patrol_topic: None, merchant_container: None, marker_reputation: None, open_by_default: false, primitive: None,
+            activate_parents: Vec::new(), parent_activate_only: false, ignored_by_sandbox: false, prompt: None, radiation: None, radius: None, encounter_zone: None,
+            level_modifier: None, map_marker: None, radio: None,
+        };
+        let mut refs = RefTable::default();
+        refs.cell_world.insert(FormId(OASIS_CELL), FormId(OASIS));
+        refs.cell_world.insert(FormId(WASTE_CELL), FormId(WASTELAND));
+        refs.world_grid.insert(FormId(OASIS), [((-3, 28), FormId(OASIS_CELL))].into());
+        refs.world_grid.insert(FormId(WASTELAND), [((-3, 28), FormId(WASTE_CELL))].into());
+        for r in [
+            placed(OASIS_DOOR, b"REFR", OASIS_CELL, true, [-9852.8, 117007.5, 18115.4]),
+            placed(BIRCH, b"ACHR", OASIS_CELL, true, [-8668.9, 115603.5, 17961.0]),
+            placed(TEMP, b"ACHR", OASIS_CELL, false, [-8700.0, 115700.0, 17960.0]),
+            placed(0x0000_7004, b"REFR", INTERIOR, false, [0.0; 3]),
+        ] {
+            refs.by_cell.entry(r.cell.unwrap()).or_default().push(r.id);
+            refs.refs.insert(r.id, r);
+        }
+        // WastelandDoorToOasis's XTEL: OasisDoorToWasteland, landing at (-9784.8, 116970.3).
+        let gate = Teleport { door: FormId(OASIS_DOOR), pos: [-9784.8, 116970.25, 17974.3], rot: [0.0; 3], no_alarm: false };
+        let here = CellKey::Exterior((-3, 28));
+        assert_eq!(beyond_door(&refs, WASTELAND, here, &gate), Some(BeyondDoor::OtherWorld(FormId(OASIS_CELL))));
+        assert_eq!(persistent_actors_in(&refs, FormId(OASIS_CELL)), vec![FormId(BIRCH)], "Birch, not the temporary actor");
+        // Standing in the Oasis itself, the same door adds nothing: its cells load.
+        assert_eq!(beyond_door(&refs, OASIS, here, &gate), None);
+        // Interiors as before, the interior one stands in excepted.
+        let inside = Teleport { door: FormId(0x0000_7004), pos: [0.0; 3], rot: [0.0; 3], no_alarm: false };
+        assert_eq!(beyond_door(&refs, WASTELAND, here, &inside), Some(BeyondDoor::Interior(FormId(INTERIOR))));
+        assert_eq!(beyond_door(&refs, WASTELAND, CellKey::Interior(INTERIOR), &inside), None);
     }
 
     /// #2461: a reference with two bodies is reported with both, one with one body is

@@ -53,9 +53,9 @@
 //! to <new>`, `pause menu: rename refused: <why>`, `pause menu: rename cancelled`.
 //!
 //! **The settings page** (#1953; docs/design/settings-page.md) lists the rows of
-//! [`crate::settings`] and the controls of `crate::bindings` in nine standard tabs, the original's
-//! four categories first: Gameplay, Display, Audio, Controls, then Graphics, NVF Features,
-//! Tweaks and Debug. Code Mods follows Debug when packages are discovered
+//! [`crate::settings`] and the controls of `crate::bindings` in eleven standard tabs, after a
+//! first page, Overview, with the rows used most and a way to each part of the others
+//! (Nuclear Sunset fork). Code Mods follows Debug when packages are discovered
 //! (`crate::settings_layout` says each row's tab and category; a row it does
 //! not name stays under the group it registered with) [design: #1953, the menu overhaul].
 //! Left of the column, from the rows' top, the rail lists Changed and the tabs; the search's
@@ -74,10 +74,10 @@
 //! **Where it opens** [design: #1953, the fork owner's request 2026-11-09]: Settings opens
 //! the page where it was left this run, its tab (or the Changed list), chosen row and first
 //! line ([`open_settings`]; left from the search, on what the search came from). The tab is
-//! kept across runs too, as `[UI] SettingsTab=<tab>` of `NVForever.ini`, written when it
+//! kept across runs too, as `[UI] SettingsPage=<tab>` of `NVForever.ini`, written when it
 //! changes and read at start ([`SettingsTabStore`]; an unknown name opens the first tab;
 //! an unattended run in the player's home neither reads nor writes it). Log `pause menu:
-//! settings open on <tab>; selected <row>`, `settings page: [UI] SettingsTab=<tab> kept in
+//! settings open on <tab>; selected <row>`, `settings page: [UI] SettingsPage=<tab> kept in
 //! <ini>` / `read from <ini>`. A rail line under the pointer is drawn bright with the
 //! highlight box's line round it, unfilled, and the focus sound plays once as the pointer
 //! comes onto it (`pause menu: hover <line>`); the keys' line keeps its filled box.
@@ -288,6 +288,7 @@ pub use touch::SettingsTouch;
 
 use crate::interface::{bc_supported, u, Face};
 use crate::menu_shapes::{Dir, Kind};
+use crate::save_words;
 use crate::settings::{add_choice_list, add_setting, Setting, Settings};
 use crate::settings_layout::{ResolvedLayout, CONTROLS_TAB};
 use crate::settings_view::{ControlRow, Folding, Found, RailItem, RowId, SettingsFocus, SettingsLayout, SettingsScope, ViewEntry, Visibility, NO_ROW_SOUND, SEARCH};
@@ -738,32 +739,64 @@ fn fire(due: &mut Vec<f32>, now: f32) -> bool {
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paused(pub bool);
 
-/// The Pip-Boy the pause menu is open over (#8986, an owner request: Esc in the Pip-Boy
-/// pauses, `crate::pipboy::esc_pauses`) [design]. The Pip-Boy stays open under the pause
-/// menu, its page, tab and selection as they were, and Continue goes back to it:
-/// - `Full`: the paused Pip-Boy (Tab). It holds `PlayState::Menu` already, so the pause
-///   menu leaves the state as it is and resumes by closing itself only ([`release_resume`]);
-///   leaving the state would close the Pip-Boy (`crate::menu::close_menu` on leaving `Menu`).
+/// The menu the pause menu is open over: the Pip-Boy (#8986), the container or the barter
+/// menu (#8995); owner requests: Esc in them pauses (`crate::pipboy::esc_pauses`,
+/// `crate::menu::esc_pauses`) [design]. The menu stays open under the pause menu as it was
+/// (the Pip-Boy's page, tab and selection; the item menus' list, selected row, scroll and
+/// "How many?"), and Continue goes back to it:
+/// - `Full`, `Container`, `Barter`: the paused Pip-Boy (Tab) and the container and barter
+///   menus. They hold `PlayState::Menu` already, so the pause menu leaves the state as it is
+///   and resumes by closing itself only ([`release_resume`]); leaving the state would close
+///   the menu (`crate::menu::close_menu` on leaving `Menu`).
 /// - `Live`: the live Pip-Boy (`crate::pipboy::glance`), up while the game goes on: the pause
 ///   menu holds the game (`Menu`) and it waits up meanwhile; `BackToLive` while Continue
 ///   goes back to `Playing`, so the inventory it shows is kept (`crate::menu::close_menu`).
+/// - `BarterTalk`: a barter menu over a conversation (`PlayState::Dialogue`, `crate::menu`'s
+///   notes): the pause menu holds `Menu` as over any conversation; `BackToTalk` while
+///   Continue goes back to `Dialogue`, so the barter is kept (`crate::menu::close_menu`).
 ///
-/// Anything else leaving the pause menu (a load, the main menu) closes the Pip-Boy with
-/// it, as a load closes any menu. Logged: `pause menu: open over the Pip-Boy (full|live),
-/// <page> <tab>`, `pause menu: back to the Pip-Boy (full|live), <page> <tab>`.
+/// Anything else leaving the pause menu (a load, the main menu) closes the menu with it, as
+/// a load closes any menu. Logged: `pause menu: open over the Pip-Boy (full|live), <page>
+/// <tab>`, `pause menu: back to the Pip-Boy (full|live), <page> <tab>`, and for the item
+/// menus `pause menu: open over the container|barter menu, <where>` and `pause menu: back to
+/// the container|barter menu, <where>` (`crate::menu::model::MenuModel::at`).
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverPipBoy {
+pub enum OverMenu {
     #[default]
     No,
     Full,
     Live,
     BackToLive,
+    Container,
+    Barter,
+    BarterTalk,
+    BackToTalk,
 }
 
-impl OverPipBoy {
+impl OverMenu {
     /// The live Pip-Boy waits under the pause menu, or is being gone back to.
     pub fn live(self) -> bool {
-        matches!(self, OverPipBoy::Live | OverPipBoy::BackToLive)
+        matches!(self, OverMenu::Live | OverMenu::BackToLive)
+    }
+
+    /// Whether the scripts' open menu `code` is the one waiting under the pause menu: it
+    /// holds no save up (`crate::save::not_now`) and is not written into one.
+    pub fn holds(self, code: u16) -> bool {
+        match self {
+            OverMenu::No => false,
+            OverMenu::Full | OverMenu::Live | OverMenu::BackToLive => fnv_game::game::menus::is_pipboy(code),
+            OverMenu::Container => code == crate::script::MENU_CONTAINER,
+            OverMenu::Barter | OverMenu::BarterTalk | OverMenu::BackToTalk => code == crate::script::MENU_BARTER,
+        }
+    }
+
+    /// The item menu's name for the log, `None` for the Pip-Boy and nothing.
+    fn item_menu(self) -> Option<&'static str> {
+        match self {
+            OverMenu::Container => Some("container"),
+            OverMenu::Barter | OverMenu::BarterTalk | OverMenu::BackToTalk => Some("barter"),
+            _ => None,
+        }
     }
 }
 
@@ -900,6 +933,8 @@ pub fn mods_open(paused: &Paused, page: &Page) -> bool {
 const MODS_LABEL: &str = "Mods";
 /// The Console entry's word [design: our own].
 const CONSOLE_LABEL: &str = "Console";
+/// The Mod List entry's words [design: our own].
+const MOD_LIST_LABEL: &str = "Mod List";
 
 type PendingThumbTask = (usize, PathBuf, bevy::tasks::Task<Option<(u32, u32, Vec<u8>)>>);
 
@@ -931,7 +966,7 @@ impl LoadList {
         self.thumb = None;
         self.pending_thumb = None;
         self.thumb_cache.clear();
-        let names: Vec<String> = self.saves.iter().take(8).map(|(p, h)| format!("{:?} ({})", stem(p), kind_name(h.kind))).collect();
+        let names: Vec<String> = self.saves.iter().take(8).map(|(p, h)| format!("{:?} ({})", stem(p), save_words::kind_logged(h.kind))).collect();
         info!("pause menu: load page: {} save(s), newest first: {}", self.saves.len(), names.join(", "));
     }
 
@@ -1068,15 +1103,6 @@ fn stem(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
 }
 
-fn kind_name(k: SaveKind) -> &'static str {
-    match k {
-        SaveKind::Manual => "manual",
-        SaveKind::Quick => "quick",
-        SaveKind::Auto => "auto",
-        SaveKind::System => "system",
-    }
-}
-
 /// Delete a save: its file, which holds the header, the thumbnail and the game
 /// (`fnv_save`; docs/design/save-load.md §6.1), and the `.bak` a quick or auto slot keeps
 /// of the one before. Only files of the saves' own extension are removed.
@@ -1099,27 +1125,6 @@ pub fn new_save_name(cfg: &crate::save::SaveConfig) -> String {
 fn next_save_name<'a>(stems: impl IntoIterator<Item = &'a str>) -> String {
     let n = stems.into_iter().filter_map(|s| s.strip_prefix("Save ")).filter_map(|n| n.parse::<u32>().ok()).max().unwrap_or(0);
     format!("Save {}", n + 1)
-}
-
-/// Play time as hours and minutes.
-fn play_time(seconds: f64) -> String {
-    let m = (seconds.max(0.0) / 60.0) as u64;
-    if m < 60 {
-        format!("{m} min")
-    } else {
-        format!("{} h {:02} min", m / 60, m % 60)
-    }
-}
-
-/// How long ago a save was made (real time).
-fn saved_ago(saved_unix: u64, now_unix: u64) -> String {
-    let s = now_unix.saturating_sub(saved_unix);
-    match s {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min ago", s / 60),
-        3600..86400 => format!("{} h ago", s / 3600),
-        _ => format!("{} days ago", s / 86400),
-    }
 }
 
 #[derive(Component)]
@@ -1220,6 +1225,14 @@ enum Entry {
     Console,
     /// Only with [`ModsEntry`], before Quit [design].
     Mods,
+    /// The load order's plugins and what NVForever made of each (`crate::mod_list`); the
+    /// game goes on and the panel opens [design: owner 2026-11-20].
+    ModList,
+    /// The owner's local bug notes (`crate::bug_log`); never sent anywhere.
+    BugLog,
+    /// The HUD Layout editor (`crate::hud_layout`): the game goes on, held, with the HUD's
+    /// pieces to move and size [design: owner 2026-12-13].
+    HudLayout,
     Quit,
 }
 
@@ -1233,6 +1246,7 @@ fn entries(mods: bool, help: bool, console: bool, coop: bool) -> Vec<Entry> {
         v.push(Entry::LobbySettings);
     }
     v.push(Entry::Photo);
+    v.push(Entry::HudLayout);
     v.push(Entry::Settings);
     if console {
         v.push(Entry::Console);
@@ -1242,6 +1256,8 @@ fn entries(mods: bool, help: bool, console: bool, coop: bool) -> Vec<Entry> {
     if mods {
         v.push(Entry::Mods);
     }
+    v.push(Entry::ModList);
+    v.push(Entry::BugLog);
     v.push(Entry::Quit);
     v
 }
@@ -1259,6 +1275,9 @@ impl Entry {
             Entry::Help => "Help",
             Entry::Console => CONSOLE_LABEL,
             Entry::Mods => MODS_LABEL,
+            Entry::ModList => MOD_LIST_LABEL,
+            Entry::BugLog => "Bug Log",
+            Entry::HudLayout => "HUD Layout",
             Entry::Quit => "Quit",
         }
     }
@@ -1359,6 +1378,8 @@ const HEADING_NOTE: &str = "Enter or a click opens or closes this category; Left
 const GROUP_NOTE: &str = "Which group of tweaks the list shows: Enter or a click opens the groups, Left and Right step. The search finds every tweak.";
 /// The Tweaks tab's Category row's label [design: owner 2026-11-15].
 const GROUP_ROW: &str = "Category";
+/// What a line of the settings' first page that leads to another page says at its value.
+const OPEN_PAGE: &str = "Open";
 /// A control's value while it waits for its new key.
 const WAITING: &str = "Press a key...";
 /// The same with a controller.
@@ -1891,6 +1912,51 @@ pub struct PauseView {
     cols: usize,
     /// The first line shown as last settled on a column's start (#7674).
     settled: usize,
+    /// How many tiles side by side the settings page shows (under 2: the list), as worked
+    /// out when last drawn. On the tiled page [`PauseView::scroll`] counts its lines.
+    tiles: usize,
+    /// The slider tile Left and Right change now (Enter or A on it; the tiled page).
+    adjusting: Option<RowId>,
+    /// The column Up and Down keep on the tiled page, and the row they left it on (a
+    /// choice made any other way starts again from its own column).
+    column: (Option<RowId>, usize),
+}
+
+/// How the settings page lays its rows out: the list, or tiles side by side
+/// (`[UI] SettingsLayout` in NVForever.ini) [design: Light, 2026-12-05].
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsStyle {
+    #[default]
+    List,
+    Tiles,
+}
+
+/// The entries the settings page's window of `room` lines draws from `scroll`: the list's
+/// lines (in the Advanced view's columns too), or the tiled page's.
+fn drawn_entries(entries: &[ViewEntry], scroll: usize, room: usize, view: &PauseView) -> std::ops::Range<usize> {
+    use crate::settings_view as sv;
+    if view.tiles > 1 {
+        let lines = sv::grid_lines(entries, view.tiles);
+        let first = scroll.min(sv::grid_last_first(&lines, room));
+        sv::grid_entries(&lines, sv::grid_window(entries, &lines, first, room))
+    } else {
+        sv::drawn_slots(entries, scroll.min(view.window_last(entries.len())), room)
+    }
+}
+
+/// Whether control `c`'s Left and Right change a number (a sensitivity, a timing).
+fn steps_a_number(c: ControlRow) -> bool {
+    matches!(c, ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow)
+}
+
+/// Whether Left and Right on row `id` change a number (a slider, a sensitivity, a timing):
+/// a tile takes them only after Enter or A.
+fn is_meter(settings: &Settings, id: RowId) -> bool {
+    match id {
+        RowId::Setting(i) => settings.list().get(i).is_some_and(|s| s.slider.is_some()),
+        RowId::Control(c) => steps_a_number(c),
+        RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => false,
+    }
 }
 
 /// A slider's value being typed into its row (issue #6632) [design]: Enter on a slider's row
@@ -2169,6 +2235,9 @@ struct Drawn {
     headings: Vec<(crate::settings_layout::Placement, usize, bool)>,
     /// The Tweaks tab's group shown (its Category row).
     group: Option<&'static str>,
+    /// The tiled page's columns ([`PauseView::tiles`]) and the slider being changed.
+    tiles: usize,
+    adjusting: Option<RowId>,
 }
 
 impl Drawn {
@@ -2304,6 +2373,13 @@ fn settings_window(lines: usize) -> Window {
 fn settings_window_in(lines: usize, cols: usize, step: f32) -> Window {
     Window { shown: lines.max(1), row: step / cols.max(1) as f32 }
 }
+/// The tiled page's scroll bar over its `lines` of tiles and headings in a window `room`
+/// rows high: as long as the list's, the marker by lines.
+fn grid_scroll_window(lines: &[crate::settings_view::GridLine], room: usize) -> Window {
+    let shown = (lines.len() - crate::settings_view::grid_last_first(lines, room.max(1))).max(1);
+    Window { shown, row: room.max(1) as f32 * OPTION_ROW / shown as f32 }
+}
+
 /// The load page's window of saves.
 const LOAD_WINDOW: Window = Window { shown: LOAD_ROWS, row: ITEM };
 
@@ -2477,6 +2553,7 @@ impl Plugin for PausePlugin {
             .init_resource::<SettingsLayout>()
             .init_resource::<SearchKeys>()
             .init_resource::<SettingsTabStore>()
+            .init_resource::<SettingsStyle>()
             .init_resource::<crate::settings_view::HiddenRows>()
             .add_systems(Startup, read_settings_tab)
             .init_resource::<PauseInputAid>()
@@ -2506,7 +2583,7 @@ impl Plugin for PausePlugin {
             )
             .add_message::<MainMenuRequest>()
             .init_resource::<MenuPause>()
-            .init_resource::<OverPipBoy>()
+            .init_resource::<OverMenu>()
             .init_resource::<crate::coop_hold::CoopHold>()
             .init_resource::<PlayClock>()
             .init_resource::<crate::graphics_resume::GraphicsResume>()
@@ -2522,15 +2599,16 @@ impl Plugin for PausePlugin {
             .add_systems(
                 Update,
                 // Esc pauses a conversation too; resuming goes back to it (`crate::dialogue`).
-                // Over a conversation, a barter menu takes Esc for itself (`crate::menu`).
-                // In the Pip-Boy, full or live, Esc pauses over it ([`OverPipBoy`]); after the
-                // pause menu's keys, so the Esc that opens it is not also its Back.
+                // In the Pip-Boy, full or live, and in the container and barter menus (over a
+                // conversation too), Esc pauses over it ([`OverMenu`]); after the pause menu's
+                // keys, so the Esc that opens it is not also its Back.
                 (
                     open.run_if(
                         in_state(PlayState::Playing)
                             .or_else(in_state(PlayState::Dialogue))
                             .and_then(crate::menu::no_menu)
-                            .or_else(crate::pipboy::esc_pauses.and_then(crate::pipboy::takes_keys)),
+                            .or_else(crate::pipboy::esc_pauses.and_then(crate::pipboy::takes_keys))
+                            .or_else(crate::menu::esc_pauses),
                     )
                     .after(choose),
                     (crate::settings_view::update_hidden_rows, choose.run_if(no_form), finish_resume, show_status, draw).chain().run_if(in_state(PlayState::Menu)),
@@ -2642,7 +2720,11 @@ fn right_entry_look(p: &mut ChildSpawnerCommands, face: &Face, label: &str, node
                 let fill = if look == BoxLook::Outline { Color::NONE } else { fill };
                 bt.spawn((crate::menu_shapes::filling(), Pickable::IGNORE)).with_children(|c| crate::menu_shapes::framed(c, line, fill, LINE));
             }
-            crate::pad::set_hint(bt, face, label, bw - w - pad, crate::start_menu::entry_base(face), color(shade), glyphs);
+            // A label too long for its place is drawn smaller, not over what is left of it
+            // [design: "Umbenennen  R)" beside a save's picture, #9920].
+            let fit = ((bw - 2.0 * pad) / w.max(1.0)).min(1.0);
+            let _units = crate::interface::units_at(crate::interface::unit_scale() * fit);
+            crate::pad::set_hint(bt, face, label, (bw - pad) / fit - w, crate::start_menu::entry_base(face) / fit, color(shade), glyphs);
         });
     });
 }
@@ -2957,23 +3039,74 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
         let at = if d.advanced { RAIL_ROW_TOP - ITEM - 8.0 } else { SEARCH_TOP };
         search_line(root, f, query, *typing, left, lb.width - 10.0, at);
     }
-    let first = if cols > 1 { d.scroll.min(entries.len()) } else { d.scroll.min(entries.len().saturating_sub(lines)) };
-    let drawn = crate::settings_view::drawn_slots(entries, first, lines);
-    scroll_bar(root, look, entries.len(), first, top, lb, settings_window_in(lines, cols, step));
-    // Line `k`'s column and its top.
-    let place = |k: usize| {
-        let n = k - first;
-        (lb.column(n / per, cols), top + (n % per) as f32 * step)
-    };
-    for k in drawn.clone() {
-        let (lb, y) = place(k);
-        match entries[k] {
-            ViewEntry::Heading(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, false),
-            ViewEntry::Crumb(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, true),
-            ViewEntry::Row(id) => row_line(root, d, look, list, id, selected == Some(id), lb, y, glyphs),
-            ViewEntry::Gap => {}
+    // Where the open dropdown's row was drawn (its list's left edge, its top and height, its width),
+    // and the height of the rows drawn.
+    let open_row = d.dropdown.map(|o| list_row_id(o.row));
+    let mut drop_at = None;
+    let list_anchor = |lb: ListBox, y: f32| (lb.left + lb.row().list_left(), y, OPTION_ROW, lb.row().list_width());
+    let used = if d.tiles > 1 {
+        // The tiled page (the Simple view's; the Advanced view keeps its columns).
+        let grid = crate::settings_view::grid_lines(entries, d.tiles);
+        let first = d.scroll.min(crate::settings_view::grid_last_first(&grid, lines));
+        let window = crate::settings_view::grid_window(entries, &grid, first, lines);
+        let bar = from_middle(lb.left + lb.width + BAR_GAP, top, BAR_W, lines as f32 * OPTION_ROW);
+        window_bar(root, look, grid.len(), first, grid_scroll_window(&grid, lines), bar);
+        let gap = crate::settings_view::TILE_GAP;
+        let width = (lb.width - gap * (d.tiles - 1) as f32) / d.tiles as f32;
+        let mut y = top;
+        let mut units = 0;
+        for line in &grid[window] {
+            for (column, k) in line.slots.clone().enumerate() {
+                let on = |id| selected == Some(id);
+                match entries[k] {
+                    ViewEntry::Heading(p) => heading_line(root, look, d, p, on(RowId::Heading(p)), lb, y, false),
+                    ViewEntry::Crumb(p) => heading_line(root, look, d, p, on(RowId::Heading(p)), lb, y, true),
+                    ViewEntry::Row(id) if crate::settings_view::is_tile(&entries[k]) => {
+                        let x = left + column as f32 * (width + gap);
+                        tile_line(root, d, look, list, id, on(id), x, y, width, glyphs);
+                        if open_row == Some(id) {
+                            let drop_left = (x + TILE_PAD).min(left + lb.width - LIST_WIDTH).max(left);
+                            drop_at = Some((drop_left, y, TILE_H, LIST_WIDTH));
+                        }
+                    }
+                    ViewEntry::Row(id) => {
+                        row_line(root, d, look, list, id, on(id), lb, y, glyphs);
+                        if open_row == Some(id) {
+                            drop_at = Some(list_anchor(lb, y));
+                        }
+                    }
+                    ViewEntry::Gap => {}
+                }
+            }
+            y += line.units as f32 * OPTION_ROW;
+            units += line.units;
         }
-    }
+        // While it scrolls, the note and the heading links under it stay put.
+        if crate::settings_view::grid_last_first(&grid, lines) > 0 { lines as f32 * OPTION_ROW } else { units.min(lines) as f32 * OPTION_ROW }
+    } else {
+        let first = if cols > 1 { d.scroll.min(entries.len()) } else { d.scroll.min(entries.len().saturating_sub(lines)) };
+        let drawn = crate::settings_view::drawn_slots(entries, first, lines);
+        scroll_bar(root, look, entries.len(), first, top, lb, settings_window_in(lines, cols, step));
+        for k in drawn {
+            // Line `k`'s column and its top.
+            let n = k - first;
+            let (lb, y) = (lb.column(n / per, cols), top + (n % per) as f32 * step);
+            match entries[k] {
+                ViewEntry::Heading(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, false),
+                ViewEntry::Crumb(p) => heading_line(root, look, d, p, selected == Some(RowId::Heading(p)), lb, y, true),
+                ViewEntry::Row(id) => {
+                    row_line(root, d, look, list, id, selected == Some(id), lb, y, glyphs);
+                    if open_row == Some(id) {
+                        drop_at = Some(list_anchor(lb, y));
+                    }
+                }
+                ViewEntry::Gap => {}
+            }
+        }
+        let shown = (entries.len() - first.min(entries.len())).min(per) as f32;
+        // Under the last row drawn, not the gap after it.
+        (shown * step - (step - OPTION_ROW)).max(0.0)
+    };
     // The chosen row's note under the rows; with its list open on a choice out of reach,
     // that choice's reason.
     let reason = d.dropdown.filter(|o| selected == Some(list_row_id(o.row))).and_then(|o| d.choice_reason(o.row, o.at));
@@ -2981,10 +3114,20 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
         Some(r) => tr_str(r).to_string(),
         None => selected.map_or_else(String::new, |id| note_of(list, id, d)),
     };
+    // A tile too narrow for its whole name gives it before the note.
+    let tile_room = (lb.width - crate::settings_view::TILE_GAP * d.tiles.saturating_sub(1) as f32) / d.tiles.max(1) as f32 - 20.0;
+    let cut_name = selected.filter(|_| d.tiles > 1).and_then(|id| match id {
+        RowId::Setting(i) => list.get(i).map(|s| on_page(s.label)),
+        RowId::Control(c) => Some(on_page(control_line(d, c).0)),
+        RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+        RowId::Page(i) => crate::settings_view::START_PAGES.get(i).map(|p| tr(p.name).to_string()),
+    });
+    let note = match cut_name.filter(|name| f.entry.font.width(name) > tile_room) {
+        Some(name) => format!("{name}: {note}"),
+        None => note,
+    };
     root.spawn((SwitchNote, Text::new(note.clone()), Node { display: Display::None, ..default() }));
-    let shown = (entries.len() - first.min(entries.len())).min(per) as f32;
-    // Under the last row drawn, not the gap after it.
-    let note_top = top + (shown * step - (step - OPTION_ROW)).max(0.0) + NOTE_GAP;
+    let note_top = top + used + NOTE_GAP;
     let selected_key = selected.and_then(|id| match id { RowId::Setting(i) => list.get(i), _ => None }).map(|s| s.key);
     let appearance_row = selected_key.is_some_and(crate::dialogue_touch::appearance::is_row);
     // The crosshair's rows show their preview the same way (`crate::reticle::look`, #6663).
@@ -3023,16 +3166,12 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
     }
     // The open dropdown over the rows under its own (over those above near the bottom).
     let Some((o, names)) = d.dropdown.and_then(|o| Some((o, d.list(o.row)?.0))) else { return };
-    let Some(k) = drawn.clone().find(|k| entries[*k] == ViewEntry::Row(list_row_id(o.row))) else { return };
+    let Some((drop_left, row_top, row_h, list_w)) = drop_at else { return };
     let shown = names.len().min(DROP_ROWS);
     let h = shown as f32 * DROP_ITEM + 2.0 * LINE;
-    let (row_lb, row_top) = place(k);
-    let left = row_lb.left;
-    let lb = row_lb;
-    let y = if row_top + OPTION_ROW + h > page_h() - 10.0 { (row_top - h).max(10.0) } else { row_top + OPTION_ROW };
+    let y = if row_top + row_h + h > page_h() - 10.0 { (row_top - h).max(10.0) } else { row_top + row_h };
     let (line, _) = highlight_colors();
-    let list_w = lb.row().list_width();
-    root.spawn((touch::Surface::Choices, Node { border: UiRect::all(u(LINE)), ..from_middle(left + lb.row().list_left(), y, list_w, h) }, BorderColor::all(line), BackgroundColor(Color::BLACK), GlobalZIndex(111))).with_children(|b| {
+    root.spawn((touch::Surface::Choices, Node { border: UiRect::all(u(LINE)), ..from_middle(drop_left, y, list_w, h) }, BorderColor::all(line), BackgroundColor(Color::BLACK), GlobalZIndex(111))).with_children(|b| {
         for (k, name) in names.iter().enumerate().skip(o.first).take(shown) {
             let name = fit_text(|t| f.entry.font.width(t), &on_page(d.choice_words(o.row, k, name)), list_w - 2.0 * LINE - 2.0 * VALUE_PAD);
             let name = name.as_str();
@@ -3126,7 +3265,7 @@ fn heading_words(p: crate::settings_layout::Placement, crumbs: bool) -> String {
 /// What a list with no rows says: a tab, the search, the Changed list.
 fn empty_words(scope: SettingsScope) -> &'static str {
     match scope {
-        SettingsScope::Tab(_) => NO_ROWS,
+        SettingsScope::Tab(_) | SettingsScope::Start => NO_ROWS,
         SettingsScope::Search => NO_RESULTS,
         SettingsScope::Changed => NO_CHANGED,
     }
@@ -3187,109 +3326,199 @@ fn heading_links(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, glyphs
 /// round it when chosen. The one drawing of a row wherever it is listed.
 #[allow(clippy::too_many_arguments)]
 fn row_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], id: RowId, on: bool, lb: ListBox, y: f32, glyphs: &crate::pad::PadGlyphs) {
-    let f = &look.faces;
+    // A heading is drawn by `heading_line`.
+    if matches!(id, RowId::Heading(_)) || matches!(id, RowId::Setting(i) if i >= list.len()) {
+        return;
+    }
+    if let RowId::Package(i) = id {
+        if let Some(row) = d.code_mods.as_ref().and_then(|(_, rows)| rows.get(i)) {
+            codemod_settings::draw_row(root, &look.faces, lb, row, i, y, on && d.focus == SettingsFocus::Rows);
+        }
+        return;
+    }
     let x = lb.row();
-    let width = |t: &str| f.entry.font.width(t);
-    let parts = |kind| row_parts(x, kind);
     let node = boxed(from_middle(lb.left, y, lb.width, OPTION_ROW), on);
+    root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| row_body(r, d, look, list, id, &|kind| row_parts(x, kind), true, glyphs));
+}
+
+/// What a row holds, laid out by `parts`: its value or control, and with `label` its name
+/// beside it. The list's lines and the tiles are both drawn by it.
+#[allow(clippy::too_many_arguments)]
+fn row_body(r: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], id: RowId, parts: &dyn Fn(ValueKind) -> RowParts, label: bool, glyphs: &crate::pad::PadGlyphs) {
+    let f = &look.faces;
+    let width = |t: &str| f.entry.font.width(t);
+    let name_line = |r: &mut ChildSpawnerCommands, name: &str, parts: &RowParts, shade: Color| {
+        if label {
+            row_label(r, f, name, parts, shade);
+        }
+    };
     match id {
         RowId::Setting(i) => {
             let Some(s) = list.get(i) else { return };
             let v = d.states.get(i).copied().unwrap_or(0.0);
             let disabled = d.disabled.get(i).copied().flatten();
-            let label = on_page(s.label);
-            let label = label.as_str();
-            let label_shade = color(if disabled.is_some() { Shade::Dim } else { Shade::Bright });
-            root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
-                // A greyed row (it cannot apply now) shows its value dim; why is the note's
-                // [design: the menu overhaul]. The aids read the reason as its state.
-                let value_shade = if disabled.is_some() { Shade::Dim } else { Shade::Bright };
-                if let Some(reason) = disabled {
-                    r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
-                }
-                if let Some(slider) = &s.slider {
-                    let value = d.typed_text(id).unwrap_or_else(|| slider.text(v));
-                    let parts = parts(ValueKind::Slider(width(tr_str(&value))));
-                    row_label(r, f, label, &parts, label_shade);
-                    slider_row(r, look, &parts, id, v, &value, value_shade, disabled.is_none(), d.touch);
-                    return;
-                }
-                if let Some((_, chosen)) = d.list(i) {
-                    let shown = d.chosen_words(i, chosen);
-                    let parts = parts(ValueKind::List(width(tr_str(shown.0))));
-                    row_label(r, f, label, &parts, label_shade);
-                    list_row(r, look, &parts, id, chosen, (shown.0, shown.1 || disabled.is_some()), d.dropdown.is_some_and(|o| o.row == i), disabled.is_none());
-                    return;
-                }
-                let value = tr(if v > 0.5 { ON } else { OFF });
-                if disabled.is_none() {
-                    r.spawn((SwitchState(id), Text::new(value), Node { display: Display::None, ..default() }));
-                }
-                let parts = parts(ValueKind::Centred(width(value)));
-                let value = fit_text(width, value, parts.text_room());
-                row_label(r, f, label, &parts, label_shade);
-                sm_text(r, &f.entry, &value, parts.text_x(width(&value)), BASE + 2.0, color(value_shade));
-            });
+            let name = on_page(s.label);
+            let name_shade = color(if disabled.is_some() { Shade::Dim } else { Shade::Bright });
+            // A greyed row (it cannot apply now) shows its value dim; why is the note's
+            // [design: the menu overhaul]. The aids read the reason as its state.
+            let value_shade = if disabled.is_some() { Shade::Dim } else { Shade::Bright };
+            if let Some(reason) = disabled {
+                r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
+            }
+            if let Some(slider) = &s.slider {
+                let value = d.typed_text(id).unwrap_or_else(|| slider.text(v));
+                let parts = parts(ValueKind::Slider(width(tr_str(&value))));
+                name_line(r, &name, &parts, name_shade);
+                slider_row(r, look, &parts, id, v, &value, value_shade, disabled.is_none(), d.touch);
+                return;
+            }
+            if let Some((_, chosen)) = d.list(i) {
+                let shown = d.chosen_words(i, chosen);
+                let parts = parts(ValueKind::List(width(tr_str(shown.0))));
+                name_line(r, &name, &parts, name_shade);
+                list_row(r, look, &parts, id, chosen, (shown.0, shown.1 || disabled.is_some()), d.dropdown.is_some_and(|o| o.row == i), disabled.is_none());
+                return;
+            }
+            let value = tr(if v > 0.5 { ON } else { OFF });
+            if disabled.is_none() {
+                r.spawn((SwitchState(id), Text::new(value), Node { display: Display::None, ..default() }));
+            }
+            let parts = parts(ValueKind::Centred(width(value)));
+            name_line(r, &name, &parts, name_shade);
+            let value = fit_text(width, value, parts.text_room());
+            sm_text(r, &f.entry, &value, parts.text_x(width(&value)), BASE + 2.0, color(value_shade));
         }
         RowId::Control(c) => {
             let (name, value) = control_line(d, c);
             let name = on_page(name);
-            let name = name.as_str();
             let greyed = d.control_greyed(c);
             let shade = color(if greyed.is_some() { Shade::Dim } else { Shade::Bright });
-            root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
-                if let ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) = c {
-                    let m = match c {
-                        ControlRow::Vertical(_) => d.vertical,
-                        ControlRow::AimSensitivity(_) => d.aim,
-                        _ => d.sensitivity,
-                    };
-                    let value = d.typed_text(id).unwrap_or(value);
-                    let value_shade = if greyed.is_some() { Shade::Dim } else { Shade::Bright };
-                    if let Some(reason) = greyed {
-                        r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
-                    }
-                    let parts = parts(ValueKind::Slider(width(tr_str(&value))));
-                    row_label(r, f, name, &parts, shade);
-                    slider_row(r, look, &parts, id, crate::bindings::sensitivity_part(m), &value, value_shade, greyed.is_none(), d.touch);
-                    return;
-                }
-                let vw = crate::pad::button_width(&f.entry, &value, glyphs);
-                let parts = parts(ValueKind::Binding(vw));
-                // Draw unavailable bindings dim; the state below retains the reason.
-                row_label(r, f, name, &parts, shade);
-                // The full words stay in the state the aids read; what is drawn is cut to the
-                // row (a button's picture is narrow and always fits).
-                let state = greyed.map_or_else(|| value.clone(), |why| tr(why).to_string());
-                r.spawn((SwitchState(id), Text::new(state), Node { display: Display::None, ..default() }));
-                let (shown, sw) = if vw > parts.text_room() + 0.01 {
-                    let cut = fit_text(width, &value, parts.text_room());
-                    let w = width(&cut);
-                    (cut, w)
-                } else {
-                    (value.clone(), vw)
+            if let ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) = c {
+                let m = match c {
+                    ControlRow::Vertical(_) => d.vertical,
+                    ControlRow::AimSensitivity(_) => d.aim,
+                    _ => d.sensitivity,
                 };
-                crate::pad::set_button(r, &f.entry, &shown, parts.text_x(sw), BASE + 2.0, shade, glyphs);
-            });
+                let value = d.typed_text(id).unwrap_or(value);
+                let parts = parts(ValueKind::Slider(width(tr_str(&value))));
+                if let Some(reason) = greyed {
+                    r.spawn((SwitchState(id), Text::new(tr(reason)), Node { display: Display::None, ..default() }));
+                }
+                name_line(r, &name, &parts, shade);
+                slider_row(r, look, &parts, id, crate::bindings::sensitivity_part(m), &value, if greyed.is_some() { Shade::Dim } else { Shade::Bright }, greyed.is_none(), d.touch);
+                return;
+            }
+            let vw = crate::pad::button_width(&f.entry, &value, glyphs);
+            let parts = parts(ValueKind::Binding(vw));
+            // Draw unavailable bindings dim; the state below retains the reason.
+            name_line(r, &name, &parts, shade);
+            // The full words stay in the state the aids read; what is drawn is cut to the
+            // row (a button's picture is narrow and always fits).
+            let state = greyed.map_or_else(|| value.clone(), |why| tr(why).to_string());
+            r.spawn((SwitchState(id), Text::new(state), Node { display: Display::None, ..default() }));
+            let (shown, sw) = if vw > parts.text_room() + 0.01 {
+                let cut = fit_text(width, &value, parts.text_room());
+                let w = width(&cut);
+                (cut, w)
+            } else {
+                (value.clone(), vw)
+            };
+            crate::pad::set_button(r, &f.entry, &shown, parts.text_x(sw), BASE + 2.0, shade, glyphs);
         }
         // The Tweaks tab's Category row: the group shown, in a list's box; Enter, Left and
         // Right step to the next or the one before [design: owner 2026-11-15].
-        RowId::Package(i) => {
-            if let Some(row) = d.code_mods.as_ref().and_then(|(_, rows)| rows.get(i)) {
-                codemod_settings::draw_row(root, f, lb, row, i, y, on && d.focus == SettingsFocus::Rows);
-            }
-        }
         RowId::Group => {
             let group = d.group.unwrap_or("");
-            root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
-                let parts = parts(ValueKind::List(width(tr(group))));
-                row_label(r, f, &on_page(GROUP_ROW), &parts, color(Shade::Bright));
-                list_row(r, look, &parts, id, group, (group, false), d.dropdown.is_some_and(|o| o.row == GROUP_LIST), true);
-            });
+            let parts = parts(ValueKind::List(width(tr(group))));
+            name_line(r, &on_page(GROUP_ROW), &parts, color(Shade::Bright));
+            list_row(r, look, &parts, id, group, (group, false), d.dropdown.is_some_and(|o| o.row == GROUP_LIST), true);
         }
-        // Drawn by `heading_line`.
-        RowId::Heading(_) => {}
+        // A line of the first page: its page's name; on a tile, whose name stands over it, the
+        // word for going there.
+        RowId::Page(i) => {
+            let Some(page) = crate::settings_view::START_PAGES.get(i) else { return };
+            let word = tr(OPEN_PAGE);
+            let parts = parts(ValueKind::Centred(width(word)));
+            name_line(r, tr(page.name), &parts, color(Shade::Bright));
+            let word = fit_text(width, word, parts.text_room());
+            sm_text(r, &f.entry, &word, parts.text_x(width(&word)), BASE + 2.0, color(Shade::Bright));
+        }
+        RowId::Heading(_) | RowId::Package(_) => {}
     }
+}
+
+/// A tile's height (two of the list's rows less the gap under it), the room at its sides,
+/// and the top of its control under its name and note.
+const TILE_H: f32 = crate::settings_view::TILE_UNITS as f32 * OPTION_ROW - crate::settings_view::TILE_GAP;
+const TILE_PAD: f32 = 8.0;
+const TILE_CONTROL_TOP: f32 = 48.0;
+/// What a chosen slider's tile says in place of its note, and while it is being changed
+/// (the keys' words, then a controller's).
+const ADJUST_HINT: [&str; 2] = ["Enter to change", "A to change"];
+const ADJUSTING_NOTE: [&str; 2] = ["Left/Right, then Enter", "Left/Right, then A or B"];
+
+/// The parts of a tile's control line, `w` wide ([`RowParts`]): its value across the tile, a
+/// slider's meter between its arrows with the number at the right.
+fn tile_parts(w: f32, kind: ValueKind) -> RowParts {
+    let (left, right) = (TILE_PAD, (w - TILE_PAD).max(TILE_PAD));
+    let label = (10.0, (w - 10.0).max(10.0));
+    let mut parts = RowParts { label, value: (left, right), text: (left, right), centre: w / 2.0, meter: (left, 0.0), right_arrow: right };
+    match kind {
+        ValueKind::Slider(vw) => {
+            let readout = vw.max(READOUT_W).min((right - left) / 2.0);
+            parts.text = (right - readout, right);
+            parts.centre = right - vw / 2.0;
+            parts.right_arrow = parts.text.0 - READOUT_GAP - METER_ARROW.x;
+            let meter_left = left + METER_ARROW.x + METER_GAP;
+            parts.meter = (meter_left, (parts.right_arrow - METER_GAP - meter_left).max(0.0));
+        }
+        ValueKind::List(_) => {
+            parts.text = (left + VALUE_PAD, right - LIST_ARROW_STRIP - VALUE_PAD);
+            parts.centre = (left + right - LIST_ARROW_STRIP) / 2.0;
+        }
+        ValueKind::Centred(_) | ValueKind::Binding(_) => {}
+    }
+    parts
+}
+
+/// A setting's or a control's tile on the tiled page: its name, a line of its note, its
+/// value or control under them, a faint frame round it and the box when chosen.
+#[allow(clippy::too_many_arguments)]
+fn tile_line(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list: &[Setting], id: RowId, on: bool, x: f32, y: f32, w: f32, glyphs: &crate::pad::PadGlyphs) {
+    let f = &look.faces;
+    let (name, greyed, meter) = match id {
+        RowId::Setting(i) => {
+            let Some(s) = list.get(i) else { return };
+            (on_page(s.label), d.disabled.get(i).copied().flatten().is_some(), s.slider.is_some())
+        }
+        RowId::Control(c) => (on_page(control_line(d, c).0), d.control_greyed(c).is_some(), steps_a_number(c)),
+        RowId::Page(i) => {
+            let Some(page) = crate::settings_view::START_PAGES.get(i) else { return };
+            (tr(page.name).into(), false, false)
+        }
+        RowId::Heading(_) | RowId::Group | RowId::Package(_) => return,
+    };
+    let adjusting = d.adjusting == Some(id);
+    let pad = usize::from(d.device.1);
+    let note = if adjusting {
+        tr(ADJUSTING_NOTE[pad]).to_string()
+    } else if on && meter && !greyed {
+        tr(ADJUST_HINT[pad]).to_string()
+    } else {
+        row_note(list, id, d)
+    };
+    let shade = color(if greyed { Shade::Dim } else { Shade::Bright });
+    let frame = if adjusting { color(Shade::Bright) } else { color(Shade::Dim).with_alpha(0.35) };
+    let node = boxed(from_middle(x, y, w, TILE_H), on);
+    root.spawn((Button, PauseButton::Row(id), node)).with_children(|r| {
+        r.spawn((at(0.0, 0.0, w, TILE_H), Pickable::IGNORE)).with_children(|c| crate::menu_shapes::framed(c, frame, Color::NONE, LINE));
+        let name = fit_text(|t| f.entry.font.width(t), &name, w - 20.0);
+        sm_text(r, &f.entry, &name, 10.0, 28.0, shade);
+        let note = fit_text(|t| f.small.font.width(t), &note, w - 20.0);
+        let note_shade = color(if adjusting { Shade::Bright } else { Shade::Dim });
+        sm_text(r, &f.small, &note, 10.0, 48.0, note_shade);
+        r.spawn((at(0.0, TILE_CONTROL_TOP, w, OPTION_ROW), Pickable::IGNORE)).with_children(|c| row_body(c, d, look, list, id, &|kind| tile_parts(w, kind), false, glyphs));
+    });
 }
 
 /// A Controls row's label and value, on the device in use.
@@ -3332,43 +3561,51 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
         RowId::Package(i) => return d.code_mods.as_ref().and_then(|(panel, rows)| rows.get(i).map(|r| panel.note(r))).unwrap_or_default(),
         RowId::Heading(_) => return tr(HEADING_NOTE).to_string(),
         RowId::Group => return tr(GROUP_NOTE).to_string(),
+        RowId::Page(i) => return crate::settings_view::START_PAGES.get(i).map_or_else(String::new, |p| tr(p.note).to_string()),
     };
+    // On a tile Left and Right move on until Enter or A [design: the tiled page].
+    let tiled = d.tiles > 1;
+    let meter_keys = if tiled { "Enter or A, then Left/Right (or click the meter)" } else { "Left/Right or a click on the meter" };
     match c {
         ControlRow::AutomaticInput => tr(AUTOMATIC_INPUT_NOTE).to_string(),
         ControlRow::Invert => format!("Enter or a click: look up and down the other way round (the mouse and the right stick). Kept as \"{INVERT_ROW}\" in [Controls]."),
         ControlRow::Sensitivity(_) if controller => format!(
-            "Left/Right or a click on the meter: how fast the right stick turns the view, {} to {} of the game's. Kept as \"Stick Sensitivity\" in [Controller].",
+            "{meter_keys}: how fast the right stick turns the view, {} to {} of the game's. Kept as \"Stick Sensitivity\" in [Controller].",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Sensitivity(_) => format!(
-            "Left/Right or a click on the meter: how far the view turns as the mouse moves, {} to {} of the game's. Kept as \"Mouse Sensitivity\" in [Controls].",
+            "{meter_keys}: how far the view turns as the mouse moves, {} to {} of the game's. Kept as \"Mouse Sensitivity\" in [Controls].",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Vertical(_) if controller => format!(
-            "Left/Right or a click on the meter: how fast the right stick turns the view up and down, as a part of left and right ({} to {}).",
+            "{meter_keys}: how fast the right stick turns the view up and down, as a part of left and right ({} to {}).",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Vertical(_) => format!(
-            "Left/Right or a click on the meter: how far the view turns up and down as the mouse moves, as a part of left and right ({} to {}).",
+            "{meter_keys}: how far the view turns up and down as the mouse moves, as a part of left and right ({} to {}).",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::AimPixelVelocity(_) if controller => "A or a click: match dead-center pixel velocity while aiming using Monitor Distance 0% (scales with weapon and scope wheel zoom). Disables Aim Sensitivity.".into(),
         ControlRow::AimPixelVelocity(_) => "Enter or a click: match dead-center pixel velocity while aiming using Monitor Distance 0% (scales with weapon and scope wheel zoom). Disables Aim Sensitivity.".into(),
         ControlRow::AimSensitivity(_) if controller => format!(
-            "Left/Right or a click on the meter: how fast the right stick turns the view while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
+            "{meter_keys}: how fast the right stick turns the view while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::AimSensitivity(_) => format!(
-            "Left/Right or a click on the meter: how far the view turns as the mouse moves while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
+            "{meter_keys}: how far the view turns as the mouse moves while you aim down the sights or through a scope ({} to {}). 100%: as without aiming.",
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_LEAST),
             crate::bindings::sensitivity_text(crate::bindings::SENSITIVITY_MOST)
         ),
         ControlRow::Rumble => format!("A or a click: the controller shakes when you fire, take damage, land a hard fall or an explosion goes off near you. Kept as \"{RUMBLE_ROW}\" in [Controller]."),
+        // Whole texts, not put together: the language files have a line for each.
+        ControlRow::HoldTime if tiled => "Enter or A, then Left/Right: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller].".into(),
+        ControlRow::DoubleTap if tiled => "Enter or A, then Left/Right: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller].".into(),
+        ControlRow::ComboWindow if tiled => "Enter or A, then Left/Right: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller].".into(),
         ControlRow::HoldTime => "Left/Right or A: how long a button is held before a Hold binding acts. Kept as \"Hold Time\" in [Controller].".into(),
         ControlRow::DoubleTap => "Left/Right or A: how soon the second press of a Double-tap binding must come. Kept as \"Double Tap Window\" in [Controller].".into(),
         ControlRow::ComboWindow => "Left/Right or A: how far apart a combo's two buttons may go down, in either order; a button in a combo waits this long. Kept as \"Combo Window\" in [Controller].".into(),
@@ -3435,14 +3672,38 @@ fn rail_row(root: &mut ChildSpawnerCommands, f: &Faces, d: &Drawn, lb: ListBox, 
         let title = widths(&f.title);
         if total(&title) <= room { (&f.title, title) } else { (&f.small, widths(&f.small)) }
     };
+    // More pages than fit even so: the ones round the page listed (or the one the keys are
+    // on), so its button is always there; the keys reach the others.
+    let at = lines.iter().position(|r| d.focus == SettingsFocus::Rail(*r)).or_else(|| lines.iter().position(|r| RailItem::of(d.scope) == Some(*r))).unwrap_or(0);
+    let shown = rail_window(&w, room, at);
+    let (lines, w) = (&lines[shown.clone()], &w[shown]);
     // The buttons widened alike to fill that span.
-    let spare = ((room - total(&w)) / w.len().max(1) as f32).max(0.0);
+    let spare = ((room - total(w)) / w.len().max(1) as f32).max(0.0);
     let mut x = lb.left;
-    for (item, w) in lines.iter().zip(w.into_iter().map(|w| w + spare)) {
+    for (item, w) in lines.iter().zip(w.iter().map(|w| w + spare)) {
         let hovered = d.rail_hover == Some(*item);
         let state = RowButton { shown: RailItem::of(d.scope) == Some(*item), hovered, focused: d.focus == SettingsFocus::Rail(*item) };
         row_button(root, face, rail_label(*item), from_middle(x, RAIL_ROW_TOP, w, ITEM), w, state, PauseButton::Rail(*item), glyphs);
         x += w + RAIL_ROW_GAP;
+    }
+}
+
+/// The buttons of [`rail_row`] drawn in `room`, of all their `widths`: every one that fits,
+/// button `at` always among them, those after it before those ahead of it.
+fn rail_window(widths: &[f32], room: f32, at: usize) -> std::ops::Range<usize> {
+    if widths.is_empty() {
+        return 0..0;
+    }
+    let at = at.min(widths.len() - 1);
+    let (mut first, mut end, mut used) = (at, at + 1, widths[at]);
+    loop {
+        let before = first.checked_sub(1).filter(|k| used + RAIL_ROW_GAP + widths[*k] <= room);
+        let after = Some(end).filter(|k| *k < widths.len() && used + RAIL_ROW_GAP + widths[*k] <= room);
+        match (before, after) {
+            (_, Some(k)) => (end, used) = (k + 1, used + RAIL_ROW_GAP + widths[k]),
+            (Some(k), None) => (first, used) = (k, used + RAIL_ROW_GAP + widths[k]),
+            (None, None) => return first..end,
+        }
     }
 }
 
@@ -4015,18 +4276,18 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
     let load_ask = d.load_ask.as_ref().filter(|(r, _)| *r == selected).map(|(_, w)| w.as_str());
     if let Some(warning) = load_ask {
         // The newer-build question in the thumbnail's place (docs/design/nightly-channel.md §6).
-        root.spawn((DetailLine, Text::new(format!("{warning} {LOAD_ASK}")), Node { display: Display::None, ..default() }));
+        root.spawn((DetailLine, Text::new(format!("{warning} {}", tr(LOAD_ASK))), Node { display: Display::None, ..default() }));
         root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.8)))).with_children(|t| {
-            sm_text(t, &f.small, "Made by a newer build", 10.0, 25.0, color(Shade::Bright));
+            sm_text(t, &f.small, tr("Made by a newer build"), 10.0, 25.0, color(Shade::Bright));
             let lines = note_wrapped(&f.small.font, warning, THUMB_DRAWN.x - 20.0);
             for (i, line) in lines.iter().take(6).enumerate() {
                 crate::interface::set_line(t, &f.small, line, 10.0, 52.0 + i as f32 * 25.0, color(Shade::Bright));
             }
-            sm_text(t, &f.small, LOAD_ASK, 10.0, 227.0, color(Shade::Bright));
+            sm_text(t, &f.small, tr(LOAD_ASK), 10.0, 227.0, color(Shade::Bright));
         });
     } else if !d.load_codemod_warnings.is_empty() {
         root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.8)))).with_children(|t| {
-            sm_text(t, &f.small, "Code mod warnings", 10.0, 25.0, color(Shade::Bright));
+            sm_text(t, &f.small, tr("Code mod warnings"), 10.0, 25.0, color(Shade::Bright));
             let lines: Vec<_> = d.load_codemod_warnings.iter()
                 .flat_map(|warning| note_wrapped(&f.small.font, warning, THUMB_DRAWN.x - 20.0))
                 .collect();
@@ -4035,7 +4296,7 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
                 crate::interface::set_line(t, &f.small, line, 10.0, 52.0 + i as f32 * 25.0, color(Shade::Bright));
             }
             if lines.len() > shown {
-                sm_text(t, &f.small, "More code mod warnings in the log after loading", 10.0, 227.0, color(Shade::Dim));
+                sm_text(t, &f.small, tr("More code mod warnings in the log after loading"), 10.0, 227.0, color(Shade::Dim));
             }
         });
     // The import status uses the thumbnail's space until the player moves on.
@@ -4045,24 +4306,18 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
         if let Some(img) = list.thumb.as_ref().filter(|(t, _)| *t == selected && d.thumb.is_some_and(|t| t.1)).and_then(|(_, h)| h.clone()) {
             root.spawn((frame, ImageNode::new(img).with_mode(NodeImageMode::Stretch)));
         } else {
-            root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.5)))).with_children(|t| sm_text(t, &f.small, "No picture", 20.0, 40.0, color(Shade::Dim)));
+            root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.5)))).with_children(|t| sm_text(t, &f.small, tr("No picture"), 20.0, 40.0, color(Shade::Dim)));
         }
     }
     if list.saves.is_empty() {
-        root.spawn(panel(LOAD_TOP, ITEM)).with_children(|t| sm_text(t, &f.entry, "No saves yet.", 10.0, BASE, color(Shade::Dim)));
+        root.spawn(panel(LOAD_TOP, ITEM)).with_children(|t| sm_text(t, &f.entry, tr("No saves yet."), 10.0, BASE, color(Shade::Dim)));
         return;
     }
     let n = list.saves.len();
     let first = crate::menu::model::keep_in_view(d.scroll, selected, n, LOAD_ROWS);
     if let Some((path, h)) = list.saves.get(selected) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let place = if h.location.is_empty() { "Unknown place".to_string() } else { h.location.clone() };
-        let lines = [
-            format!("{}, level {}", h.player_name, h.level),
-            format!("{place}, {}", crate::save::game_date(h)),
-            format!("Played {}", play_time(h.play_seconds)),
-            format!("{}: saved {} ({})", stem(path), saved_ago(h.saved_unix, now), kind_name(h.kind)),
-        ];
+        let lines = save_words::details(&stem(path), h, now);
         for (i, line) in lines.iter().enumerate() {
             let face = if i == 0 { &f.entry } else { &f.small };
             root.spawn((DetailLine, Text::new(line.clone()), Node { display: Display::None, ..default() }));
@@ -4075,19 +4330,19 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
     let top = DETAILS_TOP - THUMB_DRAWN.y - 10.0;
     if load_ask.is_some() {
         let (yes, no) = (crate::pad::hint(&[KeyCode::KeyY, KeyCode::Enter], crate::pad::PAUSE_AT), crate::pad::hint(&[KeyCode::KeyN, KeyCode::Escape], crate::pad::PAUSE_AT));
-        right_entry(root, &f.small, &format!("Load  {yes}"), side(top, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::LoadAnswer(true), glyphs);
-        right_entry(root, &f.small, &format!("Cancel  {no}"), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::LoadAnswer(false), glyphs);
+        right_entry(root, &f.small, &format!("{}  {yes}", tr("Load")), side(top, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::LoadAnswer(true), glyphs);
+        right_entry(root, &f.small, &format!("{}  {no}", tr("Cancel")), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::LoadAnswer(false), glyphs);
     } else if let Some(ask) = d.rename.as_ref().filter(|r| r.row == selected) {
         // The rename prompt's answers, then why a name was refused or, with a controller,
         // how the D-pad edits it (module notes).
         let (yes, no) = (crate::pad::hint(&[KeyCode::Enter], crate::pad::PAUSE_AT), crate::pad::hint(&[KeyCode::Escape], crate::pad::PAUSE_AT));
-        right_entry(root, &f.small, &format!("Rename  {yes}"), side(top, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::RenameAnswer(true), glyphs);
-        right_entry(root, &f.small, &format!("Cancel  {no}"), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::RenameAnswer(false), glyphs);
+        right_entry(root, &f.small, &format!("{}  {yes}", tr("Rename")), side(top, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::RenameAnswer(true), glyphs);
+        right_entry(root, &f.small, &format!("{}  {no}", tr("Cancel")), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::RenameAnswer(false), glyphs);
         let pad = crate::pad::labels() != crate::pad::Labels::Keys;
         let (note, shade) = match &ask.error {
             Some(e) => (e.as_str(), Shade::Bright),
-            None if pad => (RENAME_PAD_NOTE, Shade::Dim),
-            None => (RENAME_NOTE, Shade::Dim),
+            None if pad => (tr(RENAME_PAD_NOTE), Shade::Dim),
+            None => (tr(RENAME_NOTE), Shade::Dim),
         };
         root.spawn((DetailLine, Text::new(note.to_string()), Node { display: Display::None, ..default() }));
         root.spawn(side(top + 2.0 * ITEM + 10.0, THUMB_DRAWN.y - 2.0 * ITEM - 10.0)).with_children(|t| {
@@ -4097,18 +4352,18 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
         });
     } else { match d.delete_ask.filter(|r| *r == selected) {
         None => {
-            right_entry(root, &f.small, &format!("Delete  {}", crate::pad::hint(&[KeyCode::Delete], crate::pad::PAUSE_AT)), side(top, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::Delete, glyphs);
-            right_entry(root, &f.small, &format!("Rename  {}", crate::pad::hint(&[KeyCode::KeyR, KeyCode::F6], crate::pad::PAUSE_AT)), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::Rename, glyphs);
+            right_entry(root, &f.small, &format!("{}  {}", tr("Delete"), crate::pad::hint(&[KeyCode::Delete], crate::pad::PAUSE_AT)), side(top, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::Delete, glyphs);
+            right_entry(root, &f.small, &format!("{}  {}", tr("Rename"), crate::pad::hint(&[KeyCode::KeyR, KeyCode::F6], crate::pad::PAUSE_AT)), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::Rename, glyphs);
         }
         Some(_) => {
-            root.spawn((DetailLine, Text::new("Delete this save?"), Node { display: Display::None, ..default() }));
+            root.spawn((DetailLine, Text::new(tr("Delete this save?")), Node { display: Display::None, ..default() }));
             root.spawn(side(top, ITEM)).with_children(|t| {
-                let w = f.small.font.width("Delete this save?");
-                sm_text(t, &f.small, "Delete this save?", DELETE_WIDTH - w - 10.0, BASE, color(Shade::Bright));
+                let w = f.small.font.width(tr("Delete this save?"));
+                sm_text(t, &f.small, tr("Delete this save?"), DELETE_WIDTH - w - 10.0, BASE, color(Shade::Bright));
             });
             let (yes, no) = (crate::pad::hint(&[KeyCode::KeyY, KeyCode::Enter], crate::pad::PAUSE_AT), crate::pad::hint(&[KeyCode::KeyN, KeyCode::Escape], crate::pad::PAUSE_AT));
-            right_entry(root, &f.small, &format!("Yes  {yes}"), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::DeleteAnswer(true), glyphs);
-            right_entry(root, &f.small, &format!("No  {no}"), side(top + 2.0 * ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::DeleteAnswer(false), glyphs);
+            right_entry(root, &f.small, &trf("Yes  {yes}", &[("yes", &yes)]), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, true, PauseButton::DeleteAnswer(true), glyphs);
+            right_entry(root, &f.small, &trf("No  {no}", &[("no", &no)]), side(top + 2.0 * ITEM, ITEM), DELETE_WIDTH, Shade::Bright, false, PauseButton::DeleteAnswer(false), glyphs);
         }
     } }
     // With the scroll bar the rows leave room for it at their right.
@@ -4118,7 +4373,7 @@ fn load_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
     for (row, (i, (path, h))) in list.saves.iter().enumerate().skip(first).take(LOAD_ROWS).enumerate() {
         let node = from_right(RIGHT + COLUMN + LOAD_WIDTH - width, LOAD_TOP + row as f32 * ITEM, width, ITEM);
         root.spawn((Button, PauseButton::LoadRow(i), boxed(node, i == selected))).with_children(|r| {
-            let date = format!("{}  {}", kind_name(h.kind), crate::save::game_date(h));
+            let date = format!("{}  {}", save_words::kind(h.kind), crate::save::game_date(h));
             let date_left = width - f.small.font.width(&date) - 14.0;
             // The row being renamed shows the name typed, with the mark after it.
             let shown = match d.rename.as_ref().filter(|r| r.row == i) {
@@ -4152,40 +4407,35 @@ fn save_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
                 root.spawn((frame, ImageNode::new(img).with_mode(NodeImageMode::Stretch)));
             }
             None => {
-                root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.5)))).with_children(|t| sm_text(t, &f.small, "No picture", 20.0, 40.0, color(Shade::Dim)));
+                root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.5)))).with_children(|t| sm_text(t, &f.small, tr("No picture"), 20.0, 40.0, color(Shade::Dim)));
             }
         }
         if let Some((path, h)) = list.saves.get(save_idx) {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let place = if h.location.is_empty() { "Unknown place".to_string() } else { h.location.clone() };
-            let lines = [
-                format!("{}, level {}", h.player_name, h.level),
-                format!("{place}, {}", crate::save::game_date(h)),
-                format!("Played {}", play_time(h.play_seconds)),
-                format!("{}: saved {} ({})", stem(path), saved_ago(h.saved_unix, now), kind_name(h.kind)),
-            ];
+            let lines = save_words::details(&stem(path), h, now);
             for (i, line) in lines.iter().enumerate() {
                 let face = if i == 0 { &f.entry } else { &f.small };
                 root.spawn((DetailLine, Text::new(line.clone()), Node { display: Display::None, ..default() }));
-                root.spawn(panel(DETAILS_TOP + i as f32 * DETAILS_STEP, DETAILS_STEP)).with_children(|t| sm_text(t, face, line, 10.0, 30.0, color(Shade::Bright)));
+                let words = fit_text(|s| face.font.width(s), line, LOAD_WIDTH - 20.0);
+                root.spawn(panel(DETAILS_TOP + i as f32 * DETAILS_STEP, DETAILS_STEP)).with_children(|t| sm_text(t, face, &words, 10.0, 30.0, color(Shade::Bright)));
             }
         }
         // Overwrite confirmation, right of the thumbnail when asked for this save.
         if let Some((_, yes_focus)) = d.overwrite_ask.filter(|(r, _)| *r == save_idx) {
             let side = |top: f32, height: f32| from_right(RIGHT + COLUMN, top, DELETE_WIDTH, height);
             let top = DETAILS_TOP - THUMB_DRAWN.y - 10.0;
-            root.spawn((DetailLine, Text::new("Overwrite this save?"), Node { display: Display::None, ..default() }));
+            root.spawn((DetailLine, Text::new(tr("Overwrite this save?")), Node { display: Display::None, ..default() }));
             root.spawn(side(top, ITEM)).with_children(|t| {
-                let w = f.small.font.width("Overwrite save?");
-                sm_text(t, &f.small, "Overwrite save?", DELETE_WIDTH - w - 10.0, BASE, color(Shade::Bright));
+                let w = f.small.font.width(tr("Overwrite save?"));
+                sm_text(t, &f.small, tr("Overwrite save?"), DELETE_WIDTH - w - 10.0, BASE, color(Shade::Bright));
             });
             let (yes, no) = (crate::pad::hint(&[KeyCode::KeyY], crate::pad::PAUSE_AT), crate::pad::hint(&[KeyCode::KeyN, KeyCode::Escape], crate::pad::PAUSE_AT));
-            right_entry(root, &f.small, &format!("Yes  {yes}"), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, yes_focus, PauseButton::OverwriteAnswer(true), glyphs);
-            right_entry(root, &f.small, &format!("No  {no}"), side(top + 2.0 * ITEM, ITEM), DELETE_WIDTH, Shade::Bright, !yes_focus, PauseButton::OverwriteAnswer(false), glyphs);
+            right_entry(root, &f.small, &trf("Yes  {yes}", &[("yes", &yes)]), side(top + ITEM, ITEM), DELETE_WIDTH, Shade::Bright, yes_focus, PauseButton::OverwriteAnswer(true), glyphs);
+            right_entry(root, &f.small, &trf("No  {no}", &[("no", &no)]), side(top + 2.0 * ITEM, ITEM), DELETE_WIDTH, Shade::Bright, !yes_focus, PauseButton::OverwriteAnswer(false), glyphs);
         }
     } else {
-        root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.5)))).with_children(|t| sm_text(t, &f.small, "New save", 20.0, 40.0, color(Shade::Dim)));
-        let lines = ["New Save".to_string(), format!("Creates slot \"{next_name}\"")];
+        root.spawn((frame, BackgroundColor(Color::BLACK.with_alpha(0.5)))).with_children(|t| sm_text(t, &f.small, tr("New save"), 20.0, 40.0, color(Shade::Dim)));
+        let lines = [tr("New Save").to_string(), trf("Creates slot \"{next_name}\"", &[("next_name", &next_name)])];
         for (i, line) in lines.iter().enumerate() {
             let face = if i == 0 { &f.entry } else { &f.small };
             root.spawn((DetailLine, Text::new(line.clone()), Node { display: Display::None, ..default() }));
@@ -4199,12 +4449,12 @@ fn save_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
         let node = from_right(RIGHT + COLUMN + LOAD_WIDTH - width, LOAD_TOP + row as f32 * ITEM, width, ITEM);
         root.spawn((Button, PauseButton::SaveRow(idx), boxed(node, idx == selected))).with_children(|r| {
             if idx == 0 {
-                sm_text(r, &f.entry, "New Save", 10.0, crate::start_menu::entry_base(&f.entry), color(Shade::Bright));
+                sm_text(r, &f.entry, tr("New Save"), 10.0, crate::start_menu::entry_base(&f.entry), color(Shade::Bright));
                 let w = f.small.font.width(next_name);
                 sm_text(r, &f.small, next_name, width - w - 14.0, crate::start_menu::entry_base(&f.small), color(Shade::Dim));
             } else if let Some((path, h)) = list.saves.get(idx - 1) {
                 sm_text(r, &f.entry, &stem(path), 10.0, crate::start_menu::entry_base(&f.entry), color(Shade::Bright));
-                let date = format!("{}  {}", kind_name(h.kind), crate::save::game_date(h));
+                let date = format!("{}  {}", save_words::kind(h.kind), crate::save::game_date(h));
                 let w = f.small.font.width(&date);
                 sm_text(r, &f.small, &date, width - w - 14.0, crate::start_menu::entry_base(&f.small), color(Shade::Dim));
             }
@@ -4216,7 +4466,7 @@ fn save_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, list:
 /// `SaveConfig::path_of`, and `SaveRequest` with `SaveKind::Manual`).
 fn queue_manual_save(menu: &mut SaveMenu, name: String, overwrite: bool) {
     if let Err(e) = fnv_save::check_manual_name(&name) {
-        menu.status.line = format!("Cannot save: {e}");
+        menu.status.line = trf("Cannot save: {e}", &[("e", &e)]);
         return;
     }
     if overwrite {
@@ -4227,10 +4477,10 @@ fn queue_manual_save(menu: &mut SaveMenu, name: String, overwrite: bool) {
     match menu.cfg.path_of(&name) {
         Ok(path) => {
             menu.status.waiting_for = Some(path);
-            menu.status.line = format!("Saving \"{name}\"...");
+            menu.status.line = trf("Saving \"{name}\"...", &[("name", &name)]);
             menu.saves.write(crate::save::SaveRequest { name, kind: SaveKind::Manual });
         }
-        Err(e) => menu.status.line = format!("Cannot save: {e}"),
+        Err(e) => menu.status.line = trf("Cannot save: {e}", &[("e", &e)]),
     }
 }
 
@@ -4246,8 +4496,11 @@ type PauseOpenBlocks<'w> = (
     Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
 );
 
-/// The play state and the Pip-Boy a pause menu opens over ([`OverPipBoy`]).
-type PauseOpenUnder<'w> = (Option<Res<'w, State<PlayState>>>, PipBoyUnder<'w>, Option<ResMut<'w, OverPipBoy>>);
+/// The play state and the menu a pause menu opens over ([`OverMenu`]).
+type PauseOpenUnder<'w> = (Option<Res<'w, State<PlayState>>>, MenuUnder<'w>, Option<ResMut<'w, OverMenu>>);
+
+/// The window not in front (`crate::away`): the pause menu opens for it as for Esc.
+type PauseOpenAway<'w> = (Option<ResMut<'w, crate::away::Away>>, Option<Res<'w, crate::away::AwaySettings>>, Option<Res<'w, Time<Real>>>);
 
 #[allow(clippy::too_many_arguments)]
 fn open(
@@ -4264,6 +4517,7 @@ fn open(
     form: Option<Res<FormOver>>,
     (photo, live_tool, phase3f, phase3g): PauseOpenBlocks<'_>,
     (state, under, over): PauseOpenUnder<'_>,
+    (mut away, away_settings, real): PauseOpenAway<'_>,
 ) {
     let keys = keys.snapshot();
     // The stage's clock: nothing is due before it starts (`AidTime::stage_secs`).
@@ -4278,7 +4532,11 @@ fn open(
         }
         _ => None,
     };
-    if !keys.just_pressed(KeyCode::Escape) && !by_aid && by_script.is_none() {
+    let by_away = match (away.as_deref_mut(), away_settings, real) {
+        (Some(a), Some(s), Some(t)) => a.due(&s, t.delta_secs()),
+        _ => false,
+    };
+    if !keys.just_pressed(KeyCode::Escape) && !by_aid && by_script.is_none() && !by_away {
         return;
     }
     if let Some(mode) = by_script {
@@ -4308,14 +4566,22 @@ fn open(
     if by_aid {
         info!("test aid NVF_PLAY_TEST_PAUSE: Esc");
     }
+    if by_away {
+        info!("pause menu: opened because the window is not in front");
+    }
+    if let Some(a) = away.as_deref_mut() {
+        a.opened();
+    }
     info!("pause menu: open");
-    let over_now = under.over();
+    let talking = state.as_ref().is_some_and(|s| *s.get() == PlayState::Dialogue);
+    let over_now = under.over(talking);
     if let Some(mut over) = over {
         over.set_if_neq(over_now);
     }
-    match (over_now, under.pip.as_deref()) {
-        (OverPipBoy::Full, Some(pip)) => info!("pause menu: open over the Pip-Boy (full), {}", pipboy_at(pip)),
-        (OverPipBoy::Live, Some(pip)) => info!("pause menu: open over the Pip-Boy (live), {}", pipboy_at(pip)),
+    match (over_now, under.pip.as_deref(), over_now.item_menu()) {
+        (OverMenu::Full, Some(pip), _) => info!("pause menu: open over the Pip-Boy (full), {}", pipboy_at(pip)),
+        (OverMenu::Live, Some(pip), _) => info!("pause menu: open over the Pip-Boy (live), {}", pipboy_at(pip)),
+        (_, _, Some(name)) => info!("pause menu: open over the {name} menu, {}", under.active.as_ref().and_then(|a| a.0.as_ref()).map(|m| m.at()).unwrap_or_default()),
         _ => {}
     }
     paused.0 = true;
@@ -4336,22 +4602,28 @@ fn open(
 
 /// The Pip-Boy's page and tab, for the log ("ITEMS Weapons").
 fn pipboy_at(pip: &crate::pipboy::PipBoy) -> String {
-    format!("{} {}", pip.page.title(), pip.page.tabs()[pip.tab()])
+    pip.page.log_name(pip.tab())
 }
 
-/// The Pip-Boy open under a pause menu opening now ([`OverPipBoy`]).
+/// The menu open under a pause menu opening now ([`OverMenu`]): the Pip-Boy, or the
+/// container or barter menu.
 #[derive(bevy::ecs::system::SystemParam)]
-struct PipBoyUnder<'w> {
+struct MenuUnder<'w> {
     active: Option<Res<'w, crate::menu::ActiveMenu>>,
     pip: Option<Res<'w, crate::pipboy::PipBoy>>,
 }
 
-impl PipBoyUnder<'_> {
-    fn over(&self) -> OverPipBoy {
-        let inventory = self.active.as_ref().and_then(|a| a.0.as_ref()).is_some_and(|m| m.mode == crate::menu::model::Mode::Inventory);
-        match self.pip.as_deref() {
-            Some(pip) if inventory && pip.opening() => if pip.live { OverPipBoy::Live } else { OverPipBoy::Full },
-            _ => OverPipBoy::No,
+impl MenuUnder<'_> {
+    /// `talking`: the game is in a conversation (`PlayState::Dialogue`), which a barter menu
+    /// can be open over.
+    fn over(&self, talking: bool) -> OverMenu {
+        use crate::menu::model::Mode;
+        match (self.active.as_ref().and_then(|a| a.0.as_ref()).map(|m| m.mode), self.pip.as_deref()) {
+            (Some(Mode::Inventory), Some(pip)) if pip.opening() => if pip.live { OverMenu::Live } else { OverMenu::Full },
+            (Some(Mode::Container(_)), _) => OverMenu::Container,
+            (Some(Mode::Barter(_)), _) if talking => OverMenu::BarterTalk,
+            (Some(Mode::Barter(_)), _) => OverMenu::Barter,
+            _ => OverMenu::No,
         }
     }
 }
@@ -4469,6 +4741,14 @@ fn track_first(w: Window, rows: usize, y: f32, last: usize, cols: usize, per: us
     }
 }
 
+/// The page a line of the settings' first page goes to on `action`.
+fn start_page_of(id: RowId, action: RowAction) -> Option<&'static crate::settings_view::StartPage> {
+    match (id, action) {
+        (RowId::Page(i), RowAction::Activate | RowAction::Step(1)) => crate::settings_view::START_PAGES.get(i),
+        _ => None,
+    }
+}
+
 /// Whether row `id` takes A and D as Left and Right (a slider, a list; a switch takes the
 /// arrows only, as before).
 fn takes_letters(settings: &Settings, id: RowId) -> bool {
@@ -4476,7 +4756,7 @@ fn takes_letters(settings: &Settings, id: RowId) -> bool {
         RowId::Setting(i) => settings.choices(i).is_some() || settings.list().get(i).is_some_and(|s| s.slider.is_some()),
         RowId::Control(c) => matches!(c, ControlRow::Sensitivity(_) | ControlRow::Vertical(_) | ControlRow::AimSensitivity(_) | ControlRow::HoldTime | ControlRow::DoubleTap | ControlRow::ComboWindow),
         RowId::Group => true,
-        RowId::Heading(_) | RowId::Package(_) => false,
+        RowId::Heading(_) | RowId::Package(_) | RowId::Page(_) => false,
     }
 }
 
@@ -4706,7 +4986,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
         // the menu overhaul, owner 2026-11-15].
         RowId::Heading(p) => {
             // On the search and the Changed list a place, for this run only.
-            let crumb = !matches!(view.scope, SettingsScope::Tab(_));
+            let crumb = !matches!(view.scope, SettingsScope::Tab(_) | SettingsScope::Start);
             let now = if crumb { view.folding.crumb_open(&p) } else { view.folding.is_open(&p) };
             let open = match action {
                 Activate => !now,
@@ -4730,6 +5010,8 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
             Step(s) => fx.group_step = Some(s),
             Clear => {}
         },
+        // Taken before this ([`start_page_of`]): it changes what is listed.
+        RowId::Page(_) => {}
     }
 }
 
@@ -4752,6 +5034,7 @@ fn enter_view(page: &Page, view: &mut PauseView) {
 
 /// [`show_scope`] in the view shown now.
 fn show_scope_in(page: &mut Page, view: &mut PauseView, scope: SettingsScope) {
+    view.adjusting = None;
     if view.scope != scope || !matches!(*page, Page::Settings { .. }) {
         view.scroll = 0;
     }
@@ -4825,14 +5108,14 @@ fn changed_defaults(view: &PauseView, list: &[Setting], commands: &mut Commands)
         .iter()
         .filter_map(|id| match id {
             RowId::Setting(i) => Some(*i),
-            RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+            RowId::Control(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => None,
         })
         .collect();
     let controls: Vec<ControlRow> = ids
         .iter()
         .filter_map(|id| match id {
             RowId::Control(c) => Some(*c),
-            RowId::Setting(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) => None,
+            RowId::Setting(_) | RowId::Heading(_) | RowId::Group | RowId::Package(_) | RowId::Page(_) => None,
         })
         .collect();
     commands.queue(move |world: &mut World| {
@@ -4879,11 +5162,11 @@ fn open_search(view: &mut PauseView, selected: Option<RowId>) {
 
 /// The settings page opened from the column (or the main menu, a script): where it was
 /// left this run, its row and first line ([`PauseView::last`]); the first time, on the tab
-/// the INI keeps (`kept`, [`SettingsTabStore`]) or the first tab [design: #1953, the fork
+/// the INI keeps (`kept`, [`SettingsTabStore`]) or the first page [design: #1953, the fork
 /// owner's request 2026-11-09]. A remembered row no longer listed gives way to the tab's
 /// first row (`crate::settings_view::normalize`).
 fn open_settings(page: &mut Page, view: &mut PauseView, kept: Option<&'static str>) {
-    let (scope, selected, scroll) = view.last.unwrap_or((kept.map_or_else(SettingsScope::default, SettingsScope::Tab), None, 0));
+    let (scope, selected, scroll) = view.last.unwrap_or((kept.map_or(SettingsScope::Start, SettingsScope::Tab), None, 0));
     show_scope(page, view, scope);
     view.scroll = scroll;
     // The window as it was left: its row counts as followed, so it is not pulled back up
@@ -4904,15 +5187,18 @@ fn remember(view: &mut PauseView, selected: Option<RowId>) {
 /// The INI section and key the settings page's tab is kept under, beside the other UI
 /// switches (`[UI] TileMenus`, `crate::tiles::vanilla`) [design: #1953].
 pub const TAB_SECTION: &str = crate::tiles::vanilla::SECTION;
-pub const TAB_KEY: &str = "SettingsTab";
+pub const TAB_KEY: &str = "SettingsPage";
 /// The categories opened or closed against their default ([`Folding::to_ini`]) and the
 /// Tweaks tab's group shown, beside the tab [design: the menu overhaul, owner 2026-11-15:
 /// "collapsing stays however the user left it"].
 pub const FOLDING_KEY: &str = "SettingsCategories";
 pub const GROUP_KEY: &str = "SettingsTweaksCategory";
+/// `List` for the settings page as a list; anything else, or nothing, the tiled page
+/// ([`SettingsStyle`]).
+pub const STYLE_KEY: &str = "SettingsLayout";
 
 /// The settings page's tab kept across runs (Continue and a save's load start NVForever
-/// again): read once at start from `[UI] SettingsTab=` of the INI the settings page uses
+/// again): read once at start from `[UI] SettingsPage=` of the INI the settings page uses
 /// (`crate::settings::SettingsFile`: an unattended run in the player's own home reads and
 /// writes none), written when the tab shown changes, by its English name; an unknown or
 /// missing name opens the first tab [design: #1953].
@@ -4971,10 +5257,15 @@ fn write_ui(path: &Path, key: &str, value: &str) -> Result<(), String> {
 }
 
 /// Read the kept tab, the categories' state and the Tweaks group at start (module notes).
-fn read_settings_tab(file: Option<Res<crate::settings::SettingsFile>>, mut store: ResMut<SettingsTabStore>, view: Option<ResMut<PauseView>>) {
+fn read_settings_tab(file: Option<Res<crate::settings::SettingsFile>>, mut store: ResMut<SettingsTabStore>, view: Option<ResMut<PauseView>>, style: Option<ResMut<SettingsStyle>>) {
+    // Without a settings file (tests, unattended runs) the page stays a list.
     let Some(path) = file.and_then(|f| f.0.clone()) else { return };
     let text = std::fs::read_to_string(&path).ok();
     let get = |key: &str| text.as_deref().and_then(|t| fnv_install::ini_get(t, TAB_SECTION, key)).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(mut style) = style {
+        *style = if get(STYLE_KEY).is_some_and(|v| v.eq_ignore_ascii_case("List")) { SettingsStyle::List } else { SettingsStyle::Tiles };
+        info!("settings page: laid out as {:?}", *style);
+    }
     let tab = get(TAB_KEY);
     if let Some(t) = &tab {
         info!("settings page: [{TAB_SECTION}] {TAB_KEY}={t} read from {}", path.display());
@@ -5257,8 +5548,7 @@ fn log_layout(list: &[Setting], layout: &ResolvedLayout) {
 /// `inspect`: what the settings page lists and shows (module notes).
 fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entries: &[ViewEntry], rail: &[RailItem]) {
     let lines = view.lines();
-    let first = view.scroll.min(view.window_last(entries.len()));
-    let drawn = crate::settings_view::drawn_slots(entries, first, lines);
+    let drawn = drawn_entries(entries, view.scroll, lines, view);
     let focus = match view.focus {
         SettingsFocus::Rows => "rows".to_string(),
         SettingsFocus::Rail(r) => format!("rail ({})", r.name()),
@@ -5279,7 +5569,7 @@ fn log_inspect(list: &[Setting], view: &PauseView, selected: Option<RowId>, entr
     // (translated), or the empty list's.
     let mut words: Vec<String> = rail.iter().filter(|r| !matches!(r, RailItem::Defaults | RailItem::Back)).map(|r| rail_label(*r).to_string()).collect();
     words.push(format!("{}: {}", tr(SEARCH), view.search.query));
-    let crumbs = !matches!(view.scope, SettingsScope::Tab(_));
+    let crumbs = !matches!(view.scope, SettingsScope::Tab(_) | SettingsScope::Start);
     words.extend(entries.iter().filter_map(|e| match e {
         ViewEntry::Heading(p) | ViewEntry::Crumb(p) => Some(heading_words(*p, crumbs)),
         ViewEntry::Row(_) | ViewEntry::Gap => None,
@@ -5638,6 +5928,12 @@ fn choose(
             *page = Page::Settings { selected: None };
             continue;
         }
+        if item == "start" {
+            // `start`: the first page.
+            show_scope(&mut page, &mut view, SettingsScope::Start);
+            log_tab = true;
+            continue;
+        }
         if item == "changed" {
             // `changed`: the Changed list.
             show_scope(&mut page, &mut view, SettingsScope::Changed);
@@ -5906,7 +6202,7 @@ fn choose(
     // takes a press.
     let load_first = view.scroll.min(menu.list.saves.len().saturating_sub(LOAD_WINDOW.shown));
     let save_first = view.scroll.min((1 + menu.list.saves.len()).saturating_sub(LOAD_WINDOW.shown));
-    let drawn = sv::drawn_slots(&rows, view.scroll.min(view.window_last(rows.len())), lines);
+    let drawn = drawn_entries(&rows, view.scroll, lines, &view);
     let on_settings = matches!(*page, Page::Settings { .. });
     let on_save = matches!(*page, Page::Save { .. });
     let load_selection_before = if let Page::Load { selected } = *page { Some(selected) } else { None };
@@ -5937,7 +6233,7 @@ fn choose(
             }
             (PointerState::Pressed, PauseButton::ScrollTrack, _) => view.bar_dragging = true,
             (PointerState::Pressed, ..) => clicked = Some(*b),
-            (PointerState::Hovered, PauseButton::Row(id), Page::Settings { selected }) if moved => {
+            (PointerState::Hovered, PauseButton::Row(id), Page::Settings { selected }) if moved && view.dragging.is_none() => {
                 *selected = Some(*id);
                 view.focus = SettingsFocus::Rows;
             }
@@ -6251,6 +6547,8 @@ fn choose(
                 take = Some(Entry::Photo);
             } else if act("mods") && mods {
                 take = Some(Entry::Mods);
+            } else if act("mod-list") {
+                take = Some(Entry::ModList);
             } else if act("help") && entries.contains(&Entry::Help) {
                 take = Some(Entry::Help);
             } else if act("coop") && entries.contains(&Entry::Coop) {
@@ -6346,6 +6644,39 @@ fn choose(
                         commands.queue(request_resume);
                     }
                 }
+                Some(Entry::ModList) => {
+                    info!("pause menu: mod list");
+                    commands.queue(|w: &mut World| {
+                        if let Some(mut m) = w.get_resource_mut::<crate::mod_list::ModList>() {
+                            m.open_asked = true;
+                        }
+                    });
+                    if !resume.pending() {
+                        commands.queue(request_resume);
+                    }
+                }
+                Some(Entry::HudLayout) => {
+                    info!("pause menu: hud layout");
+                    commands.queue(|w: &mut World| {
+                        if let Some(mut e) = w.get_resource_mut::<crate::hud_layout::HudEditor>() {
+                            e.open_asked = true;
+                        }
+                    });
+                    if !resume.pending() {
+                        commands.queue(request_resume);
+                    }
+                }
+                Some(Entry::BugLog) => {
+                    info!("pause menu: bug log");
+                    commands.queue(|w: &mut World| {
+                        if let Some(mut m) = w.get_resource_mut::<crate::bug_log::BugLog>() {
+                            m.open_asked = true;
+                        }
+                    });
+                    if !resume.pending() {
+                        commands.queue(request_resume);
+                    }
+                }
                 Some(Entry::Continue) if !resume.pending() => {
                     commands.queue(request_resume);
                 }
@@ -6375,12 +6706,13 @@ fn choose(
             let tabs = layout.tab_names();
             // The tab `step` from what is listed, round the ends (from a search or the
             // Changed list: the first or the last).
-            let tab_from = |scope: SettingsScope, step: i32| -> &'static str {
-                let n = tabs.len() as i32;
-                match tabs.iter().position(|t| SettingsScope::Tab(t) == scope) {
-                    Some(at) => tabs[(at as i32 + step).rem_euclid(n) as usize],
-                    None if step < 0 => tabs[tabs.len() - 1],
-                    None => tabs[0],
+            let tab_from = |scope: SettingsScope, step: i32| -> SettingsScope {
+                // The first page is before the first tab.
+                let pages: Vec<SettingsScope> = std::iter::once(SettingsScope::Start).chain(tabs.iter().map(|t| SettingsScope::Tab(t))).collect();
+                match pages.iter().position(|p| *p == scope) {
+                    Some(at) => pages[(at as i32 + step).rem_euclid(pages.len() as i32) as usize],
+                    None if step < 0 => pages[pages.len() - 1],
+                    None => pages[0],
                 }
             };
             let mut sel = *selected;
@@ -6429,7 +6761,14 @@ fn choose(
                 info!("pause menu: the keys on the {}", if view.scope == SettingsScope::Search { "results" } else { "rows" });
                 sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Focus });
             };
-            if (in_search || typing) && clicked.is_none() && (typing || typed.iter().any(|k| *k != SearchKey::Enter)) && !typed.is_empty() {
+            // A slider being changed on the tiled page: Esc, Backspace and B only stop
+            // changing it [design: the tiled page].
+            let adjusting = view.tiles > 1 && view.adjusting.is_some() && view.adjusting == sel;
+            if adjusting && view.focus == SettingsFocus::Rows && clicked.is_none() && (pressed.any([KeyCode::Escape, KeyCode::Backspace]) || act("back")) {
+                view.adjusting = None;
+                sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Back });
+                handled = true;
+            } else if (in_search || typing) && clicked.is_none() && (typing || typed.iter().any(|k| *k != SearchKey::Enter)) && !typed.is_empty() {
                 let mut edited = false;
                 for k in typed {
                     match k {
@@ -6549,8 +6888,8 @@ fn choose(
                     view.focus = SettingsFocus::Rows;
                     heading = Some(step);
                 }
-                _ if pressed.just(KeyCode::Tab) && !pressed.shift() => to_scope = Some(SettingsScope::Tab(tab_from(view.scope, 1))),
-                _ if pressed.just(KeyCode::Tab) || pressed.just(KeyCode::F1) => to_scope = Some(SettingsScope::Tab(tab_from(view.scope, -1))),
+                _ if pressed.just(KeyCode::Tab) && !pressed.shift() => to_scope = Some(tab_from(view.scope, 1)),
+                _ if pressed.just(KeyCode::Tab) || pressed.just(KeyCode::F1) => to_scope = Some(tab_from(view.scope, -1)),
                 // The Simple and Advanced views (#7674): F2, as the View button.
                 _ if pressed.just(KeyCode::F2) => rail_take = Some(RailItem::View(view.simple())),
                 _ if pressed.just(KeyCode::F6) => {
@@ -6594,7 +6933,13 @@ fn choose(
                     }
                     SettingsFocus::SearchText => {}
                     SettingsFocus::Rows => {
-                        let letters = !in_search && sel.is_some_and(|id| takes_letters(&settings, id));
+                        // On the tiled page Left and Right move between tiles, but on a
+                        // heading, the Category row and a slider being changed.
+                        let grid = view.tiles > 1;
+                        let moves = grid && !adjusting && sel.is_some_and(|id| !matches!(id, RowId::Heading(_) | RowId::Group | RowId::Package(_)));
+                        let letters = !in_search && (moves || sel.is_some_and(|id| takes_letters(&settings, id)));
+                        let left = pressed.just(KeyCode::ArrowLeft) || (letters && pressed.just(KeyCode::KeyA));
+                        let right = pressed.just(KeyCode::ArrowRight) || (letters && pressed.just(KeyCode::KeyD));
                         if pressed.any(up.iter().copied()) || act("up") {
                             row_step = Some(-1);
                         } else if pressed.any(down.iter().copied()) || act("down") {
@@ -6604,16 +6949,30 @@ fn choose(
                         } else if pressed.just(KeyCode::PageDown) {
                             heading = Some(1);
                         } else if pressed.any(take_keys.iter().copied()) || act("pick") {
-                            // On a slider with the keyboard, Enter puts the keys in its number
-                            // (issue #6632); a controller types nothing, so A only chooses it.
                             match sel {
+                                // A slider's tile takes Left and Right only while it is
+                                // being changed.
+                                Some(id) if grid && is_meter(&settings, id) && !matches!(id, RowId::Setting(i) if view_disabled(&view, i)) => {
+                                    view.adjusting = (!adjusting).then_some(id);
+                                    sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
+                                }
+                                // On a slider with the keyboard, Enter puts the keys in its number
+                                // (issue #6632); a controller types nothing, so A only chooses it.
                                 Some(id) if !controller && open_typed_value(&mut view, &settings, id, controls.aim_pixel_velocity, &mut sounds) => {}
                                 _ => row_act = sel.map(|id| (id, RowAction::Activate)),
                             }
-                        } else if pressed.just(KeyCode::ArrowLeft) || (letters && pressed.just(KeyCode::KeyA)) {
-                            row_act = sel.map(|id| (id, RowAction::Step(-1)));
-                        } else if pressed.just(KeyCode::ArrowRight) || (letters && pressed.just(KeyCode::KeyD)) {
-                            row_act = sel.map(|id| (id, RowAction::Step(1)));
+                        } else if left || right {
+                            let step: i32 = if left { -1 } else { 1 };
+                            match sel {
+                                Some(id) if moves => {
+                                    let lines = sv::grid_lines(&rows, view.tiles);
+                                    if let Some(to) = sv::grid_horizontal(&rows, &lines, id, step).filter(|to| *to != id) {
+                                        sel = Some(to);
+                                        view.column = (sel, sv::grid_at(&rows, &lines, to).map_or(0, |(_, at)| at));
+                                    }
+                                }
+                                _ => row_act = sel.map(|id| (id, RowAction::Step(step))),
+                            }
                         } else if pressed.just(KeyCode::Delete) {
                             row_act = sel.map(|id| (id, RowAction::Clear));
                         }
@@ -6622,6 +6981,7 @@ fn choose(
             } }
             match rail_take {
                 Some(RailItem::Tab(t)) => to_scope = Some(SettingsScope::Tab(t)),
+                Some(RailItem::Start) => to_scope = Some(SettingsScope::Start),
                 Some(RailItem::Changed) => to_scope = Some(SettingsScope::Changed),
                 Some(RailItem::View(simple)) => {
                     view.advanced_view = simple;
@@ -6641,6 +7001,12 @@ fn choose(
                 Some(RailItem::Back) => leave = true,
                 None => {}
             }
+            // A line of the first page: Enter, a click or Right goes to its page, on its category.
+            let page_heading = row_act.and_then(|(id, a)| start_page_of(id, a));
+            if let Some(p) = page_heading {
+                row_act = None;
+                to_scope = Some(SettingsScope::Tab(p.tab));
+            }
             if !leave {
                 if let Some(scope) = to_scope {
                     let on_rail = matches!(view.focus, SettingsFocus::Rail(_));
@@ -6651,7 +7017,7 @@ fn choose(
                         close_search(&mut view);
                     }
                     view.scope = scope;
-                    sel = None;
+                    sel = page_heading.and_then(|p| p.target()).map(RowId::Heading);
                     rows = sv::project(layout, list, scope, &vis, &view.found, &view.folding);
                     // On the rail the keys stay there, on the tab's line; a tab taken with
                     // rows to choose gives them to the rows (a click, Enter on the rail).
@@ -6660,7 +7026,15 @@ fn choose(
                     sounds.write(UiSound { menu: UiMenu::Settings, event: UiEvent::Picked });
                 }
                 if let Some(step) = row_step {
-                    sel = sv::step_selectable(&rows, sel, step);
+                    if view.tiles > 1 {
+                        let lines = sv::grid_lines(&rows, view.tiles);
+                        let wanted = if view.column.0 == sel { view.column.1 } else { 0 };
+                        let column = sv::grid_column(&rows, &lines, sel, wanted);
+                        sel = sv::grid_vertical(&rows, &lines, sel, step, column);
+                        view.column = (sel, column);
+                    } else {
+                        sel = sv::step_selectable(&rows, sel, step);
+                    }
                 }
                 if let Some(step) = heading {
                     if let Some((id, p)) = sv::step_heading(&rows, sel, step) {
@@ -6716,6 +7090,7 @@ fn choose(
                 _ => {}
             }
             if leave {
+                view.adjusting = None;
                 info!("pause menu: settings left, back to the column");
             }
             *page = if leave { Page::Main } else { Page::Settings { selected: sel } };
@@ -6848,7 +7223,7 @@ fn choose(
                     Err(e) => {
                         let why = save_rename::refusal(&e);
                         info!("pause menu: rename refused: {why} ({e})");
-                        ask.error = Some(why);
+                        ask.error = Some(tr(why).into());
                         view.rename = Some(ask);
                     }
                 },
@@ -6964,8 +7339,13 @@ fn choose(
     // arrows and its marker move it, and the choice with it where it would leave the
     // window; else the window follows the choice (the keys'; the pointer takes only rows in
     // the window, so it never moves it).
+    // The tiled page's window is counted in its lines.
+    let grid = (matches!(*page, Page::Settings { .. }) && view.tiles > 1).then(|| sv::grid_lines(&rows, view.tiles));
     let window = match *page {
-        Page::Settings { .. } => Some((rows.len(), settings_window_in(lines, view.columns(), row_step(view.advanced())))),
+        Page::Settings { .. } => Some(match &grid {
+            Some(g) => (g.len(), grid_scroll_window(g, lines)),
+            None => (rows.len(), settings_window_in(lines, view.columns(), row_step(view.advanced()))),
+        }),
         Page::Save { .. } if view.overwrite_ask.is_none() => Some((1 + menu.list.saves.len(), LOAD_WINDOW)),
         Page::Save { selected } => {
             view.scroll = crate::menu::model::keep_in_view(view.scroll, selected, 1 + menu.list.saves.len(), LOAD_ROWS);
@@ -7025,12 +7405,23 @@ fn choose(
         }
         match &mut *page {
             Page::Settings { selected } if scrolled => {
-                first = sv::land(&rows, first, by, w.shown);
-                *selected = sv::clamp_into_window(&rows, first, *selected, w.shown);
+                match &grid {
+                    Some(g) => {
+                        let column = sv::grid_column(&rows, g, *selected, 0);
+                        *selected = sv::grid_clamp(&rows, g, first, *selected, lines, column);
+                    }
+                    None => {
+                        first = sv::land(&rows, first, by, w.shown);
+                        *selected = sv::clamp_into_window(&rows, first, *selected, w.shown);
+                    }
+                }
                 view.followed = *selected;
             }
             Page::Settings { selected } => {
-                first = sv::window_first_in(&rows, first, *selected, view.followed, w.shown, per);
+                first = match &grid {
+                    Some(g) => sv::grid_first(&rows, g, first, *selected, view.followed, lines),
+                    None => sv::window_first_in(&rows, first, *selected, view.followed, w.shown, per),
+                };
                 view.followed = *selected;
             }
             Page::Save { selected } | Page::Load { selected } if scrolled => *selected = (*selected).clamp(first, (first + w.shown).min(n) - 1),
@@ -7049,6 +7440,7 @@ fn choose(
         remember(&mut view, selected);
         let tab = match view.last {
             Some((SettingsScope::Tab(t), ..)) => Some(t),
+            Some((SettingsScope::Start, ..)) => Some(crate::settings_view::START),
             _ => None,
         };
         if let (Some(t), Some(store)) = (tab, tab_store.as_mut()) {
@@ -7061,7 +7453,7 @@ fn choose(
             info!("pause menu: settings open on {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
         }
         if log_tab {
-            let what = if matches!(view.scope, SettingsScope::Tab(_)) { "tab" } else { "list" };
+            let what = if matches!(view.scope, SettingsScope::Tab(_) | SettingsScope::Start) { "tab" } else { "list" };
             info!("pause menu: {what} {}; selected {}", view.scope.name(), selected.map_or_else(|| "none".to_string(), |id| id.name(list)));
         }
         if let Some(k) = log_select {
@@ -7231,8 +7623,8 @@ fn show_status(mut done: MessageReader<crate::save::SaveDone>, mut status: ResMu
         }
         status.waiting_for = None;
         status.line = match &d.result {
-            Ok(()) => format!("Saved \"{}\"", stem(&d.path)),
-            Err(e) => format!("Save failed: {e}"),
+            Ok(()) => trf("Saved \"{name}\"", &[("name", &stem(&d.path))]),
+            Err(e) => trf("Save failed: {e}", &[("e", &e)]),
         };
     }
 }
@@ -7248,7 +7640,7 @@ fn settings_rail(layout: &ResolvedLayout, simple: bool, scope: SettingsScope) ->
     rail
 }
 
-fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) -> (Option<RowId>, Vec<ViewEntry>, Vec<RailItem>) {
+fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>, view_w: u32) -> (Option<RowId>, Vec<ViewEntry>, Vec<RailItem>) {
     use crate::settings_view as sv;
     let vis = Visibility::of_world(world);
     if !world.contains_resource::<SettingsLayout>() {
@@ -7283,13 +7675,33 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
     }
     view.set_lines(settings_scale);
     let lines = view.lines();
+    let simple = view.simple();
+    let tiles = tiles_now(world, view_w, &rail, simple);
+    let mut view = world.resource_mut::<PauseView>();
+    if view.tiles.max(1) != tiles {
+        // The scroll counts other lines now.
+        view.scroll = 0;
+        view.followed = None;
+        info!("pause menu: settings page of {tiles} tile(s) a line");
+    }
+    view.tiles = tiles;
+    if view.adjusting.is_some() && (view.adjusting != sel || view.focus != SettingsFocus::Rows) {
+        view.adjusting = None;
+    }
     let at = sel.and_then(|id| sv::slot_of(&entries, id));
-    // In columns the window moves a column at a time, so a row keeps its column (#7674), and
-    // may start past the last full window, on the last column's start (#8312).
-    let cols = view.columns();
-    let per = if cols > 1 { (lines / cols).max(1) } else { lines.max(1) };
-    view.scroll = settings_first(&entries, view.scroll, view.settled, at, lines, per);
-    view.settled = view.scroll;
+    if tiles > 1 {
+        let grid = sv::grid_lines(&entries, tiles);
+        let first = view.scroll.min(sv::grid_last_first(&grid, lines));
+        let hidden = at.is_some_and(|k| !sv::grid_entries(&grid, sv::grid_window(&entries, &grid, first, lines)).contains(&k));
+        view.scroll = if hidden { sv::grid_first(&entries, &grid, first, sel, None, lines) } else { first };
+    } else {
+        // In columns the window moves a column at a time, so a row keeps its column (#7674), and
+        // may start past the last full window, on the last column's start (#8312).
+        let cols = view.columns();
+        let per = if cols > 1 { (lines / cols).max(1) } else { lines.max(1) };
+        view.scroll = settings_first(&entries, view.scroll, view.settled, at, lines, per);
+        view.settled = view.scroll;
+    }
     if view.dropdown.is_some_and(|o| sv::slot_of(&entries, list_row_id(o.row)).is_none()) {
         view.dropdown = None;
     }
@@ -7306,6 +7718,21 @@ fn settings_now(world: &mut World, list: &[Setting], selected: Option<RowId>) ->
         *world.resource_mut::<Page>() = Page::Settings { selected: sel };
     }
     (sel, entries, rail)
+}
+
+/// The tiles side by side the settings page has room for now: 1 (the list) with the list
+/// chosen, in the Advanced view, under touch, without the page's faces yet or in a narrow view.
+fn tiles_now(world: &World, view_w: u32, rail: &[RailItem], simple: bool) -> usize {
+    if world.get_resource::<SettingsStyle>().copied().unwrap_or_default() != SettingsStyle::Tiles || world.get_resource::<SettingsTouch>().is_some_and(|t| t.enabled()) {
+        return 1;
+    }
+    // The Advanced view has columns of its own (#7674).
+    if !simple {
+        return 1;
+    }
+    // Faces being loaded again (another language or font): keep the layout as it is.
+    let Some(look) = world.get_resource::<PauseLook>() else { return world.get_resource::<PauseView>().map_or(1, |v| v.tiles.max(1)) };
+    crate::settings_view::grid_columns(ListBox::of(view_w as f32, rail_width(&look.faces, rail)).width)
 }
 
 /// The settings page's first line this frame (`settings_now`), from the window's `scroll` and
@@ -7374,7 +7801,7 @@ fn drawn_now(world: &mut World) -> Drawn {
     }
     let (page, lines, rail) = match *world.resource::<Page>() {
         Page::Settings { selected } => {
-            let (sel, lines, rail) = settings_now(world, &list, selected);
+            let (sel, lines, rail) = settings_now(world, &list, selected, view_w);
             (Page::Settings { selected: sel }, lines, rail)
         }
         page => (page, Vec::new(), Vec::new()),
@@ -7389,7 +7816,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         let ids = match view.scope {
             SettingsScope::Search => &view.found.search[..],
             SettingsScope::Changed => &view.found.changed[..],
-            SettingsScope::Tab(_) => &[][..],
+            SettingsScope::Tab(_) | SettingsScope::Start => &[][..],
         };
         let places = if ids.is_empty() { Vec::new() } else { crate::settings_view::place_counts(layout, &list, ids, &vis) };
         let headings = lines
@@ -7445,7 +7872,7 @@ fn drawn_now(world: &mut World) -> Drawn {
         let ids = match view.scope {
             SettingsScope::Search => view.found.search.as_slice(),
             SettingsScope::Changed => view.found.changed.as_slice(),
-            SettingsScope::Tab(_) => &[],
+            SettingsScope::Tab(_) | SettingsScope::Start => &[],
         };
         let vis = Visibility::of_world(world);
         crate::settings_view::stands_for(&list, ids, &vis).into_iter().map(|(by, rows)| (by, rows.into_iter().map(|r| stand_in_name(&list, r)).collect())).collect()
@@ -7544,6 +7971,8 @@ fn drawn_now(world: &mut World) -> Drawn {
         report: report_shown.then_some(view.report_hover),
         headings,
         group,
+        tiles: if matches!(page, Page::Settings { .. }) { view.tiles } else { 0 },
+        adjusting: view.adjusting.filter(|_| matches!(page, Page::Settings { .. })),
     }
 }
 
@@ -7565,6 +7994,7 @@ fn stand_in_name(list: &[Setting], id: RowId) -> String {
         RowId::Heading(p) => tr(p.heading.unwrap_or(p.tab)).to_string(),
         RowId::Package(_) => tr("Code Mods").to_string(),
         RowId::Group => tr(GROUP_ROW).to_string(),
+        RowId::Page(i) => crate::settings_view::START_PAGES.get(i).map_or_else(String::new, |p| tr(p.name).to_string()),
     }
 }
 
@@ -7785,11 +8215,11 @@ fn column_line(entries: &[&str]) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Page>, mut list: ResMut<LoadList>, mut view: ResMut<PauseView>, mut listening: ResMut<Listening>, roots: Query<Entity, With<PauseRoot>>, (mut resume, over): (ResMut<crate::graphics_resume::GraphicsResume>, Option<ResMut<OverPipBoy>>)) {
+fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Page>, mut list: ResMut<LoadList>, mut view: ResMut<PauseView>, mut listening: ResMut<Listening>, roots: Query<Entity, With<PauseRoot>>, (mut resume, over): (ResMut<crate::graphics_resume::GraphicsResume>, Option<ResMut<OverMenu>>)) {
     resume.reset();
     paused.0 = false;
     if let Some(mut over) = over {
-        over.set_if_neq(OverPipBoy::No);
+        over.set_if_neq(OverMenu::No);
     }
     *page = Page::Main;
     listening.0 = None;
@@ -7805,6 +8235,7 @@ fn close(mut commands: Commands, mut paused: ResMut<Paused>, mut page: ResMut<Pa
     view.load_ask = None;
     view.overwrite_ask = None;
     view.dragging = None;
+    view.adjusting = None;
     view.bar_dragging = false;
     view.scroll = 0;
     view.followed = None;
@@ -7887,27 +8318,45 @@ fn cancel_resume(world: &mut World) {
 
 fn release_resume(world: &mut World) {
     info!("pause menu: resume");
-    let over = world.get_resource::<OverPipBoy>().copied().unwrap_or_default();
+    let over = world.get_resource::<OverMenu>().copied().unwrap_or_default();
     let menu_open = world.get_resource::<crate::menu::ActiveMenu>().is_some_and(|a| a.0.is_some());
-    // The press that resumed is not also the Pip-Boy's (a controller's B puts it away).
-    if over != OverPipBoy::No {
+    // The press that resumed is not also the menu's (a controller's B puts it away; Esc
+    // would pause over the container or barter menu again).
+    if over != OverMenu::No {
         if let Some(mut taken) = world.get_resource_mut::<crate::pipboy::KeysTaken>() {
             taken.take();
         }
     }
     let at = world.get_resource::<crate::pipboy::PipBoy>().map(pipboy_at).unwrap_or_default();
     match over {
-        // The full Pip-Boy keeps `Menu`: the pause menu closes itself only ([`OverPipBoy`]).
-        OverPipBoy::Full if menu_open && *world.resource::<State<PlayState>>().get() == PlayState::Menu => {
+        // The full Pip-Boy keeps `Menu`: the pause menu closes itself only ([`OverMenu`]).
+        OverMenu::Full if menu_open && *world.resource::<State<PlayState>>().get() == PlayState::Menu => {
             info!("pause menu: back to the Pip-Boy (full), {at}");
             if let Err(e) = world.run_system_cached(close) {
                 warn!("pause menu: cannot close: {e}");
             }
             return;
         }
-        OverPipBoy::Live if menu_open => {
+        OverMenu::Live if menu_open => {
             info!("pause menu: back to the Pip-Boy (live), {at}");
-            *world.resource_mut::<OverPipBoy>() = OverPipBoy::BackToLive;
+            *world.resource_mut::<OverMenu>() = OverMenu::BackToLive;
+        }
+        // The container and barter menus keep `Menu` as the full Pip-Boy does.
+        OverMenu::Container | OverMenu::Barter if menu_open && *world.resource::<State<PlayState>>().get() == PlayState::Menu => {
+            let at = world.resource::<crate::menu::ActiveMenu>().0.as_ref().map(|m| m.at()).unwrap_or_default();
+            info!("pause menu: back to the {} menu, {at}", over.item_menu().unwrap_or_default());
+            if let Err(e) = world.run_system_cached(close) {
+                warn!("pause menu: cannot close: {e}");
+            }
+            return;
+        }
+        // A barter over a conversation: back to `Dialogue`, the barter kept on the way.
+        OverMenu::BarterTalk if menu_open => {
+            let at = world.resource::<crate::menu::ActiveMenu>().0.as_ref().map(|m| m.at()).unwrap_or_default();
+            info!("pause menu: back to the barter menu, {at}");
+            *world.resource_mut::<OverMenu>() = OverMenu::BackToTalk;
+            world.resource_mut::<NextState<PlayState>>().set(PlayState::Dialogue);
+            return;
         }
         _ => {}
     }
@@ -7952,6 +8401,10 @@ mod mods_page_smoke_fixture;
 #[cfg(test)]
 mod pipboy_tests;
 
+/// The pause menu over the container and barter menus (#8995).
+#[cfg(test)]
+mod menu_tests;
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -7982,7 +8435,7 @@ mod tests {
     #[test]
     fn the_console_entry_stands_where_help_was() {
         let labels: Vec<&str> = super::entries(true, false, true, true).iter().map(|e| e.label()).collect();
-        assert_eq!(labels, ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, "Quit"]);
+        assert_eq!(labels, ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "HUD Layout", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
         assert!(!super::entries(false, false, false, false).contains(&Entry::Console));
     }
 
@@ -8074,6 +8527,21 @@ mod tests {
         keys.release(KeyCode::Escape);
         keys.clear();
         keys.press(KeyCode::Escape);
+    }
+
+    /// `crate::away`: the window not in front opens the menu without a key, but not over
+    /// what keeps Esc from it.
+    #[test]
+    fn a_window_not_in_front_pauses_only_when_asked_to() {
+        for (pause, form, want) in [(false, false, false), (true, false, true), (true, true, false)] {
+            let mut app = pause_open_app();
+            let mut real = Time::<Real>::default();
+            real.advance_by(std::time::Duration::from_secs(2));
+            app.insert_resource(real).insert_resource(FormOver(form));
+            app.insert_resource(crate::away::AwaySettings { pause, mute: false }).insert_resource(crate::away::Away::out_for_tests());
+            app.update();
+            assert_eq!(app.world().resource::<Paused>().0, want, "pause {pause}, form {form}");
+        }
     }
 
     #[test]
@@ -8767,7 +9235,7 @@ mod tests {
             .into_iter()
             .filter(|tab| *tab != codemod_settings::TAB)
             .map(RailItem::Tab);
-        assert_eq!(rail, [RailItem::View(true), RailItem::Changed].into_iter().chain(standard_tabs).collect::<Vec<_>>());
+        assert_eq!(rail, [RailItem::View(true), RailItem::Start, RailItem::Changed].into_iter().chain(standard_tabs).collect::<Vec<_>>());
         // The search's box over the rows, on a tab, with nothing typed.
         assert!(buttons.contains(&PauseButton::SearchField));
         assert_eq!(world.resource::<PauseView>().drawn.as_ref().unwrap().search, Some((String::new(), false)));
@@ -8804,6 +9272,54 @@ mod tests {
         assert_eq!(rail.first(), Some(&RailItem::View(false)), "{rail:?}");
         assert!(rail.contains(&RailItem::Tab("Debug")), "{rail:?}");
         assert_eq!(rows_drawn, [RowId::Setting(0), RowId::Setting(1)], "Advanced lists every row");
+    }
+
+    #[test]
+    fn the_row_of_pages_always_holds_the_one_listed() {
+        let w = [100.0; 6];
+        assert_eq!(rail_window(&w, 1000.0, 3), 0..6, "all fit");
+        let three = 300.0 + 2.0 * RAIL_ROW_GAP;
+        assert_eq!(rail_window(&w, three, 0), 0..3);
+        assert_eq!(rail_window(&w, three, 2), 2..5);
+        assert_eq!(rail_window(&w, three, 5), 3..6);
+        assert_eq!(rail_window(&w, 10.0, 4), 4..5, "one at least");
+        assert_eq!(rail_window(&[], 10.0, 0), 0..0);
+    }
+
+    /// The first page: opened when no page is kept, its rows those a run has, and a line of it
+    /// goes to its page on its category (Nuclear Sunset fork, Light 2026-12-27).
+    #[test]
+    fn the_first_page_lists_the_usual_rows_and_leads_to_the_others() {
+        use crate::settings_view::{START_PAGES, START_ROWS};
+        let rows = [("difficulty", "Gameplay"), ("quality", "Graphics"), ("ground-detail", "Graphics"), ("god-mode", "Debug")];
+        let mut app = search_app(&rows, "", SettingsFocus::Rows);
+        *app.world_mut().resource_mut::<Page>() = Page::Main;
+        app.insert_resource(PauseView::default());
+        app.world_mut().resource_mut::<PauseAid>().actions = vec![(0.0, "settings".into())];
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Start);
+        let list = app.world().resource::<Settings>().list().to_vec();
+        let layout = crate::settings_layout::resolve_layout(&list);
+        let listed = crate::settings_view::project(&layout, &list, SettingsScope::Start, &Default::default(), &Default::default(), &Default::default());
+        let ids: Vec<RowId> = listed.iter().filter_map(|e| if let ViewEntry::Row(id) = e { Some(*id) } else { None }).collect();
+        assert_eq!(ids[0], RowId::Setting(1), "Quality first, then as START_ROWS has them: {ids:?}");
+        assert!(ids.contains(&RowId::Setting(0)) && !ids.contains(&RowId::Setting(3)), "{ids:?}");
+        let to = START_PAGES.iter().position(|p| p.name == "World Detail").unwrap();
+        assert!(ids.contains(&RowId::Page(to)));
+        *app.world_mut().resource_mut::<Page>() = Page::Settings { selected: Some(RowId::Page(to)) };
+        app.world_mut().resource_mut::<PauseAid>().actions = vec![(0.0, "pick".into())];
+        app.update();
+        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab("Graphics"));
+        let Page::Settings { selected: Some(RowId::Heading(p)) } = *app.world().resource::<Page>() else { panic!("on the category") };
+        assert_eq!(p.path(), "Graphics > Ground and Sand");
+        // Every row and page named is one the shared table has.
+        for key in START_ROWS {
+            assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.keys.contains(key)), "{key}");
+        }
+        for p in START_PAGES {
+            assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.placement.tab == p.tab && (p.heading.is_none() || s.placement.heading == p.heading)), "{}", p.name);
+            assert!(p.note.chars().count() <= 200, "{}", p.name);
+        }
     }
 
     /// The View switch is a button of its own at the top right, in the same place and the
@@ -8899,7 +9415,7 @@ mod tests {
         *app.world_mut().resource_mut::<Page>() = Page::Settings { selected: Some(RowId::Setting(3)) };
         app.update();
         assert_eq!(*app.world().resource::<Page>(), Page::Settings { selected: Some(RowId::Setting(2)) });
-        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab("Display"));
+        assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab("Interface"));
         // Custom chosen: the sliders show, the choice stays on the colour, red is listed.
         app.world_mut().insert_resource(crate::ui_colour::CustomColours([true, false]));
         app.update();
@@ -9566,13 +10082,13 @@ mod tests {
         open_settings(&mut page, &mut view, None);
         assert_eq!((page, view.scope, view.scroll), (Page::Settings { selected: Some(RowId::Setting(1)) }, SettingsScope::Tab("Audio"), 0));
         assert_eq!(view.search, SearchState::default());
-        // The first time in a run: the INI's tab, else the first.
+        // The first time in a run: the INI's tab, else the first page.
         let mut fresh = PauseView::default();
         open_settings(&mut page, &mut fresh, Some("Graphics"));
         assert_eq!((page, fresh.scope), (Page::Settings { selected: None }, SettingsScope::Tab("Graphics")));
         let mut fresh = PauseView::default();
         open_settings(&mut page, &mut fresh, None);
-        assert_eq!(fresh.scope, SettingsScope::default());
+        assert_eq!(fresh.scope, SettingsScope::Start);
     }
 
     #[test]
@@ -9629,7 +10145,7 @@ mod tests {
         let mut store = SettingsTabStore { path: Some(path.clone()), tab: None, folding: None };
         store.keep("Graphics");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("grass=0") && text.contains("[UI]") && text.contains("SettingsTab=Graphics"), "{text}");
+        assert!(text.contains("grass=0") && text.contains("[UI]") && text.contains("SettingsPage=Graphics"), "{text}");
         // Read back at the next start.
         let mut app = App::new();
         app.insert_resource(crate::settings::SettingsFile(Some(path.clone()))).init_resource::<SettingsTabStore>();
@@ -9642,13 +10158,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // The settings page opens on the kept tab; an unknown name on the first.
         let rows = [("difficulty", "Gameplay"), ("grade", "Display"), ("god-mode", "Debug")];
-        for (kept, shown) in [("Graphics", "Graphics"), ("Nope", "Gameplay")] {
+        for (kept, shown) in [("Graphics", SettingsScope::Tab("Graphics")), ("Overview", SettingsScope::Start), ("Nope", SettingsScope::Start)] {
             let mut app = search_app(&rows, "", SettingsFocus::Rows);
             *app.world_mut().resource_mut::<Page>() = Page::Main;
             app.insert_resource(PauseView::default()).insert_resource(SettingsTabStore { path: None, tab: Some(kept.into()), folding: None });
             app.world_mut().resource_mut::<PauseAid>().actions = vec![(0.0, "settings".into())];
             app.update();
-            assert_eq!(app.world().resource::<PauseView>().scope, SettingsScope::Tab(shown), "{kept}");
+            assert_eq!(app.world().resource::<PauseView>().scope, shown, "{kept}");
         }
     }
 
@@ -9714,16 +10230,16 @@ mod tests {
     #[test]
     fn the_mods_entry_stands_before_quit_only_when_a_mod_added_one() {
         let labels = |mods| entries(mods, false, false, true).iter().map(|e| e.label()).collect::<Vec<_>>();
-        assert_eq!(labels(false), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Quit"]);
-        assert_eq!(labels(true), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "Settings", "Mods", "Quit"]);
+        assert_eq!(labels(false), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "HUD Layout", "Settings", "Mod List", "Bug Log", "Quit"]);
+        assert_eq!(labels(true), ["Continue", "Save", "Load", "Co-op", "Lobby", "Photo Mode", "HUD Layout", "Settings", "Mods", "Mod List", "Bug Log", "Quit"]);
         // The Co-op switch off: the column has nothing of co-op, and vanilla has no Help entry.
         let off: Vec<&str> = entries(false, false, false, false).iter().map(|e| e.label()).collect();
-        assert_eq!(off, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Quit"]);
+        assert_eq!(off, ["Continue", "Save", "Load", "Photo Mode", "HUD Layout", "Settings", "Mod List", "Bug Log", "Quit"]);
         // Mod-installed Help overlay adds Help before Mods/Quit; Console tweak replaces Help.
         let with_help: Vec<&str> = entries(true, true, false, false).iter().map(|e| e.label()).collect();
-        assert_eq!(with_help, ["Continue", "Save", "Load", "Photo Mode", "Settings", "Help", "Mods", "Quit"]);
+        assert_eq!(with_help, ["Continue", "Save", "Load", "Photo Mode", "HUD Layout", "Settings", "Help", "Mods", "Mod List", "Bug Log", "Quit"]);
         let help_replaced: Vec<&str> = entries(true, true, true, false).iter().map(|e| e.label()).collect();
-        assert_eq!(help_replaced, ["Continue", "Save", "Load", "Photo Mode", "Settings", CONSOLE_LABEL, MODS_LABEL, "Quit"]);
+        assert_eq!(help_replaced, ["Continue", "Save", "Load", "Photo Mode", "HUD Layout", "Settings", CONSOLE_LABEL, MODS_LABEL, MOD_LIST_LABEL, "Bug Log", "Quit"]);
         assert!(Page::Mods.opened_by("Mods"));
         assert!(!Page::Mods.opened_by("Settings"));
         assert_eq!(Page::Mods.settings_row(), None);
@@ -10063,16 +10579,6 @@ mod tests {
             let face = Faces::plain().small;
             assert!(lines.iter().all(|line| face.font.width(line) <= THUMB_DRAWN.x - 20.0));
         }
-    }
-
-    #[test]
-    fn the_load_page_says_times_plainly() {
-        assert_eq!(play_time(59.0), "0 min");
-        assert_eq!(play_time(3.0 * 3600.0 + 7.0 * 60.0), "3 h 07 min");
-        assert_eq!(saved_ago(1000, 1030), "just now");
-        assert_eq!(saved_ago(1000, 1000 + 5 * 60), "5 min ago");
-        assert_eq!(saved_ago(1000, 1000 + 2 * 86400), "2 days ago");
-        assert_eq!(saved_ago(2000, 1000), "just now");
     }
 
     #[test]
@@ -10532,6 +11038,57 @@ mod tests {
         assert_eq!((view.folding.group.as_deref(), view.dropdown), (Some("Combat"), None));
         assert_eq!(view.drawn.as_ref().and_then(|d| d.group), Some("Combat"));
         assert_eq!(*app.world().resource::<Page>(), Page::Settings { selected: Some(RowId::Group) });
+    }
+
+    /// The tiled page: Left and Right move between tiles without changing them, a slider's
+    /// tile changes only after Enter, and Esc then only stops changing it.
+    #[test]
+    fn a_tile_moves_with_left_and_right_and_a_slider_changes_only_after_enter() {
+        let mut app = App::new();
+        app.init_resource::<Lamp>().init_resource::<Time>().init_resource::<PlayClock>().init_resource::<PauseAid>();
+        app.init_resource::<ButtonInput<KeyCode>>().init_resource::<ButtonInput<MouseButton>>();
+        app.insert_resource(NextState::<PlayState>::default()).init_resource::<PageRequest>().init_resource::<Listening>().init_resource::<SettingsLayout>().init_resource::<crate::graphics_resume::GraphicsResume>();
+        app.init_resource::<LoadList>().init_resource::<Assets<Image>>().init_resource::<crate::save::SaveConfig>().init_resource::<PauseStatus>();
+        app.init_resource::<crate::pad::PadGlyphs>().insert_resource(PauseLook::plain()).insert_resource(SettingsStyle::Tiles);
+        app.add_message::<AppExit>().add_message::<crate::ui_sounds::UiSound>().add_message::<crate::save::SaveRequest>().add_message::<crate::save::LoadRequest>().add_message::<MainMenuRequest>();
+        let slider = crate::settings::Slider { get: |w| w.resource::<Reach>().0, set: |w, v| w.resource_mut::<Reach>().0 = v, min: 0.1, step: 0.05, shown: None };
+        app.insert_resource(Reach(0.5));
+        add_setting(&mut app, Setting::slider("reach", "Test", "Reach", "How far.", slider));
+        add_setting(&mut app, Setting { key: "lamp", group: "Test", label: "Lamp", note: "A lamp.", switches: "", get: |w| w.resource::<Lamp>().0, set: |w, on| w.resource_mut::<Lamp>().0 = on, slider: None });
+        app.insert_resource(Paused(true)).insert_resource(Page::Settings { selected: Some(RowId::Setting(0)) }).init_resource::<PauseView>();
+        app.add_systems(Update, (choose, draw).chain());
+        app.update();
+        app.update();
+        let view = app.world().resource::<PauseView>();
+        assert!(view.tiles > 1, "drawn as tiles: {}", view.tiles);
+        assert_eq!(view.drawn.as_ref().map(|d| d.tiles), Some(view.tiles));
+        let tap = |app: &mut App, key| {
+            press_only(app, key);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            app.update();
+        };
+        let at = |app: &App| *app.world().resource::<Page>();
+        // Right moves to the next tile and changes nothing.
+        tap(&mut app, KeyCode::ArrowRight);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(1)) });
+        assert_eq!((app.world().resource::<Reach>().0, app.world().resource::<Lamp>().0), (0.5, false));
+        tap(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(0)) });
+        // Enter on the slider's tile: Right changes it now.
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(app.world().resource::<PauseView>().adjusting, Some(RowId::Setting(0)));
+        tap(&mut app, KeyCode::ArrowRight);
+        assert!((app.world().resource::<Reach>().0 - 0.55).abs() < 1e-4);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(0)) });
+        // Esc only stops changing it.
+        tap(&mut app, KeyCode::Escape);
+        assert_eq!(app.world().resource::<PauseView>().adjusting, None);
+        assert_eq!(at(&app), Page::Settings { selected: Some(RowId::Setting(0)) });
+        // Enter on a switch's tile flips it.
+        tap(&mut app, KeyCode::ArrowRight);
+        tap(&mut app, KeyCode::Enter);
+        assert!(app.world().resource::<Lamp>().0);
     }
 
     fn texts(app: &mut App) -> Vec<(String, Color)> {

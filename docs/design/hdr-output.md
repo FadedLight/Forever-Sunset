@@ -1,10 +1,29 @@
 # HDR output
 
 Optional, off by default. With **HDR output** on (Display page; `NVF_HDR=1` for a run),
-the game draws to an HDR screen through Windows' scRGB swapchain. Below paper white the
+the game draws to an HDR screen through Windows' scRGB swapchain (HDR10 while DLSS Frame
+Generation is loaded, below). Below paper white the
 picture is the SDR picture, exactly, unless the player asks for highlight expansion. Light
 that the SDR picture cuts off at white (the sun, fire, explosions, neon, lamps) is shown
 brighter than paper white, up to the screen's peak, and never cut.
+
+## HDR10 with DLSS Frame Generation
+
+DLSS-G takes no fp16 scRGB back buffer: with HDR it wants 10 bits in HDR10/BT.2100
+[documented: NVIDIA `ProgrammingGuideDLSS_G.md` §11.0]. While it is loaded (`hdr.rs`
+`ask_hdr10`) the window's surface is `Rgb10a2Unorm` in `Bt2100Pq` where the screen offers that,
+else scRGB, and the DLSS choice is greyed with "Needs HDR10". The picture is made the same way;
+only the window blit (`blit.wesl` `NVF_HDR10`) adds the step from scRGB light to BT.2020's
+primaries and the PQ curve. DLSS-G's HUD-less copy holds the same values and its UI colour is
+`Rgba16Float`, for the alpha's precision. Screenshots undo the curve (`window_shot.rs`).
+Checked by the unit tests; not yet seen on an HDR screen.
+
+## Brightness limits
+
+Paper white is drawn at the peak at most (`hdr.rs` `paper_shown`), so the picture's own whites
+are not clipped on a dim HDR screen; the setting is kept. The calibration's peak goes down to
+100 nits [observed: a screen that takes HDR reported a peak of 192, 2026-12-13], and the corner
+message says so when the calibrated peak is well over the reported one.
 
 ## Requirements
 

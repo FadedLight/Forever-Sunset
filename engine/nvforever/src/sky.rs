@@ -43,9 +43,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine2;
-use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
-use bevy::pbr::{DistanceFog, ExtendedMaterial, FogFalloff, MaterialExtension};
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues};
+use bevy::pbr::{DistanceFog, ExtendedMaterial, FogFalloff, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::prelude::*;
@@ -64,8 +64,12 @@ use std::f32::consts::PI;
 pub mod ini;
 pub use ini::{CloudUpgradeConfig, MoonlightConfig, CLOUD_UPGRADE_INI_PATH, MOONLIGHT_INI_PATH};
 
-/// Dome radius in Bevy units (inside the camera's far plane).
-const DOME_RADIUS: f32 = 350_000.0;
+/// Dome radius in Bevy units. Wide enough that no land reaches [`SKY_DEPTH_FROM`]: lod.rs draws
+/// a terrain chunk whose nearest point is within 250,000 units, and a level 32 chunk's far
+/// corner lies up to 185,364 units (131,072 x sqrt 2) beyond that. At 350,000 the moon and the
+/// stars stood in front of the farthest hills. The projection has no far plane, and culling
+/// tests none; the moon ([`SUN_DISTANCE`], 392,000) is within [`OUTDOOR_FAR`] all the same.
+const DOME_RADIUS: f32 = 980_000.0;
 /// Radius of the game's sky meshes [observed: atmosphere.nif and clouds.nif span about
 /// ±500 units horizontally].
 const NIF_SKY_RADIUS: f32 = 500.0;
@@ -73,8 +77,8 @@ const NIF_SKY_RADIUS: f32 = 500.0;
 /// sky objects stay within half the dome radius to remain in front of it overhead.
 const SKY_INNER: f32 = 0.5 * DOME_RADIUS;
 /// Depth beyond this distance from the camera (game units) is the sky dome's (it is opaque
-/// and in the depth prepass); nothing of the world is drawn this far (sun shafts,
-/// `shafts.rs`).
+/// and in the depth prepass); nothing of the world is drawn this far ([`DOME_RADIUS`]; sun
+/// shafts, `shafts.rs`).
 pub const SKY_DEPTH_FROM: f32 = 0.9 * SKY_INNER;
 /// Distance of the sun and moon discs and the sun's size [hypothesis: about 4 degrees
 /// across].
@@ -321,21 +325,28 @@ fn fade_length_words(length: f32, time_scale: f32) -> String {
 /// by view-space z plus depth bias, ascending, and that value grows towards the camera
 /// [documented: bevy_core_pipeline 0.19 Transparent3d], so a large negative bias draws the
 /// sky (centred on the camera) first; blended world meshes write no depth and would
-/// otherwise be painted over. Within the sky, lower biases are drawn first.
+/// otherwise be painted over. Within the sky, lower biases are drawn first. Sort only: the
+/// pipeline's depth bias, which `StandardMaterial` sets from the same number, is taken out
+/// again (`SkyDisplay::specialize`, #8371).
 pub(crate) const SKY_SORT_BIAS: f32 = -1.0e6;
 /// The cloud shapes' size against the atmosphere dome's. The dome is opaque and writes
-/// depth, and the blended sky parts carry [`SKY_SORT_BIAS`], which Bevy also applies as the
-/// pipeline's depth bias: with reversed depth that moves a part about 14 % farther off
-/// (10^6 steps of a 2^-23 mantissa, a factor 0.88 on its depth) [hypothesis from the
-/// figures below]. `clouds.nif`'s low shape (100 to 320 units from the centre) and its
-/// horizon shapes (411 to 445) are well inside the dome (250 to 490) and passed; its first
-/// shape, `CloudDome`, is 0 to 6 % *outside* the dome (461 to 446 units at 10 degrees up,
-/// 300 to 284 at 50, 250 to 250 at the top) [observed: `fnvtool nif decode`] and was never
-/// drawn, at 0.97 and 0.9 of its size either. So the urban weathers' clouds (NVUrbanClear,
-/// NVTheStripWeather: cloud layer 0, `NV_WastelandUpperSky2.dds`) were missing, while the
-/// same texture on layer 3 (NVWastelandHazy) showed [observed 2026-11-16/17 against the
-/// original in Freeside]. At 0.75 every cloud shape is under 0.8 of the dome's distance.
-/// The sky is centred on the camera, so the size changes nothing else.
+/// depth, and the clouds pass the depth test in front of it by their place alone: they have
+/// no depth bias (`SkyDisplay::specialize`). `clouds.nif`'s low shape (100 to 320 units from
+/// the centre) and its horizon shapes (411 to 445) are well inside the dome (250 to 490); its
+/// first shape, `CloudDome`, is 0 to 6 % *outside* the dome (461 to 446 units at 10 degrees
+/// up, 300 to 284 at 50, 250 to 250 at the top) [observed: `fnvtool nif decode`], so at its
+/// own size it would be behind it. At 0.75 every cloud shape is under 0.8 of the dome's
+/// distance. The sky is centred on the camera, so the size changes nothing else on the sky.
+///
+/// The figure was chosen while [`SKY_SORT_BIAS`] was also the pipeline's depth bias: with
+/// reversed depth that moved a part 6 to 14 % farther off where its triangles' corners are
+/// about equally deep (10^6 steps of a 2^-23 mantissa), and `CloudDome` was not drawn at 0.97
+/// or 0.9 either, so the urban weathers' clouds (NVUrbanClear, NVTheStripWeather: cloud layer
+/// 0, `NV_WastelandUpperSky2.dds`) were missing [observed 2026-11-16/17 against the original
+/// in Freeside]. The step's size comes from the largest depth in the triangle [documented:
+/// Vulkan specification, Depth Bias], so no size was enough for the triangles that reach from
+/// overhead, almost beside the camera's plane, to far in front of it: they went behind the
+/// dome at a high field of view (#8371) [hypothesis: from the models and the bias rule].
 const CLOUD_INSET: f32 = 0.75;
 
 /// Whether a transparent item's sort key (view distance plus depth bias, as Bevy sorts
@@ -852,6 +863,24 @@ impl Default for SkyLight {
 impl MaterialExtension for SkyDisplay {
     fn fragment_shader() -> ShaderRef {
         "embedded://nvforever/sky.wesl".into()
+    }
+
+    /// [`SKY_SORT_BIAS`] orders the draws only: `StandardMaterial`, whose `specialize` runs
+    /// first, has made the material's depth bias the rasteriser's too, and that is taken out
+    /// here (as `nif_material::raster_bias` does for the terrain layers). Every sky part stands
+    /// in front of the dome without it: the clouds by [`CLOUD_INSET`], the stars at 0.9 and the
+    /// moon at 0.8 ([`SUN_DISTANCE`]) of [`SKY_INNER`], the dome's height overhead, where it is
+    /// nearest. The dome itself has no bias.
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.bias.constant = 0;
+        }
+        Ok(())
     }
 }
 
@@ -1717,9 +1746,28 @@ impl SkyState {
         }
     }
 
+    /// A gating global's value as last read from the simulation.
+    pub fn live_global(&self, id: u32) -> Option<f32> {
+        self.live_globals.get(&id).copied()
+    }
+
+    /// Several gating globals as one frame of the simulation has them; the lists are
+    /// looked at once after all of them. Desert Natural Weathers zeroes some fifty
+    /// globals and sets its own back in one handler, and one roll per global showed
+    /// forty weathers in a frame [observed: Nuclear Sunset, 2026-12-03].
+    pub fn set_live_globals(&mut self, values: impl IntoIterator<Item = (u32, f32)>) {
+        let mut changed = false;
+        for (id, v) in values {
+            changed |= self.live_globals.insert(id, v) != Some(v);
+        }
+        if changed {
+            self.follow_climate(!self.clock_seen);
+        }
+    }
+
     /// The list followed now: the region's or the climate's, and its name.
     fn list(&self) -> (&[Choice], String) {
-        match self.source {
+        match self.followed_source() {
             Some(i) => {
                 let r = &self.regions[i].region;
                 (&self.regions[i].choices, format!("region {} (priority {})", r.edid.as_deref().unwrap_or("?"), r.priority))
@@ -1728,9 +1776,26 @@ impl SkyState {
         }
     }
 
+    /// The region whose list is followed: the overriding region here, unless none of its
+    /// weathers is open now (each gated by a global that is 0), when the climate's list is
+    /// followed instead. Desert Natural Weathers' WeatherMegaton lists only
+    /// MegatonFalloutDecay, gated by MegatonDestroyedWeatherChance (0 until Megaton is
+    /// destroyed): followed regardless, nothing could be rolled and the weather the save
+    /// held stayed for good, Point Lookout's lighthouse fog over Megaton at every hour
+    /// [observed: Light's Save 21, 2026-12-04, "region WeatherMegaton" with
+    /// DLC04PointLookoutLighthouseWthr; hypothesis: the original falls back to the climate].
+    fn followed_source(&self) -> Option<usize> {
+        let i = self.source?;
+        (!self.eligible_in(&self.regions[i].choices).is_empty()).then_some(i)
+    }
+
     /// The entries of the list followed that a roll draws from now.
     fn eligible_now(&self) -> Vec<WeatherChoice> {
-        let (list, _) = self.list();
+        self.eligible_in(self.list().0)
+    }
+
+    /// The entries of `list` a roll draws from now ([`eligible`]).
+    fn eligible_in(&self, list: &[Choice]) -> Vec<WeatherChoice> {
         let h = self.real_hour();
         let entries: Vec<WeatherChoice> = list.iter().map(Choice::entry).collect();
         eligible(&entries, |g| {
@@ -1748,7 +1813,7 @@ impl SkyState {
             return;
         }
         let real_hour = self.real_hour();
-        let src = self.source.map(|i| self.regions[i].region.form_id);
+        let src = self.followed_source().map(|i| self.regions[i].region.form_id);
         let el = self.eligible_now();
         let key = (src, el.iter().map(|w| w.weather).collect::<Vec<u32>>());
         // The player's Improved Weather tweak: after a short fast travel nothing rolls,
@@ -1778,7 +1843,13 @@ impl SkyState {
             }
         }
         let (source, idx) = self.hour_index_now();
-        if why.is_none() && self.climate.volatility > 0 {
+        // Not indoors: there is no sky to change, and a new game's clock jump (Tale of Two
+        // Wastelands' start sets 06:00) rolled the climate's list before any script had
+        // gated it, so Desert Natural Weathers' Dead Money Vista weather was in the init
+        // save and every new game began under it [the owner, 2026-12-04: "It also starts
+        // with a blood moon on new games"; hypothesis: the original's weather does not
+        // change while the player is in an interior]. The hours still count.
+        if why.is_none() && self.climate.volatility > 0 && self.interior.is_none() {
             if let Some((_, prev)) = self.hour_index.filter(|&(s, p)| s == source && idx > p) {
                 for _ in prev..idx.min(prev + 24) {
                     if roll_due(self.climate.volatility, next_unit(&mut self.rng)) {
@@ -4431,7 +4502,7 @@ pub(crate) fn apply_sky_color_preset(rgb: [f32; 3], sky_scale: f32, saturation: 
 /// the same composition on exit, without waiting for the next weather refresh.
 #[cfg(test)]
 pub(crate) fn apply_cell_fog(sky: &SkyState, fog: &mut DistanceFog, emissive_mod: f32, no_interior_fog: bool) {
-    apply_cell_fog_scaled(sky, fog, emissive_mod, no_interior_fog, 1.0, 1.0, 1.0);
+    apply_cell_fog_scaled(sky, fog, emissive_mod, no_interior_fog, 1.0, 1.0, 1.0, 1.0);
 }
 
 /// [`apply_cell_fog`] with a visual preset's `fog_density` multiplier (`<= 1e-4` clears fog,
@@ -4441,6 +4512,7 @@ pub(crate) fn apply_cell_fog(sky: &SkyState, fog: &mut DistanceFog, emissive_mod
 /// `reach_far_alpha` hands the shader the weather's own far while `fog_density` is not 1.
 /// Indoors a far scaled past the cell's fog clip distance (`interior_clip`) leaves the
 /// clipped geometry's edge in view, as the No Interior Fog tweak does (not capped).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_cell_fog_scaled(
     sky: &SkyState,
     fog: &mut DistanceFog,
@@ -4449,6 +4521,9 @@ pub(crate) fn apply_cell_fog_scaled(
     fog_density: f32,
     sky_scale: f32,
     sky_saturation: f32,
+    // The Outdoor Fog Distance tweak: an exterior weather's near and far times this (1: the
+    // weather's own) [design: owner 2026-11-20].
+    spread: f32,
 ) {
     let cleared = !fog_density.is_finite() || fog_density <= 1e-4;
     let scale = if cleared || fog_density == 1.0 { 1.0 } else { 1.0 / fog_density };
@@ -4474,6 +4549,7 @@ pub(crate) fn apply_cell_fog_scaled(
     } else {
         let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
         let (near, far, strength) = range.unwrap_or((0.0, 0.0, 0.0));
+        let (near, far) = (near * spread, far * spread);
         // Under Physical lighting the game's fog fades far land into the physical dome's
         // horizon colour, the sky behind it (graphics-enhanced.md §3.25). Apply the active
         // preset's sky brightness and saturation to both physical and non-physical fog so the
@@ -4590,6 +4666,7 @@ pub fn update_sky(
         Option<Res<crate::tone_presets::TonePresets>>,
         Option<Res<nvf_play::creator::CreatorMenu>>,
         Option<Res<nvf_play::photo_mode::PhotoMode>>,
+        Option<Res<crate::graphics::Graphics>>,
     ),
     mut last_fair_sun: Local<([f32; 2], Option<[f32; 6]>)>,
 ) {
@@ -4665,7 +4742,7 @@ pub fn update_sky(
             }
             (sky.display_lights.sun_color, sky.display_lights.sun_illuminance) = (display_color, display);
         }
-        apply_cell_fog_scaled(&sky, &mut fog, emissive_mod, tweaks.as_ref().is_some_and(|t| t.no_interior_fog), preset_atmo.fog_density, 1.0, 1.0);
+        apply_cell_fog_scaled(&sky, &mut fog, emissive_mod, tweaks.as_ref().is_some_and(|t| t.no_interior_fog), preset_atmo.fog_density, 1.0, 1.0, 1.0);
         let fog_key = (l.fog_near, l.fog_far, l.fog_power);
         if *last_interior_fog != Some(fog_key) {
             *last_interior_fog = Some(fog_key);
@@ -4702,7 +4779,8 @@ pub fn update_sky(
             .unwrap_or(1.0);
         let base_full = PI * unit * sky.sun_scale() * sun_mod * dir_mult;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
-        aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult);
+        let soft = volume.5.as_ref().is_some_and(|g| g.soft_sun_shadows);
+        aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult, soft);
         // The display lighting's illuminance, whatever the mode (DisplayLights).
         sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full, moon_mult, false);
     }
@@ -4831,8 +4909,11 @@ pub fn update_sky(
     // No fog: the fog colour's alpha scales the whole effect, so zero turns it off.
     let range = sky.fog_override.map(|(n, f)| (n, f, 1.0)).or_else(|| sky.fog());
     let (near, far, strength) = range.unwrap_or((0.0, 0.0, 0.0));
+    // The player's Outdoor Fog Distance tweak (1: the weather's own) [design: owner 2026-11-20].
+    let spread = if sky.fog_override.is_some() { 1.0 } else { tweaks.as_ref().map_or(1.0, |t| t.outdoor_fog_distance).clamp(1.0, nvf_play::tweaks::FOG_OFF) };
+    let (near, far) = (near * spread, far * spread);
     let power = sky.fog_power();
-    apply_cell_fog_scaled(&sky, &mut fog, emissive_mod, false, preset_atmo.fog_density, preset_light.sky, preset_atmo.sky_saturation);
+    apply_cell_fog_scaled(&sky, &mut fog, emissive_mod, false, preset_atmo.fog_density, preset_light.sky, preset_atmo.sky_saturation, spread);
     // A lightning flash changes the light each frame it lasts: not worth a line each.
     let flashing = std::mem::replace(&mut *flashed, flash != Vec3::ZERO);
     if sky.time_scale <= 0.0 && flash == Vec3::ZERO && !flashing {
@@ -4873,7 +4954,10 @@ pub fn initial_fog() -> DistanceFog {
 /// about it as the sun moves, instead of also rolling as they did with the world's up:
 /// less crawl along the shadows' edges while the sun light follows the clock every frame
 /// (`SkyState::sun_light_hour`). [engineering choice]
-pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32) {
+///
+/// `soft` is the Soft sun shadows row (`soft-sun-shadows`): the light takes Physical
+/// lighting's soft size under display lighting too.
+pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32, soft: bool) {
     // Below the horizon the light comes from the opposite side (moonlight colour is the
     // weather's night "sunlight") [hypothesis].
     let from = if sun_dir.y >= 0.0 { sun_dir } else { -sun_dir };
@@ -4883,7 +4967,7 @@ pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>,
     if light.illuminance != illuminance {
         light.illuminance = illuminance;
     }
-    let pcss = physical_sun_pcss_size(sun_dir.y, physical);
+    let pcss = physical_sun_pcss_size(sun_dir.y, physical || soft);
     let pcss_changed = match (light.soft_shadow_size, pcss) {
         (Some(a), Some(b)) => (a - b).abs() > 1e-4,
         (None, None) => false,
@@ -4894,14 +4978,14 @@ pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>,
     }
 }
 
-/// Physical lighting contact-hardening PCSS penumbra slope (`tan(angular_radius)`) for the
+/// Contact-hardening PCSS penumbra slope (`tan(angular_radius)`) for the
 /// outdoor sun/moon directional light: crisp at high noon (`0.018`), softer and more velvety
 /// at low golden-hour elevations (`0.032`), a smoothstep of the elevation's sine from 0.18 to
 /// 0.70 [design: look choices of ours, fitted by picture; docs/design/graphics-enhanced.md
-/// §3.25]. Returns `None` outside Physical lighting so Default/Enhanced shadow filtering
-/// stays bit-identical.
-pub(crate) fn physical_sun_pcss_size(sun_y: f32, physical: bool) -> Option<f32> {
-    if !physical {
+/// §3.25]. `soft`: Physical lighting or the Soft sun shadows row is on. Returns `None`
+/// otherwise, so Default/Enhanced shadow filtering stays bit-identical.
+pub(crate) fn physical_sun_pcss_size(sun_y: f32, soft: bool) -> Option<f32> {
+    if !soft {
         return None;
     }
     let elev = sun_y.abs().clamp(0.0, 1.0);
@@ -5006,6 +5090,71 @@ mod tests {
         // The bounds still hold the whole shape.
         let aabb = sorted_sky_mesh(&ring, vec![[1.0; 4]; 4]).get_aabb().unwrap();
         assert!(ring.positions.iter().all(|p| Vec3::from_array(*p).abs().cmple(Vec3::from(aabb.half_extents) + 1e-3).all()));
+    }
+
+    /// Issue #8371: the sky's sort bias orders the draws and stays out of the depth buffer. The
+    /// pipelines are the ones the renderer builds (the mesh pipeline, then the whole sky
+    /// material's `specialize`), on wgpu's no-op device.
+    #[test]
+    fn the_sky_sort_bias_is_not_a_depth_bias() {
+        use bevy::mesh::MeshVertexBufferLayouts;
+        use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, MeshLayouts, MeshPipeline, MeshPipelineKey, MeshPipelineViewLayouts};
+        use bevy::render::render_resource::{BufferBindingType, CompareFunction, SpecializedMeshPipeline};
+        use bevy::render::renderer::{RenderAdapter, RenderDevice};
+        use bevy::tasks::block_on;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::NOOP,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: default(),
+            display: None,
+            backend_options: wgpu::BackendOptions { noop: wgpu::NoopBackendOptions { enable: true, ..default() }, ..default() },
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("the no-op adapter");
+        let (device, _queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..default() })).expect("the no-op device");
+        let mut world = World::new();
+        world.insert_resource(RenderDevice::from(device));
+        world.insert_resource(RenderAdapter::new(adapter));
+        world.run_system_cached(bevy::pbr::init_mesh_pipeline_view_layouts).expect("the layouts");
+        let mesh_pipeline = MeshPipeline {
+            view_layouts: world.resource::<MeshPipelineViewLayouts>().clone(),
+            clustered_forward_buffer_binding_type: BufferBindingType::Storage { read_only: true },
+            mesh_layouts: MeshLayouts::new(world.resource::<RenderDevice>(), world.resource::<RenderAdapter>()),
+            shader: Handle::default(),
+            per_object_buffer_batch_size: None,
+            binding_arrays_are_usable: false,
+            clustered_decals_are_usable: false,
+            skins_use_uniform_buffers: false,
+            metadata_use_uniform_buffers: false,
+        };
+        let quad = Mesh::from(Rectangle::new(1.0, 1.0));
+        let layout = quad.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default());
+        let mesh_key = MeshPipelineKey::BLEND_ALPHA | MeshPipelineKey::from_primitive_topology_and_strip_index(PrimitiveTopology::TriangleList, None);
+        let pipeline = MaterialPipeline { mesh_pipeline };
+        let new = || pipeline.mesh_pipeline.specialize(mesh_key, &layout).expect("the mesh pipeline");
+
+        let part = |alpha_mode, bias: f32| sky_material(StandardMaterial { alpha_mode, depth_bias: SKY_SORT_BIAS + bias, ..default() }, 0.0);
+        // The stars, the moon, then the cloud layers in both sets.
+        let mut parts = vec![(part(AlphaMode::Add, -30.0), -30.0), (moon_material(), -20.0)];
+        parts.extend((0..8).map(|i| (part(AlphaMode::Blend, i as f32), i as f32)));
+        for (m, bias) in parts {
+            // What the plain material would give: the sort bias as the depth bias.
+            let mut plain = new();
+            let key = MaterialPipelineKey { mesh_key, bind_group_data: m.base.bind_group_data() };
+            <StandardMaterial as Material>::specialize(&pipeline, &mut plain, &layout, key).expect("the plain material");
+            assert_eq!(plain.depth_stencil.expect("a depth state").bias.constant, (SKY_SORT_BIAS + bias) as i32);
+
+            let mut sky = new();
+            let key = MaterialPipelineKey { mesh_key, bind_group_data: m.bind_group_data() };
+            <SkyMaterial as Material>::specialize(&pipeline, &mut sky, &layout, key).expect("the sky material");
+            let depth = sky.depth_stencil.expect("a depth state");
+            assert_eq!(depth.bias, default(), "sky part at {bias}");
+            assert_eq!(depth.depth_compare, Some(CompareFunction::GreaterEqual), "nearer than the dome still passes");
+            assert_eq!(depth.depth_write_enabled, Some(false));
+
+            // The sort key keeps it, and with it the sky's place before the world.
+            assert_eq!(Material::depth_bias(&m), SKY_SORT_BIAS + bias);
+            assert!(sorts_with_sky(Material::depth_bias(&m)));
+        }
     }
 
     /// Issue #2408: the base game's and its add-ons' weathers may name a cloud texture
@@ -5258,6 +5407,19 @@ mod tests {
             choices: vec![Choice { weather: Weather { form_id: 4, ..Default::default() }, chance: 100, global: None }],
         }];
         (sky, vec![region])
+    }
+
+    /// A region whose only weather waits for a global that is 0 (Desert Natural
+    /// Weathers' WeatherMegaton) gives way to the climate: the save's held weather is
+    /// rolled away, not kept for good (`SkyState::followed_source`).
+    #[test]
+    fn weather_region_with_every_weather_closed_follows_the_climate() {
+        let (mut sky, mut regions) = region_test_sky();
+        let gate = Gate { id: GATE, edid: None, stored: Some(0.0) };
+        sky.regions[0].choices = vec![Choice { weather: Weather { form_id: 4, ..Default::default() }, chance: 0, global: Some(gate) }];
+        regions[0].weathers.clear();
+        sky.place_outdoors(&regions, 11, 150.0, 150.0);
+        assert_eq!(sky.weather.form_id, LISTED, "the climate's weather, not the held one");
     }
 
     #[test]
@@ -7459,18 +7621,18 @@ mod tests {
         let mut sky = SkyState::default();
         sky.set_interior(Some(active));
         let mut fog = DistanceFog::default();
-        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 2.0, 1.0, 1.0);
+        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 2.0, 1.0, 1.0, 1.0);
         assert_eq!(fog.color.alpha(), 1.0);
         assert_fog_falloff(&fog.falloff, &crate::fog::falloff(50.0, 1000.0, 1.0, false, 1.0));
-        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 0.0, 1.0, 1.0);
+        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 0.0, 1.0, 1.0, 1.0);
         assert_eq!(fog.color.alpha(), 0.0);
         // A tiny positive fog_density (1e-35) is under the clear threshold (1e-4): cleared like 0,
         // never 1 / 1e-35 (which would overflow to INF).
-        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 1e-35, 1.0, 1.0);
+        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 1e-35, 1.0, 1.0, 1.0);
         assert_eq!(fog.color.alpha(), 0.0);
         // Just above the threshold (2e-4) the fog is kept and scaled about 5,000 times farther:
         // finite near and far, the cell's alpha.
-        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 2e-4, 1.0, 1.0);
+        apply_cell_fog_scaled(&sky, &mut fog, 1.0, false, 2e-4, 1.0, 1.0, 1.0);
         assert_eq!(fog.color.alpha(), 1.0);
         let s = 1.0 / 2e-4_f32;
         assert!(s.is_finite() && (s - 5_000.0).abs() < 1.0);
@@ -7478,7 +7640,7 @@ mod tests {
         // Outdoors the same: kept, finite, the weather's strength.
         let out = SkyState { fog_override: Some((300.0, 90_000.0)), ..Default::default() };
         let mut fog = DistanceFog::default();
-        apply_cell_fog_scaled(&out, &mut fog, 1.0, false, 2e-4, 1.0, 1.0);
+        apply_cell_fog_scaled(&out, &mut fog, 1.0, false, 2e-4, 1.0, 1.0, 1.0);
         assert_eq!(fog.color.alpha(), 1.0);
         let (near, far) = match fog.falloff {
             FogFalloff::Atmospheric { extinction, .. } => (extinction.x, extinction.y),
@@ -7486,7 +7648,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert!(near.is_finite() && far.is_finite() && far > near && far > 90_000.0 * 4_000.0, "{near} {far}");
-        apply_cell_fog_scaled(&out, &mut fog, 1.0, false, 1e-35, 1.0, 1.0);
+        apply_cell_fog_scaled(&out, &mut fog, 1.0, false, 1e-35, 1.0, 1.0, 1.0);
         assert_eq!(fog.color.alpha(), 0.0);
     }
 
@@ -7657,6 +7819,19 @@ mod tests {
         let pos1 = app.world().entity(moon).get::<Transform>().unwrap().translation;
         assert!((pos1 - dir1 * SUN_DISTANCE).length() < 1e-2);
         assert!((pos1 - pos0).length() > 1.0, "moon disc must advance between half-minute steps");
+    }
+
+    /// The land ends before the sky begins, so no star and no hill's pixel is taken for the
+    /// other; and the sky's parts keep their band of the draw order (`sorts_with_sky`).
+    #[test]
+    fn the_sky_lies_beyond_the_farthest_land() {
+        let reach = crate::lod::LodSettings::default().terrain_reach();
+        let farthest = reach + 32.0 * 4096.0 * std::f32::consts::SQRT_2;
+        assert!(SKY_DEPTH_FROM > farthest, "{SKY_DEPTH_FROM} against {farthest}");
+        // All but the last corner of a level 32 chunk stands in front of the moon too.
+        assert!(SUN_DISTANCE > reach + 32.0 * 4096.0);
+        const { assert!(SUN_DISTANCE < OUTDOOR_FAR) };
+        assert!(sorts_with_sky(SKY_SORT_BIAS - 20.0 - SUN_DISTANCE));
     }
 
     /// #5857: the Mojave's climate (NVDefaultClimate TNAM: sunrise 06:00-08:00, sunset

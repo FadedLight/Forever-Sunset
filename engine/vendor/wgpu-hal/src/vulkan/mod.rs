@@ -31,6 +31,8 @@ mod descriptor;
 mod device;
 mod drm;
 mod instance;
+/// NVForever (2026-12-25): bottom level structures of the application's own build commands.
+pub mod nvf_own_blas;
 mod sampler;
 mod semaphore_list;
 mod swapchain;

@@ -907,6 +907,10 @@ static THREAD_EVENT_TARGET_WINDOW_CLASS: Lazy<Vec<u16>> =
 /// broadcasts this message to all top-level windows <https://docs.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification>
 pub(crate) static TASKBAR_CREATED: LazyMessageId = LazyMessageId::new("TaskbarCreated\0");
 
+/// Set by [`crate::platform::windows::keep_event_target_hidden`].
+pub(crate) static EVENT_TARGET_HIDDEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn create_event_target_window() -> HWND {
     use windows_sys::Win32::UI::WindowsAndMessaging::{CS_HREDRAW, CS_VREDRAW};
     unsafe {
@@ -951,14 +955,14 @@ fn create_event_target_window() -> HWND {
             ptr::null(),
         );
 
-        super::set_window_long(
-            window,
-            GWL_STYLE,
-            // The window technically has to be visible to receive WM_PAINT messages (which are
-            // used for delivering events during resizes), but it isn't displayed to
-            // the user because of the LAYERED style.
-            (WS_VISIBLE | WS_POPUP) as isize,
-        );
+        // The window technically has to be visible to receive WM_PAINT messages (which are
+        // used for delivering events during resizes), but it isn't displayed to
+        // the user because of the LAYERED style.
+        // NVForever: a process that shows nothing goes without: its events are posted messages,
+        // and nobody resizes its windows.
+        let visible =
+            if EVENT_TARGET_HIDDEN.load(Ordering::Relaxed) { 0 } else { WS_VISIBLE };
+        super::set_window_long(window, GWL_STYLE, (visible | WS_POPUP) as isize);
         window
     }
 }

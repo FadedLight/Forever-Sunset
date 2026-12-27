@@ -206,6 +206,33 @@ fn ordinary_actor_shot_without_script_runtime_preserves_typed_values() {
 const MISSING_GUN: FormId = FormId(0x908);
 const EMPTY_GUN: FormId = FormId(0x909);
 const ABSENT_PROJECTILE: FormId = FormId(0x9f0);
+const GRENADE: FormId = FormId(0x90a);
+const TIN: FormId = FormId(0x90b);
+const BANG: FormId = FormId(0x90c);
+
+/// A grenade as the data has it (the Powder Grenade): thrown by hand, no ammo, a lobbed
+/// projectile with a 2.5 s fuse and an explosion.
+fn grenade_records() -> [Vec<u8>; 3] {
+    let mut dnam = vec![0; 204];
+    dnam[..4].copy_from_slice(&10u32.to_le_bytes());
+    dnam[14] = 1;
+    dnam[36..40].copy_from_slice(&TIN.0.to_le_bytes());
+    dnam[42] = 1;
+    let weapon = record(b"WEAP", 0, GRENADE.0, &[sub(b"EDID", z("OwnedGrenade")), sub(b"DNAM", dnam), sub(b"DATA", [0i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), 1f32.to_le_bytes().to_vec(), 1i16.to_le_bytes().to_vec(), vec![1]].concat())]);
+    let mut data = vec![0; 84];
+    data[0..2].copy_from_slice(&0b110u16.to_le_bytes());
+    data[2..4].copy_from_slice(&2u16.to_le_bytes());
+    data[8..12].copy_from_slice(&2000f32.to_le_bytes());
+    data[12..16].copy_from_slice(&10000f32.to_le_bytes());
+    data[32..36].copy_from_slice(&2.5f32.to_le_bytes());
+    data[36..40].copy_from_slice(&BANG.0.to_le_bytes());
+    let projectile = record(b"PROJ", 0, TIN.0, &[sub(b"EDID", z("OwnedTin")), sub(b"DATA", data)]);
+    let mut blast = vec![0; 52];
+    blast[4..8].copy_from_slice(&75f32.to_le_bytes());
+    blast[8..12].copy_from_slice(&600f32.to_le_bytes());
+    let explosion = record(b"EXPL", 0, BANG.0, &[sub(b"EDID", z("OwnedBang")), sub(b"DATA", blast)]);
+    [weapon, projectile, explosion]
+}
 
 fn consumer_weapon(id: FormId, name: &str, ammo: Option<FormId>, projectile: FormId) -> Vec<u8> {
     // Exact main schema WeaponDNAM: 3 is Pistol - Ballistic (1 Hand). The original
@@ -225,7 +252,9 @@ fn consumer_weapon(id: FormId, name: &str, ammo: Option<FormId>, projectile: For
 fn consumer_plugin() -> fnv_esm::Plugin {
     let header = record(b"TES4", 1, 0, &[sub(b"HEDR", [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x1000u32.to_le_bytes()].concat())]);
     let player = record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
+    let [grenade, tin, bang] = grenade_records();
     let weapons = [
+        grenade,
         consumer_weapon(GUN, "OwnedGun", Some(AMMO), NEIGHBOR),
         consumer_weapon(NEIGHBOR_GUN, "NeighborGun", None, NEIGHBOR),
         consumer_weapon(MISSING_GUN, "MissingProjectileGun", None, ABSENT_PROJECTILE),
@@ -233,9 +262,9 @@ fn consumer_plugin() -> fnv_esm::Plugin {
     ].concat();
     let ammo = record(b"AMMO", 0, AMMO.0, &[sub(b"EDID", z("OwnedAmmo")), sub(b"DAT2", [1u32.to_le_bytes().to_vec(), PROJ.0.to_le_bytes().to_vec(), 0f32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 1f32.to_le_bytes().to_vec()].concat())]);
     let cell = record(b"CELL", 0, CELL.0, &[sub(b"EDID", z("OwnedCell")), sub(b"DATA", vec![1])]);
-    let projectiles = [projectile(PROJ, "OwnedProjectile", 1000.0, 10.0), projectile(NEIGHBOR, "NeighborProjectile", 1500.0, 20.0)].concat();
+    let projectiles = [projectile(PROJ, "OwnedProjectile", 1000.0, 10.0), projectile(NEIGHBOR, "NeighborProjectile", 1500.0, 20.0), tin].concat();
     // No record for ABSENT_PROJECTILE: selection must survive the absent typed entry.
-    fnv_esm::Plugin::parse(&[header, group(b"NPC_", &player), group(b"WEAP", &weapons), group(b"AMMO", &ammo), group(b"PROJ", &projectiles), group(b"CELL", &cell)].concat(), "OwnedConsumerControls.esm".into()).unwrap()
+    fnv_esm::Plugin::parse(&[header, group(b"NPC_", &player), group(b"WEAP", &weapons), group(b"AMMO", &ammo), group(b"PROJ", &projectiles), group(b"EXPL", &bang), group(b"CELL", &cell)].concat(), "OwnedConsumerControls.esm".into()).unwrap()
 }
 
 fn consumer_app() -> App {
@@ -378,6 +407,44 @@ fn normal_player_attack_uses_session_traits_and_preserves_ammo_counters_and_effe
     assert_eq!((events[0].projectile, events[0].weapon, events[0].shooter), (PROJ, GUN, FormId::PLAYER_REF));
     assert_eq!((events[0].at, events[0].dir), (None, None), "normal held-weapon effect routing, distinct from ActorFire");
     typed_unchanged(&a);
+}
+
+#[test]
+fn the_players_grenade_winds_up_leaves_the_hand_and_goes_off() {
+    let mut a = consumer_app();
+    assert!(!god_mode(), "the grenade must be used up");
+    a.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 64.0, feet: [10.0, 20.0, 30.0], body_eye: None, body_view: None, placed: None })
+        .init_resource::<PlayerControl>().init_resource::<PlayerLimbs>()
+        .add_message::<CasingFx>().add_message::<LoopSound>()
+        .add_systems(Update, (equip_sync, super::fire).chain().before(actor_attacks));
+    query(&mut a, "Player.AddItem OwnedGrenade 2 1
+Player.EquipItem OwnedGrenade 1");
+    {
+        let mut anim = a.world_mut().resource_mut::<WeaponAnim>();
+        anim.ready = true;
+        // The attack clip's `Hit` key: the throw waits for it.
+        anim.timing.hit_time = Some(0.5);
+    }
+    tick(&mut a);
+    assert!(a.world().resource::<Combat>().self_ammo, "a grenade is its own ammo");
+    let before = a.world().resource::<CombatStats>().clone();
+    a.world_mut().resource_mut::<PlayerControl>().trigger = true;
+    tick(&mut a);
+    a.world_mut().resource_mut::<PlayerControl>().trigger = false;
+    assert_eq!(a.world().resource::<WeaponAnim>().wind_ups, 1, "the throw clip starts");
+    assert!(a.world().resource::<Combat>().flying.is_empty(), "still in the hand");
+    let mut frames = 0;
+    while a.world().resource::<Combat>().flying.is_empty() {
+        tick(&mut a);
+        frames += 1;
+        assert!(frames < 120, "the grenade never left the hand");
+    }
+    assert_eq!(query(&mut a, "SetFunctionValue (Player.GetItemCount OwnedGrenade)"), XVal::Num(1.0));
+    assert_eq!(a.world().resource::<CombatStats>().explosions, before.explosions, "the fuse still burns");
+    for _ in 0..240 {
+        tick(&mut a);
+    }
+    assert_eq!(a.world().resource::<CombatStats>().explosions, before.explosions + 1, "it goes off on its fuse");
 }
 
 // Candidate-only API control: the baseline comparison compiles the preceding three

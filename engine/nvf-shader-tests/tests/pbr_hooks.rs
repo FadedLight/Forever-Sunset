@@ -56,7 +56,7 @@ fn run_defs(run: Run) -> Vec<&'static str> {
     if run.sss {
         defs.push(SSS);
     }
-    if run.rt_hard && !run.physical {
+    if run.rt_hard {
         defs.push(RT_SHADOWS);
     }
     if run.pairing && run.physical {

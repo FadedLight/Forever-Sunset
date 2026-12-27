@@ -197,7 +197,7 @@ pub fn create_dlss_folder(folder: &Path) -> std::io::Result<()> {
 }
 
 /// Whether process `pid` is still running and is one of NVForever's programs (its image name
-/// starts with `nvforever`: the game or the launcher), so a staging folder of a download still
+/// starts with `nvforever`, or is the launcher's `Forever Sunset.exe`), so a staging folder of a download still
 /// going is never removed.
 #[cfg(windows)]
 pub fn still_running(pid: u32) -> bool {
@@ -216,7 +216,7 @@ pub fn still_running(pid: u32) -> bool {
         let named = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) != 0;
         CloseHandle(h);
         let name = String::from_utf16_lossy(&buf[..len as usize]);
-        alive && named && Path::new(&name).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_lowercase().starts_with("nvforever"))
+        alive && named && Path::new(&name).file_name().and_then(|n| n.to_str()).is_some_and(|n| ["nvforever", "forever sunset"].iter().any(|ours| n.to_ascii_lowercase().starts_with(ours)))
     }
 }
 

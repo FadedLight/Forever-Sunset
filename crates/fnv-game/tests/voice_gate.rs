@@ -35,6 +35,10 @@ const INTERCOM_REF: u32 = 0x330;
 const Q_VOICE: u32 = 0x902;
 const T_VOICE: u32 = 0xA03;
 const L_VOICE: u32 = 0xB03;
+const T_MIXED: u32 = 0xA04;
+const L_GATED_FOR_OTHER: u32 = 0xB04;
+const L_GATED_PLAIN: u32 = 0xB05;
+const L_FOR_OTHER: u32 = 0xB06;
 
 fn u32b(v: u32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -96,6 +100,16 @@ fn plugin_bytes() -> Vec<u8> {
         topic(T_PLAIN, "AnyGreeting", &line(L_PLAIN, Q_PLAIN, vec![])),
         topic(T_OWN, "OwnGreeting", &line(L_OWN, Q_PLAIN, vec![is_id(ROBOT)])),
         topic(T_VOICE, "IntercomLine", &line(L_VOICE, Q_VOICE, vec![])),
+        topic(
+            T_MIXED,
+            "MixedGreeting",
+            &[
+                line(L_GATED_FOR_OTHER, Q_GATED, vec![is_id(OTHER)]),
+                line(L_GATED_PLAIN, Q_GATED, vec![]),
+                line(L_FOR_OTHER, Q_PLAIN, vec![is_id(OTHER)]),
+            ]
+            .concat(),
+        ),
     ]
     .concat();
     let placed = |id: u32, edid: &str, base: u32| record(b"ACHR", 0, id, &[sub(b"EDID", z(edid)), sub(b"NAME", u32b(base)), sub(b"DATA", vec![0; 24])]);
@@ -174,4 +188,17 @@ fn a_talking_activator_has_its_base_s_voice_type() {
     assert_eq!(g.select_line(intercom, Some(FormId::PLAYER_REF), FormId(T_VOICE)), Some(FormId(L_VOICE)));
     // The robot shares the voice type: the gate passes for it too.
     assert_eq!(g.select_line(FormId(ROBOT_REF), Some(FormId::PLAYER_REF), FormId(T_VOICE)), Some(FormId(L_VOICE)));
+}
+
+/// A quest's conditions are asked once while a topic's lines are tried: a later line of the
+/// same quest goes by the kept answer, passed or failed, and the next speaker asks anew.
+#[test]
+fn a_quests_kept_answer_holds_for_its_later_lines_and_one_speaker_only() {
+    let f = fixture();
+    let mut g = game(&f);
+    let (robot, other, player) = (FormId(ROBOT_REF), FormId(OTHER_REF), Some(FormId::PLAYER_REF));
+    for _ in 0..2 {
+        assert_eq!(g.select_line(robot, player, FormId(T_MIXED)), Some(FormId(L_GATED_PLAIN)));
+        assert_eq!(g.select_line(other, player, FormId(T_MIXED)), Some(FormId(L_FOR_OTHER)));
+    }
 }

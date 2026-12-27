@@ -4,10 +4,17 @@ description = "NVForever's launcher: the project's news, Play/Continue and the s
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "nvforever-launcher"
 
 [[bin]]
 name = "nvforever-launcher"
 path = "src/main.rs"
+required-features = ["desktop"]
+
+# Nuclear Sunset fork: the old program names beside `Forever Sunset.exe` (src/update.rs `helpers`).
+[[bin]]
+name = "forever-sunset-helper"
+path = "src/bin/forever-sunset-helper.rs"
 required-features = ["desktop"]
 
 [features]
@@ -15,7 +22,7 @@ default = ["desktop"]
 desktop = [
     "dep:nvf-dlss-files", "dep:uuid", "dep:eframe", "dep:egui_extras", "dep:image",
     "dep:egui_commonmark", "dep:ureq", "dep:sha2", "dep:zip", "dep:tar", "dep:flate2",
-    "dep:rfd", "dep:windows-sys", "dep:winresource", "dep:trash", "dep:bytemuck",
+    "dep:rfd", "dep:windows-sys", "dep:winit", "dep:winresource", "dep:trash", "dep:bytemuck", "dep:windows",
 ]
 mobile = ["dep:zip", "dep:tar", "dep:flate2"]
 # Developer testing of the Code Mods page only: NVF_LAUNCHER_CODEMODS_DIR reads sources from a
@@ -23,7 +30,7 @@ mobile = ["dep:zip", "dep:tar", "dep:flate2"]
 dev-source = []
 
 # #4592: unsafe code only where the launcher calls Win32 (display.rs `monitors`, dlss.rs
-# `gpu_names`, gpu.rs `adapters`, protocol.rs `set_value`, each allowed there), and every unsafe block says why it is sound.
+# `gpu_names`, gpu.rs `adapters`, protocol.rs `set_value`, shortcuts.rs, each allowed there), and every unsafe block says why it is sound.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -82,12 +89,20 @@ trash = { version = "5.4", default-features = false, features = ["freedesktop", 
 # is typed there, as the game's own setup asks for it on Linux (`--data` or `[Game] Path`).
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"], optional = true }
+# The window's two icons (src/app/parts.rs `set_window_icon`, #7134): egui's own command sets only
+# the title bar's, not the taskbar's. The version eframe already brings. Apache-2.0.
+winit = { version = "0.30", default-features = false, optional = true }
 # The displays and their modes for the Resolution and Monitor lists (src/display.rs):
 # EnumDisplayDevicesW / EnumDisplaySettingsW; OpenProcess for the leftover temporary folders
-# (src/fomod.rs `process_alive`, #5395). The version winit already brings. MIT/Apache-2.0.
-# Win32_Devices_DeviceAndDriverInstallation: the display adapters for the GPU row (src/gpu.rs, #6636).
+# (src/fomod.rs `process_alive`, #5395); SetupAPI, hid.dll and ReadFile for a PS4 pad
+# (src/pad/ds4.rs). The version winit already brings. MIT/Apache-2.0.
+# Win32_Devices_DeviceAndDriverInstallation: the display adapters for the GPU row too (src/gpu.rs, #6636).
 # #8454: Win32_System_Registry and Win32_Security expose RegCreateKeyExW for per-user links.
-windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"], optional = true }
+# Win32_UI_WindowsAndMessaging: the screen goes to the game after Play (src/front.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_XboxController", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"], optional = true }
+# The Start menu and desktop shortcuts (src/shortcuts.rs): IShellLinkW is a COM interface, which
+# windows-sys has not. The version trash already brings. MIT/Apache-2.0.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"], optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1", optional = true }

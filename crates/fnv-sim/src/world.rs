@@ -141,6 +141,18 @@ pub struct ItemOverride {
     pub health: Option<i32>,
 }
 
+impl ItemOverride {
+    /// What of it a hit on worn armour reads: slots, DT, DR and full health.
+    fn armor_figures(&self) -> (Option<u32>, Option<f32>, Option<f32>, Option<i32>) {
+        (self.slots, self.armor_dt, self.armor_dr, self.health)
+    }
+}
+
+fn next_armor_override_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The offset across the ground, from the player's position, of place `slot` around a
 /// player facing `heading` (z rotation): ring `slot / PLAYER_DROP_RING`, in it straight
 /// ahead first, then alternately right and left of it a step further round, the last one
@@ -569,6 +581,23 @@ impl Snapshot {
         self.word_pos().map(|_| ())
     }
 
+    /// Leave the created references standing in `cell` out of this snapshot, kept as
+    /// deleted ones are ([`World::snapshot`]: FormID and base form only) [design: the test
+    /// room is rebuilt on every visit and nothing of it goes into a save]. Returns how many.
+    pub fn leave_out_created_in(&mut self, cell: FormId) -> usize {
+        let gone: Vec<FormId> = self.refs.range(FormId::FIRST_DYNAMIC..).filter(|(_, s)| s.cell == Some(cell)).map(|(&id, _)| id).collect();
+        for id in &gone {
+            if let Some(s) = self.refs.remove(id) {
+                self.deleted_created.insert(*id, s.base);
+            }
+            self.ref_levels.remove(id);
+            self.death_items.remove(id);
+            self.created_inventory_sources.remove(id);
+            self.default_open.remove(id);
+        }
+        gone.len()
+    }
+
     fn word_pos(&self) -> Result<u128, String> {
         self.rng_word_pos.parse().map_err(|_| format!("bad rng_word_pos {:?}", self.rng_word_pos))
     }
@@ -728,6 +757,8 @@ pub struct World<'a> {
     /// `SetArmorClass`, `SetIsPowerArmor`, `SetIsPlayable`, `SetArmorDT`,
     /// `SetArmorArmorRating`, `SetWeight`, `SetObjectHealth`). Not saved.
     item_overrides: BTreeMap<FormId, ItemOverride>,
+    /// [`World::armor_override_revision`].
+    armor_override_rev: u64,
     /// Game settings changed at run time (the console's `SetGameSetting`), by lower-case
     /// Editor ID; they replace the record's value for [`World::setting_value`] readers.
     /// Kept for the session, not saved ([`WorldSession`]).
@@ -869,6 +900,7 @@ impl<'a> World<'a> {
             created_inventory_sources: BTreeMap::new(),
             clone_items: BTreeMap::new(),
             item_overrides: BTreeMap::new(),
+            armor_override_rev: 0,
             setting_changes: BTreeMap::new(),
             settings_generation: 0,
             power_armor_training: false,
@@ -1625,12 +1657,29 @@ impl<'a> World<'a> {
 
     /// Replace `item`'s session-only [`ItemOverride`].
     pub fn set_item_override(&mut self, item: FormId, ov: ItemOverride) {
-        self.item_overrides.insert(item, ov);
+        self.mutate_item_override(item, |o| *o = ov);
     }
 
     /// Mutate `item`'s session-only [`ItemOverride`], creating a default entry if needed.
     pub fn mutate_item_override(&mut self, item: FormId, f: impl FnOnce(&mut ItemOverride)) {
-        f(self.item_overrides.entry(item).or_default());
+        let o = self.item_overrides.entry(item).or_default();
+        let before = o.armor_figures();
+        f(o);
+        if o.armor_figures() != before {
+            self.armor_override_rev = next_armor_override_revision();
+        }
+    }
+
+    /// Changes whenever an item override gives armour another slot mask, DT, DR or full
+    /// health (never the same in two worlds; 0 while none did), so a reader can poll it
+    /// every frame.
+    pub fn armor_override_revision(&self) -> u64 {
+        self.armor_override_rev
+    }
+
+    /// Every session-only [`ItemOverride`], by item (`TempCloneForm` copies by their own ID).
+    pub fn item_overrides(&self) -> impl Iterator<Item = (FormId, &ItemOverride)> {
+        self.item_overrides.iter().map(|(id, o)| (*id, o))
     }
 
     /// Effective biped slot mask (`BMDT/biped_flags`) for `item`, honoring session overrides.
@@ -2173,6 +2222,7 @@ impl<'a> World<'a> {
                 _ => Err(SimError::NotCarried { actor, item }),
             };
         }
+        let was_on = self.refs.get(&actor).and_then(|s| s.inventory.as_ref()).is_some_and(|i| i.is_equipped(item));
         let clashing: Vec<FormId> = self
             .refs
             .get(&actor)
@@ -2188,6 +2238,12 @@ impl<'a> World<'a> {
         }
         let equipped = inv.set_equipped_at(item, at);
         debug_assert!(equipped, "can_equip_at said a unit was free");
+        // A lock-on left behind by a unit no longer worn (dropped while locked) does not
+        // come back with the next one put on; a script that wants it sets it after
+        // equipping [hypothesis: the original's lock goes with the worn unit].
+        if !was_on && self.equip_lock(actor, item) == Some(EquipLock::NoUnequip) {
+            self.lock_equip(actor, item, None)?;
+        }
         Ok(Equip { consumed: false, unequipped })
     }
 
@@ -2374,14 +2430,19 @@ impl<'a> World<'a> {
         if !fits {
             return Err(SimError::SettingKind(edid.into()));
         }
+        // A mod's per-frame script sets the value a setting already has (the shoulder camera's):
+        // nothing changed, so no reader is sent back to its settings.
+        let same = self.setting_changes.get(&k).unwrap_or(old) == &value;
         self.setting_changes.insert(k, value);
-        self.settings_generation = next_settings_generation();
+        if !same {
+            self.settings_generation = next_settings_generation();
+        }
         Ok(())
     }
 
     /// A number that changes whenever a game setting does at run time
-    /// ([`World::change_setting`], [`World::put_session`]): a cache of values read from
-    /// the settings stays good while it reads the same. 0 while no setting was changed
+    /// ([`World::change_setting`] to another value, [`World::put_session`]): a cache of values
+    /// read from the settings stays good while it reads the same. 0 while no setting was changed
     /// (the load order's values); any other value is never handed out twice in the run,
     /// so a cache kept across a load does not mistake one world's changes for another's
     /// [design, #7365].
@@ -3515,6 +3576,9 @@ impl<'a> World<'a> {
                 Outcome::Disarmed { item: *item, placed: Some(placed) }
             }
             BaseData::Projectile { item: None, .. } => Outcome::NoDefault { sig: "PROJ".into() },
+            // A named moveable static has no default action, as when it was no base form
+            // (docs/spec-notes/reticle.md §9).
+            BaseData::Static => Outcome::NoDefault { sig: "MSTT".into() },
         };
         Ok(done(outcome, unlocked_with))
     }

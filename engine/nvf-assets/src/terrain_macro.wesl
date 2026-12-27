@@ -148,3 +148,49 @@ fn terrain_macro_apply(
 
     return TerrainMacroResult(albedo, n, roughness);
 }
+
+// How much of a grain octave of `wavelength` units is drawn where a pixel covers `footprint`
+// units of ground: all of it up to four pixels a wave, none at two, where it would alias.
+fn tm_grain_weight(footprint: f32, wavelength: f32) -> f32 {
+    return 1.0 - smoothstep(0.25, 0.5, footprint / wavelength);
+}
+
+// Sand grain near the camera (the Ground detail row, NVF_GROUND_DETAIL) [design]: fine noise in
+// the ground's colour and normal, which the macro variation above leaves to the ground textures
+// up to 900 units away. Laid out flat, so it leaves steep faces, where it would smear, to the
+// cliff bands. `roughness` passes through.
+fn terrain_grain_apply(
+    world_pos: vec3<f32>,
+    cam_pos: vec3<f32>,
+    base_albedo: vec3<f32>,
+    base_normal: vec3<f32>,
+    base_roughness: f32,
+) -> TerrainMacroResult {
+    var result = TerrainMacroResult(base_albedo, base_normal, base_roughness);
+    let to_cam = cam_pos - world_pos;
+    let cam_dist = max(length(to_cam), 1e-3);
+    let facing = max(abs(dot(base_normal, to_cam)) / cam_dist, 0.12);
+    // A pixel's angle, a little over that of 1080 lines at a 60 degree view, over the slant.
+    let footprint = cam_dist * 0.0011 / facing;
+    let flat_w = smoothstep(0.55, 0.80, base_normal.y);
+    let w = vec3<f32>(tm_grain_weight(footprint, 2.6), tm_grain_weight(footprint, 7.5), tm_grain_weight(footprint, 23.0)) * flat_w;
+    if w.z <= 0.0 {
+        return result;
+    }
+    let d3 = tm_noise2d_deriv(world_pos.xz * (1.0 / 23.0) + vec2<f32>(3.7, 11.9));
+    var value = (d3.x - 0.5) * 0.09 * w.z;
+    var slope = d3.yz * 0.060 * w.z;
+    if w.y > 0.0 {
+        let d2 = tm_noise2d_deriv(world_pos.xz * (1.0 / 7.5) + vec2<f32>(-8.3, 5.1));
+        value += (d2.x - 0.5) * 0.11 * w.y;
+        slope += d2.yz * 0.080 * w.y;
+    }
+    if w.x > 0.0 {
+        let d1 = tm_noise2d_deriv(world_pos.xz * (1.0 / 2.6));
+        value += (d1.x - 0.5) * 0.12 * w.x;
+        slope += d1.yz * 0.070 * w.x;
+    }
+    result.albedo = max(base_albedo * (1.0 + value), vec3<f32>(0.0));
+    result.normal = tm_perturb_normal(base_normal, vec3<f32>(slope.x, 0.0, slope.y), 1.0);
+    return result;
+}

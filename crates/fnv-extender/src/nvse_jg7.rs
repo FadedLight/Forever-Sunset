@@ -13,6 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // Its state is defined in `fnv_game::ext_state` (#9648).
 pub use fnv_game::ext_state::nvse_jg7::{CinematicText, Jg7State, ObjectiveText, Request};
 
+/// Game seconds a ToggleDisableSaves 1 holds saving back before it no longer counts
+/// ([`NvseJg7Game::saves_disabled`]) [design: Light, 2026-12-04; a scene that disables
+/// saving is over well within five minutes, a disable left on by a stopped script is not].
+pub const SAVE_DISABLE_LIMIT: f64 = 300.0;
+
 /// ToggleCombatMusic 0: off "until the game is restarted" [documented: ToggleCombatMusic],
 /// so for the process, not cleared by loading a save.
 static COMBAT_MUSIC_OFF: AtomicBool = AtomicBool::new(false);
@@ -43,6 +48,7 @@ pub trait NvseJg7Game {
     fn barter_hide_flag(&self, item: FormId, vendor: Option<FormId>) -> i64;
     fn barter_hidden_for(&self, vendor: FormId) -> std::collections::BTreeMap<FormId, i64>;
     fn saves_disabled(&self) -> bool;
+    fn stale_save_disables(&self) -> Vec<String>;
     fn ui_update_sound(&self, kind: i64) -> Option<FormId>;
     fn top_ui_quest(&self) -> Option<FormId>;
     fn custom_map_marker_icon(&self, r: FormId) -> Option<&str>;
@@ -83,9 +89,18 @@ impl NvseJg7Game for Game<'_> {
         out
     }
 
-    /// Whether a script has disabled saving (ToggleDisableSaves) [documented].
+    /// Whether a script has disabled saving (ToggleDisableSaves) [documented], counting
+    /// only a disable younger than [`SAVE_DISABLE_LIMIT`]: one left on longer (its script
+    /// stopped, or enabled saving again from another plugin's form) no longer holds
+    /// saving back [design: Light, 2026-12-04, "a script active" blocked saving].
     fn saves_disabled(&self) -> bool {
-        !self.other.jg7.saves_disabled_by.is_empty()
+        self.other.jg7.saves_disabled_by.values().any(|since| self.time - since < SAVE_DISABLE_LIMIT)
+    }
+
+    /// The plugins (lower-case names) whose disable of saving has outlived
+    /// [`SAVE_DISABLE_LIMIT`], for the log.
+    fn stale_save_disables(&self) -> Vec<String> {
+        self.other.jg7.saves_disabled_by.iter().filter(|(_, since)| self.time - **since >= SAVE_DISABLE_LIMIT).map(|(p, _)| p.clone()).collect()
     }
 
     /// The `SOUN` FormID set by `SetUIUpdateSound` for notification `kind` (`1` quest
@@ -229,7 +244,7 @@ pub(crate) fn mod_owner<'a>(g: &'a Game<'a>) -> &'a str {
 }
 
 /// The JohnnyGuitar batch-7 functions; `None` for any other name.
-pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
+pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormId>, args: &[XVal]) -> Option<Result<XVal, String>> {
     let zero = XVal::Num(0.0);
 
     let v = match name {
@@ -294,7 +309,14 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         "toggledisablesaves" => {
             let owner = mod_owner(g).to_string();
             if num(args, 0, 0.0) != 0.0 {
-                g.other.jg7.saves_disabled_by.insert(owner);
+                let now = g.time;
+                if !g.other.jg7.saves_disabled_by.contains_key(&owner) {
+                    tracing::info!("saves: disabled by a script of plugin {owner:?} (quest {:?}, reference {:?})", ctx.quest, ctx.self_ref);
+                }
+                // Each call renews it: a script that keeps saving off every frame (NS's
+                // Save Restrictions) holds it; one that turned it off once and stopped
+                // goes stale ([`SAVE_DISABLE_LIMIT`]).
+                g.other.jg7.saves_disabled_by.insert(owner, now);
             } else {
                 g.other.jg7.saves_disabled_by.remove(&owner);
             }

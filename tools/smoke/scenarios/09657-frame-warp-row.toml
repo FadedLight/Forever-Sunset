@@ -1,0 +1,16 @@
+[[scenario]]
+name = "frame-warp-row"
+source = "the Frame warp row (Graphics), flipped in the page as a player does, draws the pass after the page closes"
+note = "Off by default. How it feels and looks is for the eye; this checks that the row turns the pass on and that it draws"
+areas = ["settings", "graphics"]
+paths = ["engine/nvforever/src/frame_warp.rs", "engine/nvforever/src/frame_warp.wesl", "engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:20", NVF_PLAY_TEST_SETTINGS = "11:tab:Graphics,13:select:frame-warp", NVF_PLAY_TEST_PAUSE_MENU = "15:pick" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 26
+expect = [
+  { text = "settings: frame-warp on", label = "the row flips in the page" },
+  { text = "frame warp: on, the picture follows the newest look direction", label = "the pass draws" },
+]
+forbid = [
+  { re = 'NVF_PLAY_TEST_(SETTINGS|PAUSE_MENU): ("|no switch|\S+ is a (list|slider):)', label = "every aid step is understood" },
+]

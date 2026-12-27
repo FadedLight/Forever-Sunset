@@ -4,8 +4,13 @@
 //! Shared identically by multi-layer loaded terrain (`nvforever/src/terrain.wesl`),
 //! single-layer loaded terrain (`NifSurfaceKey::terrain_layer`), and generated or game-shipped
 //! distant LOD terrain chunks (`NifSurface::lod_terrain` set in `nvforever/src/lod.rs`), gated
-//! strictly to Physical lighting (`NVF_PHYSICAL_PBR`) so display-value lighting and non-terrain
-//! meshes remain untouched.
+//! to Physical lighting (`NVF_PHYSICAL_PBR`) or the Ground detail row ([`GROUND_DETAIL_DEF`]), so
+//! display-value lighting without the row and non-terrain meshes remain untouched.
+//!
+//! The Ground detail row adds the sand grain (`terrain_grain_apply`): three octaves of noise of
+//! 2.6, 7.5 and 23 units (about 4, 11 and 33 cm) in the ground's colour and normal near the
+//! camera, where the macro variation gives none. Each octave leaves before it is finer than the
+//! pixels can carry, so it does not shimmer [design].
 
 use bevy::asset::uuid_handle;
 use bevy::prelude::*;
@@ -17,6 +22,10 @@ pub const MACRO_SHADER: Handle<Shader> = uuid_handle!("8c3f7e21-4d90-4a12-9b6e-6
 /// Shader def added to `NifMaterial` main-pass fragment pipelines for loaded single-layer and
 /// distant LOD terrain chunks under Physical lighting.
 pub const TERRAIN_MACRO_DEF: &str = "NVF_TERRAIN_MACRO";
+
+/// Shader def of the Ground detail row (`crate::authored::ground_detail`): the macro variation
+/// under display lighting too, and the sand grain near the camera.
+pub const GROUND_DETAIL_DEF: &str = "NVF_GROUND_DETAIL";
 
 /// Plain-WGSL module source for validation tests.
 pub const MACRO_SOURCE: &str = include_str!("terrain_macro.wesl");
@@ -179,6 +188,7 @@ mod tests {
     #[test]
     fn shader_module_validates_with_naga() {
         assert!(MACRO_SOURCE.contains("fn terrain_macro_apply("));
+        assert!(MACRO_SOURCE.contains("fn terrain_grain_apply("));
         assert!(MACRO_SOURCE.contains("struct TerrainMacroResult"));
         let module = naga::front::wgsl::parse_str(MACRO_SOURCE).expect("terrain_macro.wesl parses as WGSL");
         let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty());

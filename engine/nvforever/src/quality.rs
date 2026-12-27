@@ -252,7 +252,7 @@ const fn effect(enhanced: [Cap; 5]) -> Entry {
 ///
 /// A row whose cost was measured cites it beside its line; the others say "unmeasured". The
 /// costs are each row against a fresh install's value, the rest of the picture unchanged.
-pub const TABLE: [(&str, Entry); 55] = [
+pub const TABLE: [(&str, Entry); 62] = [
     // Shadows.
     ("sun-shadows", Entry::Files),
     ("shadow-filter", Entry::Files),
@@ -262,6 +262,8 @@ pub const TABLE: [(&str, Entry); 55] = [
     ("shadow-distance", Entry::Files),
     // On in Enhanced, unmeasured: kept.
     ("fine-shadows", effect(FREE)),
+    // Off in both looks, unmeasured: kept.
+    ("soft-sun-shadows", effect(FREE)),
     // Off in both looks; with terrain shadows +1.8 ms (GTX 1050) [observed].
     // Slice 2, each: Off at Low, Medium and Steam Deck.
     ("cloud-shadows", effect(FREE)),
@@ -269,7 +271,7 @@ pub const TABLE: [(&str, Entry); 55] = [
     // Off in both looks; Quality +1.7 ms (GTX 1050) [observed].
     // Slice 2: Off at Low, Medium and Steam Deck.
     ("light-shadows", effect(FREE)),
-    // Lighting and Effects.
+    // Shadows, light and sky.
     // Quality in Enhanced; Quality +5.1 ms and Performance +4.0 ms (GTX 1050), Performance
     // +2.4 ms GPU (780M) [observed].
     // Slice 2: Performance at most at Low and Steam Deck in Enhanced.
@@ -293,6 +295,9 @@ pub const TABLE: [(&str, Entry); 55] = [
     ("volumetric-light", effect(FREE)),
     // A strength of Volumetric light (greyed while it is off): its cost is that row's.
     ("volumetric-light-strength", Entry::AtMost(FREE)),
+    // Off in both looks, unmeasured (#4698).
+    // Slice 2: Off at Low, Medium and Steam Deck.
+    ("interior-beams", effect(FREE)),
     // Slice 2: Off at Low, Medium and Steam Deck.
     ("aerial-perspective", effect(FREE)),
     // Off in both looks, unmeasured.
@@ -313,6 +318,8 @@ pub const TABLE: [(&str, Entry); 55] = [
     ("rt-bounce-light", effect(FREE)),
     ("rt-bounce-light-outdoors", effect(FREE)),
     ("rt-lamp-shadows", effect(FREE)),
+    ("rt-character-shadows", effect(FREE)),
+    ("rt-clusters", effect(FREE)),
     // On in Enhanced, unmeasured: kept.
     ("bloom", effect(FREE)),
     ("glow", Entry::Files),
@@ -323,7 +330,7 @@ pub const TABLE: [(&str, Entry); 55] = [
     ("water-reflections", effect(FREE)),
     ("water-mirror", Entry::Files),
     ("water-effects", effect(FREE)),
-    // Detail and Distance.
+    // Ground, distance and textures.
     // On in both looks (the original's picture): Off saved 2.0 ms GPU (780M) [observed], but
     // the world then ends at the loaded cells; no tier turns it off.
     ("distant-lod", Entry::AtMost(FREE)),
@@ -356,6 +363,10 @@ pub const TABLE: [(&str, Entry); 55] = [
     // Slice 2, each: Off at Low, Medium and Steam Deck.
     ("terrain-height-blend", effect(FREE)),
     ("terrain-anti-tiling", effect(FREE)),
+    // Off in both looks, unmeasured: kept.
+    ("ground-detail", effect(FREE)),
+    ("metal-rust", effect(FREE)),
+    ("rim-light", effect(FREE)),
     ("terrain-parallax", effect(FREE)),
     // Strengths of Terrain parallax (no cost while it is off): unmeasured, kept.
     ("terrain-parallax-depth", Entry::AtMost(FREE)),
@@ -398,13 +409,26 @@ thread_local! {
 
 /// The Graphics rows no tier sets, each with its reason [design: #6473]. The Quality row
 /// itself is not a row it sets.
-pub const LEFT_OUT: [(&str, &str); 6] = [
+pub const LEFT_OUT: [(&str, &str); 19] = [
+    ("renderer", "read once at the start: which graphics interface draws, not a cost"),
+    ("hdr-output", "the screen's own"),
+    ("upscaler", "the player's own choice (#1966's question)"),
+    ("upscaler-quality", "the player's own choice, with the Upscaler"),
+    ("dlss-model", "a look of DLSS"),
+    ("fsr-library", "which FSR files are used"),
+    ("frame-generation", "the player's own choice: smoother to see, more input lag"),
+    ("frame-generation-frames", "the player's own choice, with Frame generation"),
+    ("latency-reduction", "input lag, not a cost of the picture"),
+    ("frame-warp", "input lag against sharpness: the player's own choice"),
     ("rt-bounce-look", "a look of the bounce light, not a cost"),
     ("tonemap-preset", "a look (tonemapping and grading), not a cost"),
     ("grade", "a look (the image space's grade, Off for comparisons), not a cost"),
     ("authored-materials", "content: whether a material pack's maps are used"),
     ("texture-streaming", "read once at the start, on by default: it moves video memory to what is on screen, not a cost"),
     ("no-interior-sun-shadows", "a look (no sun shadows in interiors with their own lighting, #5246), not a cost"),
+    ("bloom-strength", "Nuclear Sunset fork: a look (how strong Bloom is), not a cost"),
+    ("texture-size-limit", "Nuclear Sunset fork: the player's own cap for a card short of memory"),
+    ("gpu-memory", "Nuclear Sunset fork: how much video memory the game may use, which follows the card"),
 ];
 
 /// Row `key`'s place now and the place of choice `name` in the row's order (a list's

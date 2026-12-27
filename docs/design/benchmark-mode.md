@@ -260,6 +260,56 @@ stood at the end, the NCR side 25 every time, and no resident joined. So the fig
 one-sided over the measured window; whether that changes the load it makes is not
 measured [hypothesis].
 
+## The war
+
+[design] `nvforever --benchmark war --benchmark-watch` is the benchmark to watch
+(`engine/nvforever/src/benchmark/war.toml`): Hoover Dam at half past nine in the evening, 16
+NCR and 16 Legion fighters on both halves of the dam's road, over a hundred explosions on the
+road and over the lake, two of them a mini nuke's, and thirteen coloured lamps, nine of them
+moving, on a 60 s flight from the water over the road and back. The lake below reflects it.
+It is a selection of its own, never part of `default` or `all`, and runs with the installed
+load order, so its report compares only with runs of the same plugins.
+
+[observed: `fnvtool nav near` over FalloutNV.esm] The dam's road is a built floor at about
+z 4,350, 1,700 units above the lake (z 2,600) and far above the landscape, which is why its
+sides name a `z`. Its two halves are not joined on foot outdoors, so each half has its own
+two sides, and `army` keeps the NCR of one half from being set on that of the other.
+
+[design] The fighters, explosions and lamps exist only in the benchmark's process: nothing
+is written into the load order, the settings or a save (as for every battle scene). The
+explosions' places are worked out from the scene file alone and their seconds are the
+path's, so every run sets off the same ones; each kind goes off once in front of the camera
+during warm-up, so its pipelines are built before measuring. The fight itself varies as
+every battle scene's does. `--benchmark-watch` plays sound effects and voices and lets
+Escape end the run; without it the same scene is measured in silence.
+
+[observed 2026-12-27, a stack sampling of the show on an i7-9700KF, RTX 2080 SUPER, 1080p,
+128 fighters] Half of the main thread's time was physics catching up, up to 15 steps a frame,
+at 8 frames a second. So the show names `full_speed_from`: a frame slower than that rate moves
+the game's clock on by no more than that rate's frame, and the fight goes into slow motion
+instead. The camera, the explosions and the lamps keep to the path's clock. A battle that
+measures leaves it out and keeps the game's own limit.
+
+[observed 2026-12-27, hidden runs on a Ryzen 7 5800XT, RTX 4060 Ti, 1080p, the installed mods]
+The frame rate follows the number of fighters, about 0.65 ms of the main thread each: 128 ran
+at 10.7 frames a second, 64 at 20.2, 40 at 28.3. So the show has 32 [design: 30 frames a second
+at full speed], and `--benchmark war-128` (the launcher's "All 128 fighters") is the same show
+with 32 a side, in slow motion on most PCs.
+
+`--benchmark-ray-tracing`, for battle scenes, turns every ray-traced lighting row on and
+Physical lighting, which excludes them, off, over the settings and without writing them; with
+stored settings the report lists it among the rows.
+
+## Out of sight
+
+[design] `--unseen`, with `--benchmark` or `--benchmark-sweep`, is for tests nobody watches.
+The process never shows its window (Bevy keeps drawing while every window is invisible),
+never asks for the focus or a taskbar button, opens no message box, adds neither controller
+reader, hands the sound device silence and does not keep the display awake. The play mode
+of a battle scene asks for the mouse; the process never holds, moves or hides it
+(`bevy_winit::leave_mouse_alone`, a patch of the vendored crate). The scenes, the measuring
+and the screenshots are the same.
+
 ## Overlay
 
 [design: #5086] Every scene process (world routes, TTW, torture, custom routes; fresh or
@@ -516,8 +566,8 @@ there still is read: with `NVFOREVER_HOME` set the CPU placement row
 ([Stored settings](#stored-settings)), and without `--data` the game folder.
 
 [design] What is swept: every row of the Graphics tab, and of the Display tab only the
-Upscaling and Anti-Aliasing heading (`nvf_settings_layout::SECTIONS`; the upscaler and
-anti-aliasing rows register in the Graphics group, but the page shows them there), in the
+Anti-Aliasing and Picture heading (`nvf_settings_layout::SECTIONS`; its
+rows register in the Graphics group, but the page shows them there), in the
 page's order. A row added to the Graphics tab is swept by default, with no change to the
 sweep and no test failing; it is left out only by adding it to a table below. Each row's own
 values:
@@ -595,7 +645,8 @@ baseline's, is listed as `the upscaler asked for does not draw: ...` and not ran
 | A row the layout names that no module registers in the run | Said so |
 | Display: Screen | The window is the benchmark's own (`--size`) |
 | Display: Frame Rate | A benchmark paces its own frames, uncapped, and runs none of the play mode's physics |
-| Display: Frame Generation and Latency | No generated frames; latency reduction changes when input shows, which a sweep does not measure |
+| Display: Colour Grading | They recolour the finished picture in the post pass the look rows already sweep |
+| Graphics: frame generation and latency rows | No generated frames; latency reduction changes when input shows, which a sweep does not measure |
 | Display: Interface, Colours | What a benchmark does not draw |
 | Display: Performance Overlay | Its rows are not registered in a benchmark: the overlay stays as `--benchmark-overlay` sets it (drawn by default) in every measurement |
 
@@ -982,7 +1033,11 @@ schema 1 file, `.toml` or `.json`, the same format as the stock scenes
 | `base` | The side's fighters: an NPC or creature by Editor ID, or its load-order FormID `0x…` | A fixed NPC or creature, not a leveled list nor one whose template takes its fighters from a leveled list |
 | `count` | Fighters on the side | 1–64 |
 | `x`, `y` (side) | Where the middle of the side's front row stands, game units; the rows face the other sides | Inside the worldspace's mapped cells, on loaded ground (near the player) |
+| `z` (side) | The height the side stands at, for a floor above the ground (a bridge, a dam's road): each fighter stands on what is solid within 160 units above or below | Optional (default: on the ground) |
+| `army` (side) | Sides of the same number fight together against the others, and each faces the nearest enemy side | Optional whole number: every side names one or none does; two different ones at least |
 | `battle.player` | Where the player stands, `{ x, y }`, out of the picture | Optional (default: 1,500 units behind the first key); keep it near the fight, since cells load around the player |
+| `battle.blasts` | Explosions, each `{ explosion, x, y, z, at }`: an explosion by Editor ID or FormID, its place, and its second of the measured path; `every` (seconds), `times` and `spread` (game units) repeat it at places of their own around the point | Optional; at most 32 entries and 512 explosions |
+| `battle.lamps` | Point lights of the scene's own, each `{ x, y, z, color, radius, brightness }` (`color` three numbers 0–255); with `orbit` (game units) and `period` (seconds, negative the other way) it circles its place | Optional; at most 32 |
 
 The camera eases in and out of every key and turns the short way round; it has no
 collision, so keep the path clear of terrain, walls and furniture yourself, and check it

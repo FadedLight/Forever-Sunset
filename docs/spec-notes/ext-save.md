@@ -72,7 +72,14 @@ What decides whether an unused string or array still sits in the save ("savebloa
   [hypothesis: the page does not define it].
 
 For NVForever this is mostly a size question: saved strings and arrays that nothing
-refers to should not be written, which the xNVSE 6 rules already give.
+refers to should not be written, which the xNVSE 6 rules already give. Two things got
+past them: the arrays held by variables that are not saved (a Script Runner file's, a
+lambda's), and the lambdas of units made at run time, which no load can find again. Every
+start added its own set to the save [observed: a save played over 14 starts, 2,095 arrays
+of which 948 were named by anything saved, and 9,708 lambdas; 17.8 of its 19.8 MB]. A load
+now leaves out the arrays nothing in the save names (`GameSnapshot::drop_unheld_arrays`),
+and a save and a load leave out those lambdas but the newest, whose handle marks how far
+the handles were given out (`lambda_kept`) [design].
 
 ## 4. Not saved
 

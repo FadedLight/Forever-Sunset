@@ -910,6 +910,35 @@ fn small_corpses_pass_through_each_other_big_ones_pile_up() {
     assert!(big_low > 0.0, "lowest bone at z {big_low}");
 }
 
+/// The worker threads (`fnv_phys::workers`) change how long a step takes, never what it
+/// does: a heap of falling figures lies the same, bit for bit, on one, two, four and seven
+/// threads. Prints the step's time for each (`--nocapture`, a release build).
+#[test]
+fn a_heap_of_corpses_falls_the_same_on_any_number_of_threads() {
+    let rag = figure();
+    let run = |threads: usize| {
+        let mut w = ground();
+        w.set_step_threads(threads);
+        for i in 0..30u32 {
+            let (s, c) = (i as f32 * 0.7).sin_cos();
+            let place = Iso { translation: [(i % 6) as f32 * 35.0, (i / 6) as f32 * 35.0, 6.0 + (i % 4) as f32 * 50.0], rotation: [c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0] };
+            let poses: Vec<Iso> = rag.bodies.iter().map(|b| place.compose(&b.rest())).collect();
+            w.add_ragdoll(&start(0x100 + i, &rag, &poses));
+        }
+        let t = std::time::Instant::now();
+        for _ in 0..180 {
+            w.step();
+        }
+        eprintln!("30 figures on {threads} threads: {:.3} ms per step", t.elapsed().as_secs_f64() * 1000.0 / 180.0);
+        let bits = |n: Iso| n.translation.iter().chain(&n.rotation).map(|v| v.to_bits()).collect::<Vec<u32>>();
+        (0..30).flat_map(|i| nodes(&w, 0x100 + i)).flat_map(bits).collect::<Vec<u32>>()
+    };
+    let one = run(1);
+    for threads in [2, 4, 7] {
+        assert!(run(threads) == one, "{threads} threads lay the heap elsewhere");
+    }
+}
+
 /// A falling corpse's bones are drawn between the last two steps (`fnv_phys::drawn`):
 /// `alpha` 0 the bones before the last step, 1 after it, exactly; a ragdoll held at rest is
 /// drawn where it lies.

@@ -373,6 +373,9 @@ fn a_unique_goes_only_to_a_guest_that_claimed_a_stage_of_its_quest() {
 fn the_undo_keeps_a_claimers_uniques_and_takes_the_rest() {
     let f = fixture();
     let mut g = game(&f);
+    // A game with no host's story (every solo save asks) does not build the uniques.
+    assert!(g.coop_story_to_undo().is_empty());
+    assert!(g.coop_uniques_cache.get().is_none());
     // The host's story gave the guest the gun, the shared item and the quest's perk.
     let none = Extra::default();
     g.world.add_item(FormId::PLAYER_REF, FormId(GUN), 1).unwrap();

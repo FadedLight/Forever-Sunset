@@ -10,6 +10,10 @@ use std::path::{Component, Path};
 pub const API_VERSION: &str = "0.1";
 /// Every manifest `api` spelling this host accepts, oldest first.
 pub const API_VERSIONS: &[&str] = &["0.1", "0.2", "0.3", "0.3.1", "0.4"];
+/// Spellings mods in the wild use for a version this host has: no 0.4.1 was ever made, and what
+/// goes by it calls 0.4 alone (mojave-alife-warfare 0.5.2, read 2026-12-26). Such a mod is given
+/// 0.4 and told so; a call 0.4 does not have fails as it would in any 0.4 mod.
+pub const API_ALIASES: &[(&str, &str)] = &[("0.4.1", "0.4")];
 pub const MAX_SCRIPT_FILES: usize = 32;
 pub const MAX_SCRIPT_BYTES: usize = 128 * 1024;
 pub const MAX_TOTAL_SCRIPT_BYTES: usize = 512 * 1024;
@@ -77,6 +81,8 @@ impl ApiVersion {
             "0.3" => Ok(Self::V03),
             "0.3.1" => Ok(Self::V031),
             "0.4" => Ok(Self::V04),
+            // [`API_ALIASES`]
+            "0.4.1" => Ok(Self::V04),
             _ => bail!("unsupported code-mod API {api}"),
         }
     }

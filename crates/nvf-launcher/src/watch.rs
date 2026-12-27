@@ -9,7 +9,8 @@
 //!   game never blocks on a full pipe and a line without an end cannot grow without bound.
 //!   It looks for the engine's own words for a lost device ([`DEVICE_LOST_MARKERS`]) and
 //!   for a crash inside an overlay another program put into the game ([`OVERLAY_MARKER`]).
-//! - **the waiter** waits for the process to end (`Child::wait`), then gives the reader up
+//! - **the waiter** waits for the process to end (`Child::wait`), on Windows also for the new
+//!   process a loaded save goes on in (`crate::front`), then gives the reader up
 //!   to the drain grace to reach the pipe's end: a program the game started may hold the
 //!   pipe open after the game has gone, and the game's end is told without waiting for it.
 //!   A crash report the game wrote since the start that names a lost device counts too
@@ -141,6 +142,8 @@ impl Watch {
     /// An error when a thread could not be started (the game goes on, unwatched).
     pub fn start(mut child: Child, logs: Option<PathBuf>, grace: Duration, on_end: impl FnOnce() + Send + 'static) -> std::io::Result<Watch> {
         let started = SystemTime::now();
+        #[cfg(all(windows, feature = "desktop"))]
+        let program = crate::front::program_of(child.id());
         let lost = Arc::new(AtomicBool::new(false));
         let overlay = Arc::new(Mutex::new(None));
         let memory = Arc::new(AtomicBool::new(false));
@@ -157,7 +160,20 @@ impl Watch {
         }
         let (tx, rx) = channel();
         std::thread::Builder::new().name("nvf-launcher-game-watch".into()).spawn(move || {
-            let status = child.wait().map_err(|e| e.to_string());
+            #[cfg_attr(not(all(windows, feature = "desktop")), allow(unused_mut))]
+            let mut status = child.wait().map_err(|e| e.to_string());
+            // A loaded save goes on in a new process, the old one's child: that is the game
+            // still running, not its end. The launcher took it for the end and a second game
+            // could be started beside it [observed: 2026-12-26].
+            #[cfg(all(windows, feature = "desktop"))]
+            {
+                // The one before is kept until the next is found, so its id is not reused.
+                let mut last = None;
+                while let Some(next) = crate::front::Running::after(last.as_ref().map_or(child.id(), crate::front::Running::id), &program) {
+                    status = next.wait().map_err(|e| e.to_string());
+                    last = Some(next);
+                }
+            }
             // Ok: the reader reached the end; Disconnected: there was no pipe, or the reader
             // stopped; Timeout: something else still holds the pipe.
             let output_ended = !matches!(done_rx.recv_timeout(grace), Err(RecvTimeoutError::Timeout));

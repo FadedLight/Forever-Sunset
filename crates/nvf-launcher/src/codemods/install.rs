@@ -55,6 +55,9 @@ pub(super) fn sources(home: &EngineHome) -> Result<Vec<Repo>, String> {
                 repos.push(repo);
             }
         }
+    } else {
+        // Once the list is changed the file holds it whole, so a removed preset stays away.
+        repos.extend(PRESET.iter().map(|r| Repo((*r).to_string())));
     }
     Ok(repos)
 }
@@ -489,6 +492,15 @@ pub(super) fn active_plugins(
     game: Option<&GameInstall>,
 ) -> Result<BTreeSet<String>, String> {
     let lowercase = |name: String| name.to_ascii_lowercase();
+    // Nuclear Sunset fork: Play goes through the saved Mod Organizer 2 profile, so the
+    // plugins on in it are the active ones, not this launcher's own list.
+    let ini = ini_text(home).map_err(string)?;
+    if let Some((_, check)) = crate::launch::mo2_from_ini(&ini) {
+        let profile = fnv_install::mo2::Layout::open(&check.instance, Some(&check.profile))
+            .and_then(|layout| layout.profile_plugins())
+            .map_err(string)?;
+        return Ok(profile.into_iter().map(lowercase).collect());
+    }
     let mo2 = game
         .map(fnv_install::mo2::sync)
         .transpose()
@@ -876,7 +888,7 @@ fn package(id: &str, present: Result<Present, String>, origin: Origin) -> Packag
     if !valid_id(&present.id) || present.id != id {
         return broken("The manifest's ID does not match its folder.".into());
     }
-    if !APIS.contains(&present.api.as_str()) {
+    if !knows_api(APIS, &present.api) {
         return broken(format!("Needs code-mod API {}, which this build lacks.", present.api));
     }
     if version::Version::parse(&present.version).is_none() {

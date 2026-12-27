@@ -283,6 +283,9 @@ fn start(pending: Pending, inputs: &Inputs<'_, '_>) -> Result<Session, String> {
         display_sync: settings.pace.map(|p| match p.sync {
             frame_pace::DisplaySync::Off => DisplaySync::Off,
             frame_pace::DisplaySync::Vsync => DisplaySync::Vsync,
+            frame_pace::DisplaySync::Strict => DisplaySync::Strict,
+            frame_pace::DisplaySync::Timed => DisplaySync::Timed,
+            frame_pace::DisplaySync::Newest => DisplaySync::Newest,
             frame_pace::DisplaySync::Variable => DisplaySync::Variable,
         }),
         cap_fps: settings.cap,

@@ -32,7 +32,7 @@
 //!   On a controller, Toggle POV held with the right stick pushed forward or back zooms it
 //!   instead, on to first person at the near end, and letting go switches nothing
 //!   ([`stick_zoom`]; docs/design/controller.md, #8014).
-//! - Detached camera (the settings page's Gameplay › Camera switch, off by default): 360-degree
+//! - Detached camera (the settings page's Camera › Third Person switch, off by default): 360-degree
 //!   movement in third person. The mouse turns the camera around the player, not the player,
 //!   and the player turns to run the way they are pushed, seen from the camera, playing the
 //!   forward clips ([`detach_camera`]) [design: the owner 2026-10-27, "360 movement in third
@@ -208,6 +208,10 @@ pub struct PlayerControl {
     /// The Sprint control is held with Sprint on (`crate::stance`; the Sprint feature reads
     /// it). Struck by the movement lock.
     pub sprint_held: bool,
+    /// The Sprint button was tapped this frame on a controller: a tap starts a sprint that goes
+    /// on with no button held ([`crate::sprint::Sprint`] latches it), so L3 can be Sprint on a
+    /// tap and Sneak on a hold [design: Light, 2026-12-05].
+    pub sprint_tap: bool,
     /// The third-person camera's line through the crosshair, set by [`place_camera`]
     /// each frame; `None` in first person and while the camera circles. Activation and
     /// the player's shots aim along it ([`Crosshair::ray`]).
@@ -253,6 +257,7 @@ impl Default for PlayerControl {
             ammo_swap: false,
             wheel: false,
             sprint_held: false,
+            sprint_tap: false,
             crosshair: None,
             portrait: None,
             cinematic: false,
@@ -284,6 +289,7 @@ impl PlayerControl {
         self.trigger = false;
         self.trigger_suspended = false;
         self.sprint_held = false;
+        self.sprint_tap = false;
     }
 
     /// Holds the trigger back for a mode that has Use for itself (the VATS mode, a kill
@@ -610,6 +616,7 @@ impl ControlLocks {
             (intent.forward, intent.right, intent.jump) = (0.0, 0.0, false);
             control.auto_move = false;
             control.sprint_held = false;
+            control.sprint_tap = false;
             struck[group::MOVEMENT] = (*intent, *control) != before;
         }
         if self.fighting {
@@ -831,6 +838,13 @@ impl ControlSettings {
             shoulder: [ok(x).unwrap_or(DEFAULT_SHOULDER[0]), ok(z).unwrap_or(DEFAULT_SHOULDER[1])],
         }
     }
+
+    /// How much faster or slower than measured the player sneaks: 1 at the masters' value.
+    /// The measured share ([`crate::player::SNEAK_SPEED_FRACTION`], 0.575) is kept there
+    /// [design: that the speed follows the setting in proportion is hypothesis].
+    pub fn sneak_share(&self) -> f32 {
+        self.sneak_mult / DEFAULT_SNEAK_MULT
+    }
 }
 
 /// The body that shows the player, written by the body each frame (nvforever), read by
@@ -849,7 +863,7 @@ impl BodyView {
     }
 }
 
-/// The holstered camera spot (the settings page's Gameplay › Camera rows, off by default):
+/// The holstered camera spot (the settings page's Camera › Third Person rows, off by default):
 /// on, in third person with the weapon away the camera sits at `spot` instead of the drawn
 /// shoulder, moving between the two ([`ease_spot`]) as the weapon is drawn and put away
 /// [design: owner 2026-12-07, #6536; not in the original].
@@ -866,7 +880,7 @@ impl Default for HolsteredCamera {
     }
 }
 
-/// The aiming camera spot (the settings page's Gameplay › Camera rows): on, in third person
+/// The aiming camera spot (the settings page's Camera › Third Person rows): on, in third person
 /// with a gun drawn and the aim (Block) held, the camera comes in to `spot`, `distance` behind
 /// (no farther than the wheel's distance), close behind the right shoulder, and goes back as
 /// the aim is let go ([`ease_spot`]) [design: owner 2026-12-08, #6536, off by
@@ -955,9 +969,20 @@ pub fn ease_spot(now: [f32; 3], want: [f32; 3], dt: f32) -> [f32; 3] {
     }
 }
 
-pub fn init_settings(mut commands: Commands, sim: Res<SimState>) {
-    let f = |n: &str| sim.forms.setting_f32(n);
+pub fn init_settings(mut commands: Commands, sim: Res<SimState>, now: Option<Res<ControlSettings>>) {
+    let f = |n: &str| sim.world.setting_f32(n);
     let s = ControlSettings::from_settings(f("fMoveSneakMult"), f("fOverShoulderPosX"), f("fOverShoulderPosZ"));
+    // Another setting changed, or a camera mod moves the shoulder a little every frame: said
+    // at the start and for another sneak speed only.
+    if now.as_deref() == Some(&s) {
+        return;
+    }
+    let told = now.is_some_and(|n| n.sneak_mult == s.sneak_mult);
+    if told {
+        debug!("player controls: third-person shoulder offset {:?}", s.shoulder);
+        commands.insert_resource(s);
+        return;
+    }
     info!("player controls: the game's bindings; sneak speed × {:.2}, third-person shoulder offset {:?}", s.sneak_mult, s.shoulder);
     commands.insert_resource(s);
 }
@@ -1006,7 +1031,7 @@ type ControlContext<'w, 's> = (
 type AimContext<'w, 's> = (Option<Res<'w, AimMode>>, (Option<Res<'w, crate::combat::Combat>>, Local<'s, Option<fnv_sim::FormId>>));
 
 /// Aim down sights: held, as the original, or toggled by a press (the settings page's
-/// Gameplay › Camera row, `aim-down-sights`) [design: #5952, a player's request].
+/// Camera › Third Person row, `aim-down-sights`) [design: #5952, a player's request].
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AimMode {
     #[default]
@@ -1055,7 +1080,9 @@ type HoldClock<'w> = (Option<Res<'w, Time<Real>>>, Option<Res<'w, crate::tweaks:
 /// Sprint's input (`crate::stance`, the contract): [`PlayerControl::sprint_held`] while the
 /// Sprint control is held with Sprint on (on the key the player bound it to: none by default).
 fn read_stance(input: &ControlInput, stance: Option<&crate::inertia::MovementInertia>, c: &mut PlayerControl) {
-    c.sprint_held = stance.is_some_and(crate::inertia::MovementInertia::sprint_on) && input.pressed(Control::Sprint);
+    let on = stance.is_some_and(crate::inertia::MovementInertia::sprint_on);
+    c.sprint_held = on && input.pressed(Control::Sprint);
+    c.sprint_tap = on && input.controller() && input.just_pressed(Control::Sprint);
 }
 
 /// Toggles, holds, the third-person zoom; see the module notes.
@@ -1101,6 +1128,7 @@ pub fn read_controls(
         control.reload_wait = None;
         control.orbit = control.orbit.released();
         control.sprint_held = false;
+        control.sprint_tap = false;
         return;
     }
     read_stance(&input, stance.as_deref(), &mut control);
@@ -1400,7 +1428,7 @@ pub fn orbit_shoulder(shoulder: [f32; 2], yaw: f32) -> [f32; 2] {
     [shoulder[0] * k, shoulder[1]]
 }
 
-/// The detached camera's rows (Gameplay › Camera; module notes): the switch, and how the body
+/// The detached camera's rows (Camera › Third Person; module notes): the switch, and how the body
 /// turns under it [design: the owner 2026-10-27; 2026-12-07, #6536, the rows of the 360-degree
 /// movement it gives]. Not in the original.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -1839,7 +1867,7 @@ fn pick_aim_mode(w: &mut World, name: &str) -> bool {
     }
 }
 
-/// Aim down sights' row (Gameplay › Camera, a list: Hold or Toggle) [design: #5952].
+/// Aim down sights' row (Camera › Third Person, a list: Hold or Toggle) [design: #5952].
 pub(crate) fn add_aim_mode(app: &mut App) {
     use crate::settings::{add_choice_list, ChoiceList, Setting};
     app.init_resource::<AimMode>();
@@ -2279,6 +2307,7 @@ mod tests {
         assert!(!c.weapon_out && !c.aiming && !c.aim_latched, "{c:?}");
     }
     include!("control/toggle_pov_tests.rs");
+    include!("control/steep_hill_tests.rs");
     use std::f32::consts::FRAC_PI_2;
 
     #[test]
@@ -2732,6 +2761,14 @@ mod tests {
         assert!(stick_picks_zoom(Vec2::new(0.1, 1.0)) && stick_picks_zoom(Vec2::new(0.0, -0.3)));
         assert!(!stick_picks_zoom(Vec2::new(1.0, 0.9)) && !stick_picks_zoom(Vec2::new(-0.5, 0.0)));
         assert!(!stick_picks_zoom(Vec2::new(0.0, 0.2)), "a small drift decides nothing");
+    }
+
+    #[test]
+    fn a_changed_sneak_setting_scales_the_measured_sneaking_speed() {
+        let of = |v| ControlSettings::from_settings(Some(v), None, None).sneak_share();
+        assert_eq!(of(DEFAULT_SNEAK_MULT), 1.0, "the masters' value keeps the measured speed");
+        assert!((of(DEFAULT_SNEAK_MULT / 2.0) - 0.5).abs() < 1e-6);
+        assert!((of(DEFAULT_SNEAK_MULT * 2.0) - 2.0).abs() < 1e-6);
     }
 
     #[test]

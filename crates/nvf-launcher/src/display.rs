@@ -24,11 +24,13 @@ pub struct Monitor {
     pub position: (i32, i32),
     pub modes: Vec<(u32, u32)>,
     pub primary: bool,
+    /// The refresh rate now, in Hz; 0: not known.
+    pub hz: u32,
 }
 
 /// Display sync, as `DisplaySync::name` / `stored` have it (frame_pace.rs).
 pub fn sync_choices() -> Vec<Choice> {
-    vec![choice("Off", "off"), choice("Vertical sync", "vsync"), choice("Variable refresh", "variable")]
+    vec![choice("Off", "off"), choice("Vertical sync", "vsync"), choice("Strict vertical sync", "strict"), choice("Timed vertical sync", "timed"), choice("Newest frame", "newest"), choice("Variable refresh", "variable")]
 }
 
 /// The frame rate limits (frame_pace.rs `CAPS`; 0 is Off).
@@ -123,6 +125,18 @@ pub fn steps(key: &str) -> Option<Vec<String>> {
         // settings.rs `air_strength_slider`: the stored part is strength / 2), and the terrain
         // parallax's depth, likewise (`parallax_depth_slider`, #7342).
         "volumetric-light-strength" | "terrain-parallax-depth" => Some((0..21).map(|i| format!("{}%", 10 * i)).collect()),
+        // The post passes' strengths, 0 % to 200 % in steps of 5 (engine settings.rs
+        // `post_strength_slider`: the stored part is strength / 2).
+        "bloom-strength" | "sharpen-strength" | "clarity-strength" | "local-contrast-strength" | "bump-detail-strength" | "ambient-light-strength" | "clarity-wide-strength" | "depth-cues-strength" => {
+            Some((0..41).map(|i| format!("{}%", 5 * i)).collect())
+        }
+        // The colour grade's four (engine settings.rs `colour_grade_rows`: the stored part is
+        // the value's place in its range, its middle the neutral value): saturation 0 % to
+        // 200 % and warmth -100 to 100 in steps of 5 (41 steps), contrast and brightness
+        // 50 % to 150 % in steps of 5 (21 steps).
+        "colour-saturation" => Some((0..41).map(|i| format!("{}%", 5 * i)).collect()),
+        "colour-contrast" | "colour-brightness" => Some((0..21).map(|i| format!("{}%", 50 + 5 * i)).collect()),
+        "colour-warmth" => Some((0..41).map(|i: i32| if i == 20 { "0".to_string() } else { format!("{:+}", (i - 20) * 5) }).collect()),
         // The terrain parallax's contrast, 0 % to 100 % in steps of 10 (engine settings.rs
         // `parallax_contrast_slider`: the stored part is the contrast itself, #7403).
         "terrain-parallax-contrast" => Some((0..11).map(|i| format!("{}%", 10 * i)).collect()),
@@ -347,7 +361,7 @@ pub fn monitors() -> Vec<Monitor> {
             }
             modes.push((mode.dmPelsWidth, mode.dmPelsHeight));
         }
-        out.push(Monitor { name: wide(&dd.DeviceName), size: (dm.dmPelsWidth, dm.dmPelsHeight), position: (p.x, p.y), modes, primary: dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 });
+        out.push(Monitor { name: wide(&dd.DeviceName), size: (dm.dmPelsWidth, dm.dmPelsHeight), position: (p.x, p.y), modes, primary: dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0, hz: if dm.dmDisplayFrequency > 1 { dm.dmDisplayFrequency } else { 0 } });
     }
     out.sort_by_key(|m| m.position);
     out
@@ -446,6 +460,15 @@ mod tests {
         let strength = steps("volumetric-light-strength").unwrap();
         assert_eq!((strength.len(), strength[0].as_str(), strength[15].as_str(), strength[20].as_str()), (21, "0%", "150%", "200%"));
         assert_eq!(strength[(0.75f64 * 20.0).round() as usize], "150%");
+        // The colour grade's middles are their neutral values: a stored 0.5 reads 100 % (warmth: 0).
+        let at_middle = |key: &str| {
+            let words = steps(key).unwrap();
+            words[((words.len() - 1) as f64 * 0.5).round() as usize].clone()
+        };
+        assert_eq!((at_middle("colour-saturation").as_str(), at_middle("colour-contrast").as_str(), at_middle("colour-brightness").as_str(), at_middle("colour-warmth").as_str()), ("100%", "100%", "100%", "0"));
+        let warmth = steps("colour-warmth").unwrap();
+        assert_eq!((warmth.len(), warmth[0].as_str(), warmth[24].as_str(), warmth[40].as_str()), (41, "-100", "+20", "+100"));
+        assert_eq!((steps("colour-contrast").unwrap()[0].as_str(), steps("colour-brightness").unwrap()[20].as_str()), ("50%", "150%"));
         assert_eq!(steps("terrain-parallax-depth"), Some(strength), "the terrain parallax's depth: the same steps (#7342)");
         assert!(engine("settings.rs").contains("shown: Some(TerrainParallaxDepth::shown)") && engine("terrain.rs").contains("pub const PARALLAX_DEPTH_MOST: f32 = 2.0;"));
         // #7403: the contrast's 11 steps; a stored 0.3 reads 30 %, as the game's page shows it.
@@ -539,7 +562,7 @@ mod tests {
     }
 
     fn monitor(name: &str, size: (u32, u32), modes: &[(u32, u32)]) -> Monitor {
-        Monitor { name: name.into(), size, position: (0, 0), modes: modes.to_vec(), primary: false }
+        Monitor { name: name.into(), size, position: (0, 0), modes: modes.to_vec(), primary: false, hz: 60 }
     }
 
     #[test]

@@ -361,15 +361,22 @@ pub fn start_conversation(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, St
     let speaker = ctx.subject()?;
     let target = a.form(0)?;
     if target != fnv_sim::FormId::PLAYER_REF {
-        // Refusals are not errors of the script, as below.
-        if g.start_actor_conversation(speaker, target, a.opt_form(1)).is_ok() {
-            if a.num_or(4, 1.0) == 0.0 {
-                g.set_line_look(speaker, LineLook::Nobody);
+        // Refusals are not errors of the script, as below, but the reason is told.
+        match g.start_actor_conversation(speaker, target, a.opt_form(1)) {
+            Ok(_) => {
+                if a.num_or(4, 1.0) == 0.0 {
+                    g.set_line_look(speaker, LineLook::Nobody);
+                }
+                let talkers = [speaker, target];
+                g.moving_talkers.retain(|&r| !talkers.contains(&r) && g.speech.iter().any(|s| s.conversation.is_some() && (s.speaker == r || s.target == Some(r))));
+                // A speech holds nobody. Remembering its movement flag would let the
+                // speaker move in a later conversation started directly by AI.
+                if speaker != target && a.num_or(5, 0.0) != 0.0 {
+                    g.moving_talkers.extend(talkers);
+                }
             }
-            let talkers = [speaker, target];
-            g.moving_talkers.retain(|&r| !talkers.contains(&r) && g.speech.iter().any(|s| s.conversation.is_some() && (s.speaker == r || s.target == Some(r))));
-            if a.num_or(5, 0.0) != 0.0 {
-                g.moving_talkers.extend(talkers);
+            Err(why) => {
+                tracing::debug!("dialogue: StartConversation from {} refused: {why}", g.data.name(speaker));
             }
         }
         return none();
@@ -482,8 +489,8 @@ pub fn show_barber_menu(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Value, St
 /// GECK wiki SetTagSkills] (`crate::chargen::TagSheet::for_menu`).
 pub fn set_tag_skills(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let n = a.num(0)?.max(0.0) as usize;
-    g.ui.set_tags = Some((n, a.num_or(1, 1.0) != 0.0));
-    open(g, menus::TAG_SKILLS)
+    super::ui::request_char_menu(g, super::ui::CharMenuRequest::SetTags(n, a.num_or(1, 1.0) != 0.0));
+    none()
 }
 
 /// ShowTraitMenu: the trait menu.
@@ -782,6 +789,12 @@ pub fn set_global_time_multiplier(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<V
     let m = a.num(0)?;
     if m <= 0.0 || !m.is_finite() {
         return Err(format!("time multiplier {m} refused (must be above 0)"));
+    }
+    // The first call of a frame keeps the speed the frame began with, for the scripts that
+    // read it later in the frame (`nvse_gaps` GetGlobalTimeMultiplier).
+    if g.ui.time_multiplier_frame != Some(g.frame) {
+        g.ui.time_multiplier_frame = Some(g.frame);
+        g.ui.time_multiplier_before = g.ui.time_multiplier;
     }
     g.ui.time_multiplier = Some(m);
     g.ui.time_keeps_sound = a.num_or(1, 0.0) != 0.0;

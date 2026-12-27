@@ -26,6 +26,7 @@ when it cannot run, checked in this order:
 | Needs a newer NVIDIA driver | It answered `eErrorDriverOutOfDate`. |
 | Not on this GPU | Any other refusal (slInit or the device check with DLSS-G, a function not handed out), or not Windows. |
 | Needs an upscaler | No upscaler draws: DLSS-G takes the upscaler's depth and motion (FSR 3.1 or DLSS, any mode). |
+| Needs HDR10 | HDR output is on and the screen's surface offers scRGB but no HDR10. DLSS-G takes no FP16 scRGB back buffer, only 10 bits in HDR10 [documented: `ProgrammingGuideDLSS_G.md` §11.0]; with scRGB it ran with status `eOk` but presented 1.00 frames per real frame [observed 2026-12-12, RTX 4060 Ti]. While DLSS-G is loaded the HDR window is therefore HDR10 (`hdr.rs` `ask_hdr10`), and the HUD-less copy and UI colour hold the same PQ values (`dlss/frame_gen.rs` `common`). Not yet seen on an HDR screen. |
 | Needs vsync off | Display sync is Vertical sync: DLSS-G requires vsync off on Vulkan [observed: its requirements' "vsync off required yes"; documented: "VSync with Frame Generation is only supported on D3D12", `ProgrammingGuideDLSS_G.md` §22.5]. Variable refresh is no bar: while DLSS-G is asked for the window presents with vsync off (`frame_pace::FramePace::presents_vsync`) and variable refresh's cap goes to Reflex as the page's does (below). The cap alone still lets a frame tear now and then near the bottom of a G-SYNC screen; Streamline presents with sync interval 0 whatever the game asks for, and NVIDIA Control Panel's Vertical sync On for the game stops it with DLSS-G still generating [observed 2026-11-23; docs/spec-notes/display-sync.md]. |
 
 Frames are generated only while the game's window is in front [observed: with other windows in
@@ -133,6 +134,23 @@ and calls after: at most three moves can happen meanwhile).
   Loading waits until FSR's extraction has joined every presenter thread and released its
   shared surface. A single shared loaded flag gates FSR and DLSS-G's pacing; it changes only
   after `slSetFeatureLoaded` succeeds, so FSR stays blocked throughout an unload or its failure.
+- **DLSS-G is not loaded in play** (#9543). Two players' games froze as play resumed after
+  DLSS-G had been loaded from the pause menu [observed: their logs: an RTX 5070 Laptop on
+  0.10.1, which had generated frames for minutes before DLSS-G was unloaded and loaded again,
+  and an RTX 4070 Laptop on 0.10.0, which had never had it loaded]. In the first log
+  Streamline's pacer thread and its semaphore wait time out just before the stall. Which wait
+  is stuck, and why, is not known; the same switch passes on other cards [observed: "Checks"
+  below; an RTX 5080 log in #9543]. Until it is known [design, `frame_gen.rs::dlssg_wanted`]:
+  - DLSS-G is loaded only at a start whose Frame generation choice is DLSS. DLSS chosen later
+    (or possible again after Vertical sync) waits for the next start; the row's note and one
+    log line say so;
+  - the upscaler going off, or to one DLSS-G cannot use, no longer unloads it: the mode goes
+    off, as in every menu, and comes back with the upscaler, so nothing is loaded or remade
+    (`DLSS-G: held: …`). The frame cap stays Reflex's meanwhile, as in menus;
+  - the row's Off, FSR 3.1 and Vertical sync still unload it at once: both logs show that
+    half, or a start without DLSS-G, running on;
+  - `NVF_DLSSG_LIVE_LOAD=1` loads it in play as before, to look for the cause (smoke
+    `dlssg-switch`).
 - At exit: the mode off for the last frame (on `AppExit`) or at once (a window closing), then at
   shutdown the mode off, null tags, the drain, `slFreeResources` for DLSS and DLSS-G, and the
   ordered `slShutdown`. A loaded save's handoff ends the old run with `std::process::exit`
@@ -222,8 +240,8 @@ limiter (`frame_pace::wait_for_cap`).
   the Reflex frame limit, whole on frames shown (`frame_pace.rs`), Reflex's options set again after a new swapchain (`dlss/frame_token.rs`),
   the row's choices and its few-real-frames note (`settings.rs`).
 - Smoke (`tools/smoke/scenarios/`, `requires = ["NVF_DLSS_DIR"]`, `front = true`):
-  `dlssg-on`, `dlssg-4x`, `dlssg-resize`, `dlssg-switch`, `dlssg-exit`, `dlssg-handoff-exit`,
-  `dlssg-ui`.
+  `dlssg-on`, `dlssg-4x`, `dlssg-resize`, `dlssg-switch`, `dlssg-waits`,
+  `dlssg-upscaler-off-on`, `dlssg-exit`, `dlssg-handoff-exit`, `dlssg-ui`.
 
   `dlssg-on`, `dlssg-4x`, `dlssg-cap-menu`, `dlssg-cap-start`, `dlssg-resize`, `dlssg-switch`,
   `dlssg-exit`, `dlssg-ui`. The scenarios measure with `--log-frame-times`, which leaves the

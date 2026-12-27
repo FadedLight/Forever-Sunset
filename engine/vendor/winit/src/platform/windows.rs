@@ -159,6 +159,12 @@ impl<W: Borrow<Window>> rwh_06::HasWindowHandle for AnyThread<W> {
     }
 }
 
+/// NVForever: event loops made after this keep their own helper window ("Winit Thread Event
+/// Target") hidden for Windows too, not only undrawn; for the whole process.
+pub fn keep_event_target_hidden() {
+    crate::platform_impl::EVENT_TARGET_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Additional methods on `EventLoop` that are specific to Windows.
 pub trait EventLoopBuilderExtWindows {
     /// Whether to allow the event loop to be created off of the main thread.

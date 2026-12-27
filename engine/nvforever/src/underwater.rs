@@ -199,6 +199,7 @@ pub fn underwater_fog(
                 preset_atmo.fog_density,
                 sky_scale,
                 preset_atmo.sky_saturation,
+                1.0,
             );
         }
         return;

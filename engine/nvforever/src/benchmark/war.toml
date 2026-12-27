@@ -1,0 +1,74 @@
+# The show (`--benchmark war`, docs/design/benchmark-mode.md "The war"): Hoover Dam at night,
+# NCR against Legion on both halves of the dam's road, timed explosions on the road and over
+# the lake, and coloured lamps that move, for the ray-traced light, the lamp shadows and the
+# water's reflections. It runs with the installed load order and is no stock scene.
+#
+# The road (navmesh of FalloutNV.esm, `fnvtool nav near`): about z 4,350, the west half from
+# x 69,000 to 74,000, the east half from x 75,200 to 80,800, nothing walkable between; the
+# lake's surface is at z 2,600, north of y 30,500.
+schema_version = 1
+
+[[scenes]]
+id = "war-hoover-dam"
+world = "WastelandNV"
+cell = "HooverDamExtMapCenter"
+hour = 21.5
+weather = "NVWastelandClear"
+day = 1.0
+warmup_secs = 15.0
+waypoints = [
+  # Low over the lake: the whole dam, its fires in the water.
+  { x = 74600, y = 35200, z = 3000, yaw = 180, pitch = 8, duration_secs = 0 },
+  { x = 73200, y = 33000, z = 3300, yaw = 195, pitch = 10, duration_secs = 8 },
+  # Up over the parapet and into the west half.
+  { x = 71200, y = 31000, z = 4900, yaw = 162, pitch = -15, duration_secs = 8 },
+  { x = 70200, y = 29000, z = 4750, yaw = 84, pitch = -7, duration_secs = 7 },
+  { x = 72800, y = 29900, z = 4800, yaw = 95, pitch = -10, duration_secs = 8 },
+  # Over the blocked middle to the east half, through it, and a look back.
+  { x = 74800, y = 30800, z = 5300, yaw = 122, pitch = -17, duration_secs = 6 },
+  { x = 77000, y = 30300, z = 4800, yaw = 149, pitch = -15, duration_secs = 7 },
+  { x = 79300, y = 29000, z = 4750, yaw = 280, pitch = -6, duration_secs = 7 },
+  # Away over the lake for the end.
+  { x = 76600, y = 34000, z = 4200, yaw = 204, pitch = -3, duration_secs = 9 },
+]
+
+[scenes.battle]
+# On the roof of the west elevator tower, above the fight and out of the camera's way.
+player = { x = 72200, y = 28500 }
+full_speed_from = 20
+# `--benchmark war-128` is the same show with 32 a side.
+sides = [
+  { base = "VNCRWastelandMaleTrooper", count = 8, x = 70900, y = 28850, z = 4350, army = 1 },
+  { base = "VLegionaryWastelandVeteranT2", count = 8, x = 73000, y = 29600, z = 4400, army = 2 },
+  { base = "VNCRWastelandMaleTrooper", count = 8, x = 76800, y = 29500, z = 4350, army = 1 },
+  { base = "VLegionaryWastelandDecanusT2", count = 8, x = 78900, y = 28750, z = 4350, army = 2 },
+]
+blasts = [
+  # The west half.
+  { explosion = "MissileExplosion", x = 71800, y = 29100, z = 4390, at = 3, every = 2.6, times = 18, spread = 800 },
+  { explosion = "GrenadePlasmaExplosion", x = 72000, y = 29150, z = 4400, at = 9, every = 4.3, times = 11, spread = 700 },
+  # The east half.
+  { explosion = "GrenadeFragExplosion", x = 77400, y = 29150, z = 4390, at = 4, every = 1.9, times = 28, spread = 800 },
+  { explosion = "NVDynamiteExplosion", x = 77000, y = 29300, z = 4390, at = 6, every = 3.1, times = 16, spread = 900 },
+  # Over the lake.
+  { explosion = "MissileExplosion", x = 74600, y = 32600, z = 2680, at = 2, every = 2.3, times = 25, spread = 1700 },
+  { explosion = "GrenadePlasmaExplosion", x = 73200, y = 32200, z = 2680, at = 5, every = 3.7, times = 14, spread = 1500 },
+  # The two big ones: as the camera crosses the middle, and for the end.
+  { explosion = "FatManNukeExplosion", x = 74600, y = 31900, z = 2750, at = 34, every = 20, times = 2 },
+]
+lamps = [
+  { x = 69900, y = 29000, z = 4720, color = [255, 60, 40], radius = 1500, brightness = 3.0 },
+  { x = 71400, y = 29050, z = 4760, color = [255, 150, 40], radius = 1600, brightness = 3.0, orbit = 350, period = 7 },
+  { x = 72800, y = 29300, z = 4760, color = [60, 120, 255], radius = 1600, brightness = 3.0, orbit = 350, period = -9 },
+  { x = 73800, y = 29500, z = 4720, color = [255, 60, 200], radius = 1500, brightness = 3.0 },
+  { x = 75600, y = 29700, z = 4760, color = [60, 255, 120], radius = 1500, brightness = 3.0 },
+  { x = 76900, y = 29400, z = 4760, color = [255, 150, 40], radius = 1600, brightness = 3.0, orbit = 350, period = 8 },
+  { x = 78200, y = 28800, z = 4760, color = [160, 80, 255], radius = 1600, brightness = 3.0, orbit = 350, period = -6 },
+  { x = 79600, y = 28100, z = 4720, color = [255, 60, 40], radius = 1500, brightness = 3.0 },
+  # Low over the water, along the dam's wall.
+  { x = 72400, y = 31600, z = 2950, color = [40, 200, 255], radius = 1800, brightness = 3.0, orbit = 700, period = 14 },
+  { x = 74600, y = 31600, z = 2950, color = [255, 90, 30], radius = 1800, brightness = 3.0, orbit = 700, period = -12 },
+  { x = 76800, y = 31600, z = 2950, color = [120, 255, 80], radius = 1800, brightness = 3.0, orbit = 700, period = 16 },
+  { x = 70600, y = 31800, z = 2950, color = [255, 60, 200], radius = 1800, brightness = 3.0, orbit = 700, period = -15 },
+  { x = 78600, y = 31800, z = 2950, color = [255, 200, 60], radius = 1800, brightness = 3.0, orbit = 700, period = 13 },
+]

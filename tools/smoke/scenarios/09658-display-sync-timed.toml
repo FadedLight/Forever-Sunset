@@ -1,0 +1,13 @@
+[[scenario]]
+name = "display-sync-timed"
+source = "the Display sync choice Timed vertical sync presents FIFO and either has the screen's refresh times or says that it is strict (engine/nvforever/src/timed_sync.rs; docs/spec-notes/display-sync.md)"
+areas = ["renderer", "settings"]
+paths = ["engine/nvforever/src/timed_sync.rs", "engine/nvforever/src/frame_pace.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:page,12:display-sync=Timed vertical sync" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--pos=-68375,4800,8700"]
+run_seconds = 18
+expect = [
+  { text = "frame pace: vsync on (timed: strict, each frame begun just before its refresh)", label = "timed asks for FIFO" },
+  { text = "frame pace: timed vertical sync", label = "it says whether it has the refresh times" },
+]
+forbid = [{ text = "Caught rendering error", label = "no rendering (validation) error from the present mode's change" }]

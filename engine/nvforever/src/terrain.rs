@@ -845,6 +845,12 @@ impl MaterialExtension for TerrainLayers {
                 fragment.shader_defs.push("NVF_PHYSICAL_PBR".into());
             }
         }
+        // The Ground detail row (nvf_assets terrain_macro.rs); a bake keeps the plain colour.
+        if nvf_assets::authored::ground_detail() && !descriptor.vertex.shader_defs.contains(&bevy::shader::ShaderDefVal::from("PREPASS_PIPELINE")) {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push(nvf_assets::terrain_macro::GROUND_DETAIL_DEF.into());
+            }
+        }
         // The exterior window's bounce volume (rtgi_volume.rs, #3009 exterior S3), in a view that
         // has one: the ground beside a porch as the porch.
         nvf_assets::nif_material::rtgi_ground_opt_in(descriptor, key.mesh_key, key.bind_group_data.surface_bake);
@@ -2141,6 +2147,7 @@ pub struct TerrainPrep {
     /// The texture repeat the meshes were built for.
     tile: f32,
 }
+
 
 /// Read LAND `land_id` of grid square `grid` and build its meshes (`tile`: world units per
 /// texture repeat, [`TerrainSettings::tile`]); `lands`: the LAND of the grid squares around

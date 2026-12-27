@@ -173,7 +173,13 @@ fn game_folder() {
     std::fs::create_dir_all(&plugins).unwrap();
     let text = "\u{feff}[Settings]\r\nbB = 1\r\nfSpeed = 2.5 ; a comment\r\naFirst = x\r\n ; a note\r\n [Other]\r\nsName = Some text\r\n";
     std::fs::write(plugins.join("Test.ini"), text.as_bytes()).unwrap();
-    set_roots(Roots { read: vec![dir.join("Data")], ..Roots::default() });
+    // A mod manager's mod folder, merged into Data ahead of the game's own, spelling the
+    // folders in lower case: `Data\NVSE\Plugins\ModTweaks.ini` is only there.
+    let module = dir.join("Mods/Some Mod");
+    std::fs::create_dir_all(module.join("nvse/plugins")).unwrap();
+    std::fs::write(module.join("nvse/plugins/ModTweaks.ini"), b"[Tweaks]\r\nbArmorConditionLabel = 1\r\n").unwrap();
+    std::fs::write(module.join("nvse/plugins/nvse_stewie_tweaks.ini"), b"[Tweaks]\r\nbArmorConditionLabel = 1\r\niNotRunHere = 7\r\n").unwrap();
+    set_roots(Roots { read: vec![module, dir.join("Data")], ..Roots::default() });
 }
 
 #[test]
@@ -196,6 +202,20 @@ fn the_ini_readers() {
     assert_eq!(list(&mut g, &format!("ReadINISectionsFromFile {file}")), "2 Other Settings");
     // No file: no array [observed: sup3 ini.sections.nofile].
     assert_eq!(n(&mut g, "ar_Size (ReadINISectionsFromFile \"Data/NVSE/Plugins/None.ini\")"), -1.0);
+    // A `Data\…` file a mod folder holds, named in any case [observed: Condition Meter
+    // Icons reads `data/nvse/plugins/nvse_stewie_tweaks.ini` from a Mod Organizer 2 list].
+    assert_eq!(n(&mut g, "ReadINIFloatFromFile \"data/nvse/plugins/modtweaks.ini\" \"Tweaks\" \"bArmorConditionLabel\""), 1.0);
+    // Stewie's own INI: a tweak the engine runs answers with the engine's setting, so a mod
+    // choosing by it agrees with the HUD; any other key is read from the file.
+    let stewie = |g: &mut Game, key: &str| n(g, &format!("ReadINIFloatFromFile \"data/nvse/plugins/nvse_stewie_tweaks.ini\" \"Tweaks\" \"{key}\""));
+    assert_eq!(stewie(&mut g, "bArmorConditionLabel"), 1.0, "before the settings are bound: the file");
+    let mut settings = fnv_game::tweaks::Tweaks::default();
+    g.bind_stewie_stat_settings(&settings);
+    assert_eq!(stewie(&mut g, "bArmorConditionLabel"), 0.0);
+    assert_eq!(stewie(&mut g, "iNotRunHere"), 7.0);
+    settings.armor_condition = true;
+    g.bind_stewie_stat_settings(&settings);
+    assert_eq!(stewie(&mut g, "bArmorConditionLabel"), 1.0);
     // Not outside the game folder [decision].
     assert_eq!(n(&mut g, "ReadINIFloatFromFile \"../Data/NVSE/Plugins/Test.ini\" \"Settings\" \"bB\""), 0.0);
 }

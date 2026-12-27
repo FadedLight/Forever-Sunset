@@ -6,11 +6,11 @@ the default. Until 2026-11-28 every slice was behind the developer aid `NVF_PLAY
 alone, not to be offered before doors, moved objects and actors are in the traced scene [design:
 the user's decision of 2026-11-27]; since then the Graphics row **Ray-traced lamp shadows
 (experimental)** (`rt-lamp-shadows`, off in every preset, read at the start, needs Ray-traced
-bounce light) is the hard arm, its note saying that actors cast none yet [design: the user's
+bounce light) is the hard arm, its note saying that actors cast none without a row of their own [design: the user's
 go-ahead of 2026-11-28, "The settings rows" below].
 
 Slices, in order: **S1a** plumbing, **S1b** hard visibility, **S2** an effects structure with
-movables (all three below), S3 actors, S4 soft shadows, S5 the settings row. Code: `engine/nvforever/src/rt_shadows*`.
+movables, S3 actors (all four below), S4 soft shadows, S5 the settings row. Code: `engine/nvforever/src/rt_shadows*`.
 
 ## S1a: what is built
 
@@ -507,17 +507,68 @@ only with the bounce light's refusal (its fit still acts without the contact ray
 a row only while it is off (a look: Faithful, `rt_settings::refused_status`): a greyed row takes no
 edit, so a row stored on would stay on, refused at every start, with no way to turn it off in the
 game. While on it stays live and its note says the refusal (`refused_note`, "No ray tracing on this
-GPU, so this does nothing. It can be turned off, not on again."); once off it greys. Under Physical
-lighting the lamp loop's hook is not installed, so the lamp shadows row is greyed there
-(`nvf_settings_layout::NEEDS_CHOICE`), and its value, kept On while greyed, does not start the hard
-arm either (`effects_wanted`, the same rule): no device check, no per-frame systems, no structure
-for a hook that is not made. The look's row stays live: under Physical lighting it sets the physical
+GPU, so this does nothing. It can be turned off, not on again."); once off it greys. The lamp
+loop's hook is in both light loops (the display sum's and Physical lighting's, where a slotted lamp
+takes the shadowed lamps' ambient occlusion factor as well), so the lamp shadows, the characters'
+and the clusters' rows act in either; not looked at in the game under Physical lighting yet. The
+look's row stays live too: under Physical lighting it sets the physical
 bounce's gain alone (rt_settings.rs `LOOKS`' physical column, rtgi-volume.md "Under Physical
 lighting"), and its contact rays are not asked for (`rt_settings::tuning` gives no display values
 there), so Softer or Pronounced alone does not start the hard arm (`effects_wanted`) and nothing of
 the effects is built for them.
 
+## S3: characters
+
+Behind a row of its own, **Ray-traced character shadows (experimental)** (`rt-character-shadows`,
+off in every preset, read at the start, needs the lamp shadows). Not measured in the game yet. Code:
+`rt_shadows/characters.rs`, `characters.wgsl`.
+
+- **Which shapes**: each frame, after the lamp slots, every shown shape of an actor or the player
+  whose bounds meet a slotted lamp's reach; not the first-person arms, nor shapes marked as casting
+  no shadow, nor blended ones. Alpha-tested shapes count as solid. At most 256 shapes and 200,000
+  triangles, the nearest to the eye first.
+- **Their pose** is worked out from the joints directly: bevy_pbr's skin buffer holds only what a
+  view draws, and with ALC's maps of the slotted lamps gone a character behind the camera is in none.
+- **Posing** is a compute pass before the visibility pass, from the very mesh buffers the main pass
+  draws (made readable by shaders only while the row is on) into one buffer of world positions.
+- **The structure** is one bottom level structure of all of them, built again (for a fast build, not
+  a fast trace) in a frame where one moved, and one more instance of the effects' top level structure.
+  Its triangles are opaque, so the visibility shader's lamp block is unchanged.
+- **The look's contact rays** pass characters by (an instance mask of their own), so the look is what it was.
+- The log says once a visit how often it was built, the most shapes and triangles, and the GPU's
+  time for posing and both builds.
+
+### S3, clusters
+
+Behind a row of its own again, **Ray tracing clusters, NVIDIA (experimental)** (`rt-clusters`, off in
+every preset, read at the start, needs the characters' row). The same structure built through
+`VK_NV_cluster_acceleration_structure`, the released Vulkan form of the clustered geometry Microsoft
+previews for DirectX 12 [documented: devblogs.microsoft.com/directx/clas-ptlas-preview; the extension's
+reference pages at docs.vulkan.org]. Code: `engine/nvf-clusters`, `rt_shadows/clusters.rs`, and
+`vulkan/nvf_own_blas.rs` in the vendored wgpu-hal.
+
+- **What**: the posed triangles in the order they lie in, 64 to a cluster, sharing one list of
+  indices; each cluster built, then one bottom level structure over them. No shader changes: the ray
+  queries met the same triangles at the same distances without any opt-in [observed: `clusters-check`,
+  RTX 4060 Ti, driver 621.47, 262,144 rays at each of four sizes, none different].
+- **How it gets past wgpu**: wgpu makes, tracks and frees the structure; for a structure asked for
+  with one pair of flags the vendored wgpu-hal asks the builder for its size and lets it record the
+  build. Anything it declines is built the usual way in the same memory.
+- **Measured alone** (`cargo run --release -p nvf-clusters --example clusters-check`, build of the
+  bottom and top level structures, middle of 112; ordinary, then clusters):
+
+  | Triangles moving | RTX 4060 Ti | RTX 2080 Super |
+  |---|---|---|
+  | 8,000 | 0.217 → 0.097 ms | 0.332 → 0.154 ms |
+  | 30,000 | 0.292 → 0.134 ms | 0.424 → 0.229 ms |
+  | 100,000 | 0.379 → 0.199 ms | 0.547 → 0.272 ms |
+  | 200,000 | 0.601 → 0.249 ms | 0.883 → 0.344 ms |
+
+  Tracing took about the same time up to 30,000 and up to 8 % longer at 200,000 (0.183 and 0.198 ms
+  for 2.1 million rays on the first, 0.395 and 0.418 ms on the second); memory is the same within
+  2 %. In a frame that is a tenth to half of a millisecond saved. Not measured in the game yet.
+
 ## Not yet
 
-Actors (S3); softness and history (S4); the housing rule for shapes that move
+Softness and history (S4); the housing rule for shapes that move
 (a moving shape beside a lamp is an ordinary movable).

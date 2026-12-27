@@ -15,6 +15,22 @@ choice. Code: `engine/nvforever/src/frame_pace.rs`, the settings row in
   the surface offers it, else FIFO [documented: bevy_render 0.20 `view/window/mod.rs`
   `present_mode`; wgpu-types 30 `PresentMode::AutoVsync`]. Off is `AutoNoVsync` (Immediate,
   else Mailbox, else FIFO) [documented: same].
+- **Strict vertical sync** (`strict`) asks for plain FIFO: a late frame waits for the next
+  refresh, where relaxed FIFO shows it at once and tears [documented: Vulkan spec,
+  `VkPresentModeKHR`]. **Newest frame** (`newest`) asks for mailbox, FIFO where there is none
+  [design]. Both opt-in; their lag and frame times are not measured yet, and mailbox did badly
+  as a default once (below).
+- **Timed vertical sync** (`timed`) is FIFO as Strict, with the frame limiter's place holding each
+  frame until it is just in time for its refresh (`timed_sync.rs`) [design]. The refresh is DWM's
+  (`DwmGetCompositionTimingInfo` with no window: `qpcVBlank`, `qpcRefreshPeriod` [documented:
+  Microsoft Learn, `DWM_TIMING_INFO`]); on some Windows builds it follows the fastest screen, not
+  the primary one [documented: Chromium, `ui/gl/vsync_provider_win.cc`], so a period that is not
+  the window's screen's is not used. A frame's time is measured from its start to the GPU being
+  done. The idea of starting late is known from RTSS's and Special K's limiters; no code of
+  theirs was read. Against a simulated 60 Hz screen, frames of 8 ms wait 10 ms from input to
+  screen where a full FIFO queue makes it over 33 [design: a test's figures, not measured in the
+  game]. `VK_EXT_present_timing` would give Vulkan's own times and is the next step if DWM's are
+  not good enough.
 - **Variable refresh** keeps vsync on and caps the frame rate below the refresh rate:
   refresh − refresh²/3600, at least 3 below, never under 30 (60 Hz → 57, 144 Hz → 138,
   240 Hz → 224) [design]. The r − r²/3600 rule is one in wide use for VRR caps (it gives

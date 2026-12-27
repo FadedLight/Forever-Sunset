@@ -1203,7 +1203,7 @@ mod tests {
     /// PNG, and it shows the SDR picture (made-up pixels).
     #[test]
     fn an_hdr_fp16_window_gives_a_screenshot() {
-        let hdr = HdrScale { scale: 2.5, gamma22: true };
+        let hdr = HdrScale { scale: 2.5, gamma22: true, hdr10: false };
         let f16 = |v: f32| -> [u8; 2] {
             // Exact binary16 of the made-up values below (normal, 10-bit fraction).
             let b = v.to_bits();

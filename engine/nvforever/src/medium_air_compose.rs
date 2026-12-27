@@ -74,8 +74,8 @@
 //! depth reads 0.25, the dome stays 0.5). The dome cannot be told from far terrain by depth:
 //! its mesh is the weather's own `atmosphere.nif` (flat, about 500 across and 250 high
 //! [hypothesis: read from the model; how was not kept], so its distance depends on the direction and on the data, mods included)
-//! scaled to sky.rs `DOME_RADIUS`, and distant LOD terrain reaches beyond sky.rs
-//! `SKY_DEPTH_FROM` (volumetric_clouds.rs, which for the same reason draws its clouds with the
+//! scaled to sky.rs `DOME_RADIUS`, and distant LOD terrain reaches beyond medium_air.rs
+//! `AIR_SKY_FROM` (volumetric_clouds.rs, which for the same reason draws its clouds with the
 //! dome's own mesh under an Equal depth test). Telling them apart needs a coverage mask drawn
 //! with the dome's mesh (one bit or an R8 target written where the dome's depth wins, as the
 //! cloud proxy's draw finds it), bound to this pass; not built.
@@ -288,7 +288,7 @@ pub struct PixelMirror {
     pub sky_phase: f32,
     pub fog: crate::medium_air::AirFog,
     pub curve: crate::medium_air::AirCurve,
-    /// sky.rs `SKY_DEPTH_FROM` (the uniform's proj.w).
+    /// medium_air.rs `AIR_SKY_FROM` (the uniform's proj.w).
     pub sky_from: f32,
     /// The pixel's linear colour and the fog's.
     pub src: Vec3,
@@ -994,7 +994,7 @@ mod tests {
             sky_phase: 0.5,
             fog: AirFog { near: 0.0, far: 200_000.0, power: 0.6, strength: 1.0 },
             curve: AirGrid::for_view(16.0 / 9.0, None, None).curve(),
-            sky_from: crate::sky::SKY_DEPTH_FROM,
+            sky_from: crate::medium_air::AIR_SKY_FROM,
             src: Vec3::new(0.3, 0.45, 0.7),
             fog_colour: Vec3::new(0.8, 0.7, 0.6),
         }
@@ -1389,7 +1389,7 @@ mod tests {
             assert!((out.w + 0.25).abs() < 1e-6, "{out}");
         }
         // (b) Beyond a 12,000 grid, SKY 0.
-        let sf = crate::sky::SKY_DEPTH_FROM;
+        let sf = crate::medium_air::AIR_SKY_FROM;
         assert!((sf - 157_500.0).abs() < 1.0, "{sf}");
         let far = PixelMirror {
             ray_len: 1.0,

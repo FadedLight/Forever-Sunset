@@ -269,7 +269,8 @@ impl App {
             || self.home_job.is_some()
     }
 
-    /// Once a frame. Notes the window getting focus back, and on the Mods page, when nothing
+    /// Once a frame. Notes the window getting focus back (the INI is then read again when it
+    /// changed on disk, [`App::reread_changed_ini`]), and on the Mods page, when nothing
     /// holds it, scans on a thread of its own and takes the result when it is ready. Says
     /// nothing when the scan found what the page already shows.
     pub(super) fn auto_refresh(&mut self, ctx: &eframe::egui::Context) {
@@ -289,6 +290,7 @@ impl App {
         if focused && !self.was_focused {
             self.auto_wanted = true;
             self.auto_retries = 0;
+            self.reread_changed_ini();
         }
         self.was_focused = focused;
         if self.page != Page::Mods {

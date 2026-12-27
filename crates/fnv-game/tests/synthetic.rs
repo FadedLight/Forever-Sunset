@@ -502,7 +502,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(), "Test.esm".into()).unwrap()];
+    fixture_from_bytes(&plugin_bytes())
+}
+
+fn fixture_from_bytes(bytes: &[u8]) -> Fixture {
+    let plugins = vec![Plugin::parse(bytes, "Test.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = schema();
     let (table, j) = catalogue();
@@ -3323,10 +3327,18 @@ fn a_teammate_brought_along_leaves_the_foes_of_the_other_cell_behind() {
     g.awareness.actors.insert(npc, searching.clone());
     g.leave_foes_behind(npc);
     assert_eq!(g.awareness.state(npc), State::Alert);
-    // Left behind in the other cell: forgotten, and the search is over.
+    // Left behind in the other cell: forgotten, with what was measured of it, and the
+    // search is over (#8204: a reading kept here brought the foe back).
+    assert!(!g.apart(npc, foe));
     put(&mut g, foe, CELL);
+    assert!(g.apart(npc, foe) && g.apart(foe, npc) && !g.apart(npc, near));
+    let seen = fnv_game::detection::Detection { value: 50.0, band: Band::Detected, ..Default::default() };
+    for o in [foe, near] {
+        g.detection.record(npc, o, seen, g.time);
+    }
     g.leave_foes_behind(npc);
     assert_eq!(g.awareness.state(npc), State::Normal);
+    assert!(g.detection.get(npc, foe).is_none() && g.detection.get(npc, near).is_some());
     // One left behind, one in the new cell: only the first is forgotten.
     searching.targets.insert(near, target);
     g.awareness.actors.insert(npc, searching);
@@ -3534,6 +3546,37 @@ fn ui_call(g: &mut Game, op: u16, args: &[ArgValue]) {
 fn menu_mode(g: &mut Game, code: f64) -> f64 {
     let ctx = Ctx { unit: "test".into(), opcode: 0x1024, on: None, self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
     g.call_function(&ctx, &[ArgValue::Value(Value::Num(code))]).num()
+}
+
+/// ShowMessage while the Pip-Boy is up opens the box over it (MenuMode 1 still holds), the
+/// Pip-Boy's page is the open menu again once the last box is answered, and CloseAllMenus
+/// closes both (#5265: the NCR Emergency Radio used from the ITEMS page).
+#[test]
+fn a_message_box_opens_over_the_pipboy_and_gives_it_back() {
+    use fnv_game::game::menus;
+    let f = fixture();
+    let mut g = game(&f);
+    g.open_menu(menus::INVENTORY);
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert_eq!((g.menu, g.menu_under), (Some(menus::MESSAGE), Some(menus::INVENTORY)));
+    assert_eq!((menu_mode(&mut g, 1001.0), menu_mode(&mut g, 1.0), menu_mode(&mut g, 1002.0)), (1.0, 1.0, 1.0));
+    // A second box waits behind the first; the Pip-Boy comes back after the last.
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert_eq!(g.close_menu(), Some(menus::MESSAGE));
+    assert_eq!((g.menu, g.menu_under), (Some(menus::MESSAGE), Some(menus::INVENTORY)));
+    assert_eq!(g.close_menu(), Some(menus::MESSAGE));
+    assert_eq!((g.menu, g.menu_under), (Some(menus::INVENTORY), None));
+    // The engine puts the Pip-Boy away under the box: the box stays, nothing comes back.
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert!(g.engine_menu_closed(menus::INVENTORY));
+    assert_eq!((g.menu, g.menu_under), (Some(menus::MESSAGE), None));
+    g.close_menu();
+    assert_eq!(g.menu, None);
+    // CloseAllMenus closes the box and the Pip-Boy under it.
+    g.open_menu(menus::STATS);
+    g.show_box_buttons(FormId(MESSAGE), 2);
+    assert_eq!(g.close_all_menus(), vec![menus::MESSAGE, menus::STATS]);
+    assert_eq!((g.menu, g.menu_under), (None, None));
 }
 
 /// ShowTutorialMenu opens the tutorial menu (1059) over the Pip-Boy and gives the
@@ -6363,6 +6406,240 @@ fn console_plm_clm_s1st_setvel_and_the_small_ones() {
     assert_eq!(g.race_menu, fnv_game::game::RaceMenu::Creator);
 }
 
+// #8804. Each quest pays on every GameMode run and counts runs independently.
+fn replay_fixture() -> Fixture {
+    const REWARD_XP: u16 = 0x1177; // schemas/script/functions.json
+    let body = [set(var(b's', 1), ex(&[var(b's', 1), a("1"), a("+")])), call(REWARD_XP, &[n(7)])].concat();
+    let mut subs = vec![sub(b"EDID", z("ReplayScript"))];
+    subs.extend(unit(1, &script(&[(0, None, body)]), &[(1, "runs", 1)], &[]));
+    let scpt = record(b"SCPT", 0, QUEST_SCRIPT, &subs);
+    let quest = |id, name: &str, delay: f32| {
+        let mut fields = vec![
+            sub(b"EDID", z(name)),
+            sub(b"SCRI", QUEST_SCRIPT.to_le_bytes().to_vec()),
+            sub(b"DATA", [vec![0; 4], delay.to_le_bytes().to_vec()].concat()),
+            sub(b"INDX", 10i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![0]),
+            sub(b"INDX", 20i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![fnv_game::quest::STAGE_COMPLETE]),
+        ];
+        if id == QUEST {
+            fields.push(sub(b"INDX", 30i16.to_le_bytes().to_vec()));
+            fields.push(sub(b"QSDT", vec![0]));
+            fields.extend(unit(0, &call(SET_STAGE, &[r(1), n(10)]), &[], &[QUEST + 2]));
+        }
+        record(b"QUST", 0, id, &fields)
+    };
+    let quests = [quest(QUEST, "Slow", 0.5), quest(QUEST + 2, "Fast", 0.25), quest(QUEST + 3, "Live", 0.25)].concat();
+    // One quest completed finishes this challenge (DATA type 11 = a statistic, value1 0 =
+    // Quests Completed); its reward script pays 100 XP.
+    let mut reward = vec![sub(b"EDID", z("ReplayChallengeScript"))];
+    let pay = script(&[(fnv_game::game::event::SCRIPT_EFFECT_START, None, call(REWARD_XP, &[n(100)]))]);
+    reward.extend(unit(0x100, &pay, &[], &[]));
+    let challenge_script = record(b"SCPT", 0, QUEST + 4, &reward);
+    let challenge = record(
+        b"CHAL",
+        0,
+        QUEST + 5,
+        &[sub(b"EDID", z("ReplayChallenge")), sub(b"SCRI", (QUEST + 4).to_le_bytes().to_vec()), sub(b"DATA", [[11u32, 1, 0, 0].map(u32::to_le_bytes).concat(), vec![0; 8]].concat())],
+    );
+    let scripts = [scpt, challenge_script].concat();
+    fixture_from_bytes(&[tes4(), top(b"SCPT", &scripts), top(b"QUST", &quests), top(b"CHAL", &challenge)].concat())
+}
+
+fn replay_stage(g: &mut Game, quest: FormId, stage: i32) {
+    g.player.claims.stages.entry(quest).or_default().push(fnv_game::coop_joint::ClaimedStage { stage, line: None });
+    g.replay_claims();
+}
+
+#[test]
+fn replay_waits_for_each_quest_after_loading_and_menu_mode() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    let fast = FormId(QUEST + 2);
+    let live = FormId(QUEST + 3);
+    g.start_quest(fast);
+    g.start_quest(live);
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 10);
+    replay_stage(&mut g, fast, 10);
+    g.loading = true;
+    g.frames(2);
+    g.loading = false;
+    g.menu = Some(fnv_game::game::menus::INVENTORY);
+    g.frames(2);
+    g.menu = None;
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp + 7.0, "only the unrelated quest pays");
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: q() }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp + 21.0, "fast pays again while slow runs muted");
+    g.frames(2);
+    assert_eq!(g.player.xp, xp + 56.0, "all later runs pay");
+    assert!(!g.coop_replaying);
+}
+
+#[test]
+fn replay_does_not_mute_live_rewards_or_a_restarted_quest() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.5;
+    let xp = g.player.xp;
+    g.start_quest(q());
+    assert!(g.replay_claims().is_empty());
+    assert!(!serde_json::to_string(&g.snapshot()).unwrap().contains("coop_replay_hold"));
+    g.tick();
+    assert_eq!(g.player.xp, xp + 7.0);
+    replay_stage(&mut g, q(), 99);
+    g.tick();
+    assert_eq!(g.player.xp, xp + 14.0, "undefined stage");
+    replay_stage(&mut g, q(), 10);
+    g.start_quest(FormId(QUEST + 2));
+    g.tick();
+    assert_eq!(g.player.xp, xp + 21.0, "same frame, different quest");
+    let mut restarted = game(&f);
+    restarted.new_game();
+    replay_stage(&mut restarted, q(), 10);
+    restarted.stop_quest(q());
+    restarted.start_quest(q());
+    let before = restarted.player.xp;
+    restarted.frames(30);
+    assert_eq!(restarted.player.xp, before + 7.0);
+
+    let mut reset = game(&f);
+    reset.new_game();
+    replay_stage(&mut reset, q(), 10);
+    let ctx = Ctx { unit: "test".into(), opcode: 0x11DB, on: None, self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+    reset.call_function(&ctx, &[ArgValue::Value(Value::Ref(QUEST))]); // ResetQuest
+    reset.start_quest(q());
+    let before = reset.player.xp;
+    reset.frames(30);
+    assert_eq!(reset.player.xp, before + 7.0);
+}
+
+#[test]
+fn replay_includes_claims_set_by_an_earlier_result_and_skips_guest_story_ticks() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    let fast = FormId(QUEST + 2);
+    for (quest, stage) in [(q(), 30), (fast, 10)] {
+        g.player.claims.stages.entry(quest).or_default().push(fnv_game::coop_joint::ClaimedStage { stage, line: None });
+        g.player.claims.order.push(quest);
+    }
+    let xp = g.player.xp;
+    assert_eq!(g.replay_claims().len(), 1, "the first result already set the second stage");
+    g.world_logic_off = true;
+    g.story_plugins = vec![0];
+    g.frames(2);
+    g.world_logic_off = false;
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp);
+    g.tick();
+    assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_holds_a_quest_a_result_moves_though_no_claim_names_it() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    let fast = FormId(QUEST + 2);
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 30);
+    assert!(g.quest_state(fast).stages_done.contains(&10), "the first quest's result set it");
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp, "its first run is part of the replay");
+    // Slow's own first run, muted too, comes on the same frame as this one.
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(2.0));
+    assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_restarts_a_helper_on_a_repeated_stage_without_paying_again() {
+    let mut f = replay_fixture();
+    let fast = FormId(QUEST + 2);
+    f.data.quests.get_mut(&fast).unwrap().flags |= fnv_game::quest::ALLOW_REPEATED_STAGES;
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    assert!(g.set_stage(fast, 10));
+    assert!(g.stop_quest(fast));
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 30);
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp);
+    g.tick();
+    assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_pays_no_xp_for_a_challenge_its_completed_quest_finishes() {
+    let f = replay_fixture();
+    let mut live = game(&f);
+    live.new_game();
+    let xp = live.player.xp;
+    live.set_stage(q(), 20);
+    live.tick();
+    assert_eq!(live.player.xp, xp + 100.0, "a quest completed in play pays the challenge");
+
+    let mut g = game(&f);
+    g.new_game();
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 20);
+    assert!(g.player.challenges[&FormId(QUEST + 5)].completed);
+    g.loading = true;
+    g.frames(2);
+    g.loading = false;
+    g.tick();
+    assert_eq!(g.player.xp, xp);
+    assert!(!g.coop_replaying);
+}
+
+#[test]
+fn replay_completion_does_not_claim_a_hosts_live_script_xp() {
+    use fnv_game::coop_rewards::SCRIPT_XP;
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.coop_rewards.on = true;
+    replay_stage(&mut g, q(), 20);
+    assert_eq!(g.coop_rewards.ended, [(q(), false)]);
+    g.start_quest(FormId(QUEST + 3));
+    g.cfg.frame_seconds = 0.25;
+    g.tick();
+    let due: Vec<_> = g.coop_rewards.due(u64::MAX).iter().map(|r| (r.quest, r.xp, r.caps)).collect();
+    assert_eq!(due, [(SCRIPT_XP, 7.0, 0)]);
+}
+
+#[test]
+fn replay_survives_a_save_before_a_waited_hour() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    replay_stage(&mut g, q(), 10);
+    let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+    let xp = back.player.xp;
+    back.begin_rest(false, 2);
+    back.run_quests_for_waited_hour(120.0);
+    assert_eq!(back.var(InstKey::Quest { quest: q() }, 1), Value::Num(1.0));
+    assert_eq!(back.player.xp, xp);
+    back.run_quests_for_waited_hour(120.0);
+    assert_eq!(back.player.xp, xp + 7.0);
+}
+
 /// A co-op guest takes a quest's reward the host completed: the XP as
 /// RewardXP gives it. On a host, caps that reach the player count towards the reward of
 /// a quest completed around then (`coop_rewards`). (The fixture has no caps form, so the
@@ -6386,7 +6663,7 @@ fn a_guest_takes_the_hosts_quest_reward() {
     let frame = g.frame;
     g.coop_rewards.completed(frame, FormId(QUEST));
     let due = g.coop_rewards.due(frame + fnv_game::coop_rewards::AFTER);
-    assert_eq!(due, [fnv_game::coop_rewards::QuestReward { quest: FormId(QUEST), xp: 0.0, caps: 40 }]);
+    assert_eq!(due, [fnv_game::coop_rewards::QuestReward { quest: FormId(QUEST), award: 1, xp: 0.0, caps: 40 }]);
 }
 
 // ---- TTW's extender functions (issue #1408, crate::nvse_ttw) -------------------------
@@ -6684,7 +6961,7 @@ fn built_in_plugins_report_installed() {
     let f = udf_fixture();
     let mut g = game(&f);
     let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({body})\nEnd\n"), Default::default());
-    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "sup nvse plugin"] {
+    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "MLF", "sup nvse plugin"] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(1.0)), "{name}");
         let Ok(XVal::Num(v)) = q(&mut g, &format!("GetPluginVersion \"{name}\"")) else { panic!("{name}") };
         assert!(v > 0.0, "{name}: {v}");
@@ -6696,7 +6973,10 @@ fn built_in_plugins_report_installed() {
     // No script functions; the engine does their work itself (#4491).
     assert_eq!(q(&mut g, "GetPluginVersion \"Engine Optimizations\""), Ok(XVal::Num(100.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));
-    for name in ["yUI", "NVTF", "No Such Plugin"] {
+    // FNV Mod Limit Fix: no open-file cap to lift here, so its checks pass.
+    assert_eq!(q(&mut g, "IsDLLLoaded \"mlf\""), Ok(XVal::Num(1.0)));
+    // yUI is reported only where its files are installed (tests/yui_plugin_version.rs).
+    for name in ["ITR", "NVTF", "No Such Plugin"] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(0.0)), "{name}");
         assert_eq!(q(&mut g, &format!("GetPluginVersion \"{name}\"")), Ok(XVal::Num(-1.0)), "{name}");
     }
@@ -6709,17 +6989,17 @@ fn plugin_questions_are_kept_only_when_asked_for() {
     let f = udf_fixture();
     let mut g = game(&f);
     let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({body})\nEnd\n"), Default::default()).unwrap();
-    q(&mut g, "IsPluginInstalled \"yUI\"");
+    q(&mut g, "IsPluginInstalled \"NVTF\"");
     assert!(g.plugin_questions.is_none());
     g.plugin_questions = Some(Default::default());
-    for body in ["IsPluginInstalled \"yUI\"", "IsPluginInstalled \"yUI\"", "GetPluginVersion \"JIP NVSE Plugin\"", "IsDLLLoaded \"no_such\"", "IsModLoaded \"Nothing.esp\"", "GetModIndex \"Nothing.esp\""] {
+    for body in ["IsPluginInstalled \"NVTF\"", "IsPluginInstalled \"NVTF\"","GetPluginVersion \"JIP NVSE Plugin\"", "IsDLLLoaded \"no_such\"", "IsModLoaded \"Nothing.esp\"", "GetModIndex \"Nothing.esp\""] {
         q(&mut g, body);
     }
     let got = g.plugin_questions.as_mut().unwrap().take();
     let read: Vec<(&str, &str, f64, bool)> = got.iter().map(|x| (x.function.as_str(), x.name.as_str(), x.answer, x.absent())).collect();
     assert_eq!(
         read,
-        [("isplugininstalled", "yUI", 0.0, true), ("getpluginversion", "JIP NVSE Plugin", 57.3, false), ("isdllloaded", "no_such", 0.0, true), ("ismodloaded", "Nothing.esp", 0.0, true), ("getmodindex", "Nothing.esp", 255.0, true)]
+        [("isplugininstalled", "NVTF", 0.0, true), ("getpluginversion", "JIP NVSE Plugin", 57.3, false), ("isdllloaded", "no_such", 0.0, true), ("ismodloaded", "Nothing.esp", 0.0, true), ("getmodindex", "Nothing.esp", 255.0, true)]
     );
 }
 

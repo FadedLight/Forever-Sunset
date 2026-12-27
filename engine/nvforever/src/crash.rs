@@ -49,6 +49,7 @@
 //! in the run log, the console and crash reports ([`redact`]; owner's request 2026-11-06,
 //! #1710).
 
+use bevy::log::tracing;
 use bevy::log::tracing_subscriber;
 use bevy::log::BoxedLayer;
 use bevy::prelude::*;
@@ -652,6 +653,36 @@ pub fn console_layer(_app: &mut App) -> Option<bevy::log::BoxedFmtLayer> {
     Some(Box::new(tracing_subscriber::fmt::Layer::default().with_writer(|| ConsoleWriter)))
 }
 
+/// Lines logged before the log plugin is up (#9425). While the world opens, `main()` logs
+/// with `info!` (the Base Object Swapper's load line, the hNVSE one) before Bevy's
+/// `LogPlugin` sets the global subscriber, and those lines went nowhere. While the guard
+/// lives, this thread's lines go to the run log and the console as the plugin's layers
+/// write them, under the plugin's default filter [design]; the user's `[Log]` levels do
+/// not apply to them. Only this thread's: a line
+/// from a worker thread still goes nowhere. Drop the guard before the log plugin is
+/// added; while it lives it stands in front of the plugin's subscriber on this thread.
+pub fn early_log() -> tracing::subscriber::DefaultGuard {
+    use tracing_subscriber::fmt::writer::BoxMakeWriter;
+    let file = RUN_LOG.get().map(|log| BoxMakeWriter::new(move || RunLogWriter(log)));
+    tracing::subscriber::set_default(early_subscriber(file, BoxMakeWriter::new(|| ConsoleWriter)))
+}
+
+/// [`early_log`]'s subscriber: the log plugin's filter (`RUST_LOG`, else its level and
+/// default directives), a run log layer without colours and a console layer.
+fn early_subscriber(
+    file: Option<tracing_subscriber::fmt::writer::BoxMakeWriter>,
+    console: tracing_subscriber::fmt::writer::BoxMakeWriter,
+) -> impl tracing::Subscriber + Send + Sync {
+    use tracing_subscriber::{layer::SubscriberExt, EnvFilter, Registry};
+    let filter = EnvFilter::try_from_default_env()
+        .or_else(|_| EnvFilter::try_new(format!("info,{}", bevy::log::DEFAULT_FILTER)))
+        .unwrap_or_else(|_| EnvFilter::new("info"));
+    Registry::default()
+        .with(filter)
+        .with(file.map(|w| tracing_subscriber::fmt::layer().with_ansi(false).with_writer(w)))
+        .with(tracing_subscriber::fmt::layer().with_writer(console))
+}
+
 /// A line to the console, redacted (this crate's `eprintln!`, main.rs).
 pub fn eprint_line(args: std::fmt::Arguments<'_>) {
     let text = redact(&args.to_string()).into_owned();
@@ -964,9 +995,27 @@ pub fn tell_player_at_start(text: &str, handoff: bool) {
     let _ = text;
 }
 
+/// Set once by `--unseen` ([`run_unseen`]), before anything else of the process starts.
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This process runs out of sight (`--unseen`): its window is never shown or focused, no
+/// message box waits for anyone, no controller is read, the mouse is never held, the sound
+/// device gets silence and the display may go to sleep. Called before any thread starts.
+pub fn run_unseen() {
+    UNSEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    std::env::set_var(nvf_play::audio_out::MUTE_AID, "1");
+    bevy::winit::leave_mouse_alone();
+    bevy::winit::keep_helper_window_hidden();
+}
+
+/// Whether [`run_unseen`] was called.
+pub fn unseen() -> bool {
+    UNSEEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether [`tell_player_at_start`] shows a message box (which waits for the player).
 fn shows_player(handoff: bool) -> bool {
-    cfg!(windows) && !handoff && !std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run))
+    cfg!(windows) && !handoff && !unseen() && !std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run))
 }
 
 /// The run log's path, when there is one.
@@ -1389,6 +1438,45 @@ pub(crate) fn end_process(code: i32, by: EndBy) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A writer the test reads back.
+    #[derive(Clone, Default)]
+    struct Kept(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Kept {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Kept {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    #[test]
+    fn lines_logged_before_the_log_plugin_reach_the_run_log() {
+        use tracing_subscriber::fmt::writer::BoxMakeWriter;
+        let (file, console) = (Kept::default(), Kept::default());
+        let (f, c) = (file.clone(), console.clone());
+        let guard = tracing::subscriber::set_default(early_subscriber(Some(BoxMakeWriter::new(move || f.clone())), BoxMakeWriter::new(move || c.clone())));
+        tracing::info!(target: "nvforever::world", "base object swapper: 2 file(s), 5 form rule(s), 0 reference rule(s), 1 skipped");
+        tracing::debug!(target: "nvforever::world", "a debug line");
+        tracing::info!(target: "wgpu_core::device", "a wgpu line the default filter holds back");
+        drop(guard);
+        tracing::info!(target: "nvforever::world", "after the guard");
+        let text = file.text();
+        assert!(text.contains(" INFO nvforever::world: base object swapper: 2 file(s), 5 form rule(s), 0 reference rule(s), 1 skipped"), "{text}");
+        assert!(!text.contains('\u{1b}'), "no colours in the run log: {text}");
+        assert!(!text.contains("a debug line") && !text.contains("wgpu line"), "the plugin's filter: {text}");
+        assert!(!text.contains("after the guard"), "nothing once the guard is dropped: {text}");
+        assert!(console.text().contains("base object swapper: 2 file(s)"), "the console gets the line too");
+    }
 
     /// #8480: the Linux log's last line names the exit code.
     #[test]

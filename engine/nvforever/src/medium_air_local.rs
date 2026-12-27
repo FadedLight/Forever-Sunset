@@ -14,9 +14,11 @@
 //! tonemapping.
 
 use crate::fly::FlyCam;
+use crate::lights::SessionLight;
 use crate::medium_air::AirGrid;
 use crate::medium_air_demand::{AirStrengthSetting, AirWanted};
 use crate::medium_air_grid::{AirCamera, AirGpuUniform, AirState, AirViewGpu, AIR_FORMAT, AIR_USAGES};
+use crate::place_layers::{PlaceSlots, Slot};
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_3d, texture_storage_3d, uniform_buffer};
@@ -91,6 +93,10 @@ pub(crate) fn haze_drift_velocity(wind: Vec4) -> Vec2 {
     let byte = if wind.w.is_finite() { wind.w.clamp(0.0, 1.0) * 255.0 } else { 0.0 };
     dir * (22.0 + 1.15 * byte)
 }
+
+/// How fast the dust in a room's lamplight drifts (Bevy XZ, units a second): no wind indoors,
+/// only a slow draught [design] (Nuclear Sunset fork).
+const INDOOR_DRAUGHT: Vec2 = Vec2::new(5.0, 2.5);
 
 /// How far the wind has carried the haze, per noise layer, in that layer's cells: kept in
 /// `f64` within `0..`[`HAZE_LATTICE_PERIOD`] on each axis, so it neither loses precision
@@ -284,10 +290,11 @@ struct Candidate {
     packed: AirLocalLight,
 }
 
-/// True when an optional `RenderLayers` component includes world layer 0 (omitted defaults
-/// to layer 0 in Bevy). Excludes 3D UI/minigame lights on dedicated render layers.
-fn light_on_world_layer(layers: Option<&bevy::camera::visibility::RenderLayers>) -> bool {
-    layers.is_none_or(|l| l.intersects(&bevy::camera::visibility::RenderLayers::layer(0)))
+/// True when an optional `RenderLayers` component includes the current place's layer: 0 (the
+/// default when omitted), or its twin after a seamless door (place_layers.rs). Excludes 3D
+/// UI/minigame lights on dedicated render layers and the lights of a staged place.
+fn light_on_world_layer(layers: Option<&bevy::camera::visibility::RenderLayers>, current: Slot) -> bool {
+    layers.unwrap_or_default().intersects(&bevy::camera::visibility::RenderLayers::layer(current.place()))
 }
 
 /// Pack a candidate light if it lies within range of the camera's forward hemisphere and
@@ -364,16 +371,16 @@ fn consider_light(
 pub(crate) fn collect_air_local_lights(
     wanted: Option<Res<AirWanted>>,
     strength: Option<Res<AirStrengthSetting>>,
-    sky: Option<Res<crate::sky::SkyState>>,
+    (sky, slots): (Option<Res<crate::sky::SkyState>>, Option<Res<PlaceSlots>>),
     world: Option<Res<crate::world::WorldData>>,
     time: Option<Res<Time>>,
     cams: Query<(&GlobalTransform, Option<&AirCamera>), With<FlyCam>>,
     points: Query<
-        (&GlobalTransform, &PointLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>),
+        (&GlobalTransform, &PointLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>, Option<&SessionLight>),
         Without<crate::flashlight::PlayerFlashlight>,
     >,
     spots: Query<
-        (&GlobalTransform, &SpotLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>),
+        (&GlobalTransform, &SpotLight, Option<&ViewVisibility>, Option<&bevy::camera::visibility::RenderLayers>, Option<&SessionLight>),
         Without<crate::flashlight::PlayerFlashlight>,
     >,
     mut wind_drift: Local<HazeDrift>,
@@ -398,17 +405,20 @@ pub(crate) fn collect_air_local_lights(
     let light_unit = crate::sky::light_unit();
     let indoors = air_cam.is_some_and(|c| !c.outdoors) || sky.as_deref().is_some_and(|s| s.interior.is_some());
 
+    let current = slots.as_deref().map_or(Slot::A, |s| s.current);
     let mut candidates: Vec<Candidate> = Vec::with_capacity(64);
-    for (tf, light, vis, layers) in &points {
-        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers) {
+    // A script's bare fill light has no lamp the air could glow around.
+    let lamp = |placed: Option<&SessionLight>| !placed.is_some_and(SessionLight::fills_only);
+    for (tf, light, vis, layers, placed) in &points {
+        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers, current) || !lamp(placed) {
             continue;
         }
         if let Some(c) = consider_light((cam_pos, cam_fwd), tf.translation(), light.color, light.intensity, light.range, None, light_unit, indoors) {
             candidates.push(c);
         }
     }
-    for (tf, light, vis, layers) in &spots {
-        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers) {
+    for (tf, light, vis, layers, placed) in &spots {
+        if vis.is_some_and(|v| !v.get()) || !light_on_world_layer(layers, current) || !lamp(placed) {
             continue;
         }
         let dir = tf.forward().as_vec3();
@@ -476,7 +486,8 @@ pub(crate) fn collect_air_local_lights(
         )
     } else {
         let d = AirLocalLightsUniform::default();
-        (d.haze_params, d.haze_wind, d.haze_drift, d.haze_sun, d.haze_ambient)
+        wind_drift.advance(INDOOR_DRAUGHT, time.as_deref().map_or(0.0, Time::delta_secs).clamp(0.0, 0.25));
+        (d.haze_params, d.haze_wind, wind_drift.uniform(), d.haze_sun, d.haze_ambient)
     };
 
     let mut uniform = AirLocalLightsUniform {
@@ -758,7 +769,7 @@ mod tests {
 
     const LOCAL_WGSL: &str = include_str!("medium_air_local.wesl");
     /// The ground dust's module (ground_dust.wesl), which the local pass imports.
-    const GROUND_DUST_IMPORT: &str = "import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight};";
+    const GROUND_DUST_IMPORT: &str = "import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight, lamp_dust};";
 
     /// The local pass as plain WGSL: the ground dust's module (no imports of its own) in its
     /// import's place, as medium_air_grid.rs `grid_variant` links the shared lookups.
@@ -812,10 +823,14 @@ mod tests {
     #[test]
     fn world_layer_filter_excludes_ui_render_layers() {
         use bevy::camera::visibility::RenderLayers;
-        assert!(light_on_world_layer(None));
-        assert!(light_on_world_layer(Some(&RenderLayers::layer(0))));
-        assert!(light_on_world_layer(Some(&RenderLayers::from_layers(&[0, 3]))));
-        assert!(!light_on_world_layer(Some(&RenderLayers::layer(5))));
+        assert!(light_on_world_layer(None, Slot::A));
+        assert!(light_on_world_layer(Some(&RenderLayers::layer(0)), Slot::A));
+        assert!(light_on_world_layer(Some(&RenderLayers::from_layers(&[0, 3])), Slot::A));
+        assert!(!light_on_world_layer(Some(&RenderLayers::layer(5)), Slot::A), "a place staged behind a door");
+        // After a seamless door the place's lights are on its slot's layer.
+        assert!(light_on_world_layer(Some(&RenderLayers::layer(5)), Slot::B));
+        assert!(!light_on_world_layer(None, Slot::B), "the exterior left behind");
+        assert!(!light_on_world_layer(Some(&RenderLayers::layer(crate::poker_view::POKER_LAYER)), Slot::B));
     }
 
     /// WGSL's `fract`: `x - floor(x)` (Rust's `fract` truncates toward zero instead).
@@ -847,6 +862,41 @@ mod tests {
         let phase = if layer == 0 { Vec2::new(drift.x, drift.y) } else { Vec2::new(drift.z, drift.w) };
         let p = world_xz * (1.0 / cell as f32) - phase;
         (lattice(p.floor()), wfract(p), noise(p))
+    }
+
+    /// The shader's `lamp_dust` near the camera, in f32 as there.
+    fn lamp_dust(p: Vec3, drift: Vec4) -> f32 {
+        let (xz, d) = (Vec2::new(p.x, p.z), Vec2::new(drift.z, drift.w));
+        let a = noise((xz + p.y * Vec2::new(0.62, -0.45)) * (4.0 / 680.0) - 4.0 * d);
+        let b = noise((xz + p.y * Vec2::new(-0.38, 0.71)) * (9.0 / 680.0) - 9.0 * d + Vec2::new(5.3, 21.1));
+        0.55 + 0.90 * (0.62 * a + 0.38 * b)
+    }
+
+    /// The dust in a lamp's light changes where the glow is, not how strong it is as a whole,
+    /// and does not jump where the drift wraps.
+    #[test]
+    fn lamp_dust_keeps_the_glows_strength_and_never_jumps() {
+        let (mut sum, mut least, mut most, mut n) = (0.0f64, f32::MAX, f32::MIN, 0u32);
+        for x in 0..60 {
+            for y in 0..6 {
+                for z in 0..60 {
+                    let v = lamp_dust(Vec3::new(x as f32 * 37.0, y as f32 * 41.0, z as f32 * 43.0), Vec4::ZERO);
+                    (sum, least, most, n) = (sum + f64::from(v), least.min(v), most.max(v), n + 1);
+                }
+            }
+        }
+        let mean = sum / f64::from(n);
+        assert!((mean - 1.0).abs() < 0.08, "{mean}");
+        assert!(least >= 0.55 && most <= 1.45 && most - least > 0.4, "{least}..{most}");
+        let end = HAZE_LATTICE_PERIOD as f32;
+        for at in [Vec3::new(120.0, 30.0, -75.0), Vec3::new(-900.0, 210.0, 640.0)] {
+            let (before, after) = (lamp_dust(at, Vec4::new(0.0, 0.0, end, end)), lamp_dust(at, Vec4::ZERO));
+            assert!((before - after).abs() < 0.01, "{before} {after}");
+        }
+        let linked = local_linked();
+        assert!(linked.contains("dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);"));
+        assert!(linked.contains("(4.0 / 680.0) - 4.0 * drift_cells.zw") && linked.contains("(9.0 / 680.0) - 9.0 * drift_cells.zw"));
+        assert_eq!(HAZE_LAYERS[1].0, 680.0, "the cells the drift is counted in");
     }
 
     #[test]

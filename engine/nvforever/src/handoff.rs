@@ -426,7 +426,8 @@ enum Leaving {
     #[default]
     No,
     /// Asked; saves in flight are still being written. `None`: the main menu.
-    Asked(Option<LoadRequest>),
+    /// The frames since it was asked are counted.
+    Asked(Option<LoadRequest>, u32),
     /// The screen is up since this many frames.
     Covered(Option<LoadRequest>, u32),
     #[cfg(not(target_os = "android"))]
@@ -468,7 +469,7 @@ impl Handoff {
 
     /// Whether what it is leaving for is a load (not the main menu).
     pub fn loading(&self) -> bool {
-        matches!(&self.0, Leaving::Covered(Some(_), _) | Leaving::Asked(Some(_)))
+        matches!(&self.0, Leaving::Covered(Some(_), _) | Leaving::Asked(Some(_), _))
     }
 }
 
@@ -547,11 +548,12 @@ pub fn new_run_args(keep: &[String], what: Option<&LoadRequest>, placement: Opti
 }
 
 /// A successor keeps its profile and measuring aids, but does not repeat the
-/// script clock or driving aids from the run that requested the handoff.
+/// script clock or driving aids from the run that requested the handoff, nor the
+/// launcher's Open test room: a load asks for that save, not the room again.
 #[cfg(any(not(target_os = "android"), test))]
 fn remove_driving_aids(command: &mut std::process::Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
     for key in keys {
-        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || (nvf_play::drives_run(key) && key != EXIT_AID && key != HOLD_AID)) {
+        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || key == nvf_play::test_room::ENV || (nvf_play::drives_run(key) && key != EXIT_AID && key != HOLD_AID)) {
             command.env_remove(&key);
         }
     }
@@ -639,12 +641,26 @@ fn ready_file() -> PathBuf {
     std::env::temp_dir().join(format!("nvforever-handoff-{}-{nanos}.ready", std::process::id()))
 }
 
+/// Frames a load waits so a save asked for in the same frame is seen, queued and begun
+/// before the loading screen comes up (no save is taken under it). A mod's new game saves
+/// and loads its own file so [observed: Nuclear Sunset's new game, 2026-12-24, which
+/// loaded an old file of that name instead].
+const SAVE_SEEN: u32 = 3;
+/// The most frames it waits for a save that stays queued.
+const SAVE_WAIT_MOST: u32 = 600;
+
+/// Whether a load asked for `frames` ago still waits for the saves asked for before it.
+fn save_first(load: bool, frames: u32, queued: bool) -> bool {
+    load && (frames < SAVE_SEEN || (queued && frames < SAVE_WAIT_MOST))
+}
+
 /// The old run's side (module notes, steps 1 and 3): loads asked for while playing
 /// (`LoadRequest`) and the pause menu's return to the main menu (`MainMenuRequest`).
 /// A save not yet on disk (its thumbnail, its writer thread) is waited for.
 #[allow(clippy::too_many_arguments)]
 pub fn leave(
     (mut asked, mut to_menu, mut refused): (MessageReader<LoadRequest>, MessageReader<nvf_play::pause::MainMenuRequest>, MessageReader<nvf_play::save::LoadRefused>),
+    (mut saved, queue): (MessageReader<nvf_play::save::SaveDone>, Option<Res<nvf_play::save::SaveQueue>>),
     (writes, hold, run_time): (Res<SaveWrites>, Option<Res<crate::coop::HoldLeave>>, Option<Res<RunTime>>),
     governor: Option<Res<crate::quality_governor::Governor>>,
     mut handoff: ResMut<Handoff>,
@@ -658,24 +674,30 @@ pub fn leave(
     _main_thread: NonSendMarker,
 ) {
     let handoff = &mut *handoff;
+    let failed: Vec<PathBuf> = saved.read().filter(|s| s.result.is_err()).map(|s| s.path.clone()).collect();
     let why = refused.read().last().map(|r| r.0.clone());
     let request = asked.read().last().cloned().map(Some).or(to_menu.read().last().map(|_| None)).or(why.is_some().then_some(None));
     handoff.1 = why.or(handoff.1.take());
     let h = &mut handoff.0;
     if let Some(r) = request {
         match h {
-            Leaving::No => *h = Leaving::Asked(r),
+            Leaving::No => *h = Leaving::Asked(r, 0),
             _ => info!("load: already going; {} ignored", r.map_or("the main menu".to_string(), |r| r.path.display().to_string())),
         }
     }
     match std::mem::take(h) {
         Leaving::No => {}
         Leaving::HandedOver(file) => *h = Leaving::HandedOver(file),
-        Leaving::Asked(r) if writes.busy() => *h = Leaving::Asked(r),
+        // The save this load reads was asked for with it and could not be written: loading
+        // now would bring back whatever older file has the name.
+        Leaving::Asked(Some(r), _) if failed.contains(&r.path) => {
+            warn!("load: {} not loaded: it could not be saved first", r.path.display());
+        }
+        Leaving::Asked(r, n) if writes.busy() || save_first(r.is_some(), n, queue.is_some_and(|q| q.named_waits())) => *h = Leaving::Asked(r, n + 1),
         // A co-op guest going to the main menu saves its own game first (`crate::coop`;
         // only a guest in a host's world holds).
-        Leaving::Asked(None) if hold.as_deref().is_some_and(|h| h.holds()) => *h = Leaving::Asked(None),
-        Leaving::Asked(r) => {
+        Leaving::Asked(None, n) if hold.as_deref().is_some_and(|h| h.holds()) => *h = Leaving::Asked(None, n),
+        Leaving::Asked(r, _) => {
             cover.write(CoverRequest { to: r.as_ref().and_then(|r| destination_of(r, *location)) });
             *h = Leaving::Covered(r, 0);
         }
@@ -746,6 +768,7 @@ pub fn leave(
             #[cfg(not(target_os = "android"))]
             match started {
                 Ok(child) => {
+                    cover::allow_focus(child.id());
                     info!("load: handing over to a new run with {}", r.as_ref().map_or("--menu".to_string(), |r| format!("--load {}", r.path.display())));
                     let settings = winit.clone();
                     *winit = WinitSettings { focused_mode: UpdateMode::reactive_low_power(WAIT_TICK), unfocused_mode: UpdateMode::reactive_low_power(WAIT_TICK) };
@@ -1119,7 +1142,11 @@ pub fn before_gpu(file: &Path, old: Option<OldWindow>) {
             }
             opened => {
                 // The old window's picture goes up first, so its going is never seen (`cover`).
-                let covered = cover::up_over(pid, old);
+                let covered = cover::up_over(pid, old).map(|at| {
+                    // ... and takes the focus with it, before the old run gives it up.
+                    let focus = if cover::take_focus(pid) { "with the focus" } else { "without the focus: another program has it" };
+                    format!("{at}; {focus}")
+                });
                 let started = Instant::now();
                 let handle = opened.ok();
                 let mut still_going = handle.is_some();
@@ -1239,6 +1266,17 @@ const COVER_FRAMES_UNDER: u32 = 3;
 /// [engineering choice: a window that never seems drawn never holds the cover for good].
 const COVER_MAX_SECS: f64 = 3.0;
 
+/// Logs when the game's window gets or loses the focus and whether it is minimized then, so a
+/// report says whether the keys reached the game: `window: the focus is lost (minimized)`.
+pub fn log_focus(mut events: MessageReader<bevy::window::WindowFocused>, windows: Query<(), With<PrimaryWindow>>, mut had: Local<Option<bool>>, _main_thread: NonSendMarker) {
+    let Some(e) = events.read().filter(|e| windows.contains(e.window)).last() else { return };
+    if had.replace(e.focused) == Some(e.focused) {
+        return;
+    }
+    let minimized = WINIT_WINDOWS.with_borrow(|ws| ws.get_window(e.window).and_then(|w| w.is_minimized())) == Some(true);
+    info!("window: the focus is {}{}", if e.focused { "here" } else { "lost" }, if minimized { " (minimized)" } else { "" });
+}
+
 /// The new run's side: the cover over the change of program ([`cover`]) goes once this
 /// run's window shows, has drawn its own screen for [`COVER_FRAMES_UNDER`] frames, has a
 /// picture in it ([`cover::drawn`]) and is in front ([`cover::in_front`]); at most
@@ -1257,10 +1295,11 @@ pub fn lower_cover(windows: Query<(&Window, &bevy::window::RawHandleWrapper), Wi
         wgpu::rwh::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
         _ => None,
     };
-    if since.is_none() {
-        if let Some(mine) = mine {
+    if let Some(mine) = mine {
+        if since.is_none() {
             cover::raise(mine);
         }
+        cover::pass_focus(mine);
     }
     let (frames, at) = since.get_or_insert((0, Instant::now()));
     *frames += 1;
@@ -1692,10 +1731,10 @@ mod tests {
         assert!(!h.leaving());
         assert!(!h.loading());
         // Asked waits for saves/co-op holds before covering the screen, so leaving() stays false.
-        h.0 = Leaving::Asked(None);
+        h.0 = Leaving::Asked(None, 0);
         assert!(!h.leaving());
         assert!(!h.loading());
-        h.0 = Leaving::Asked(Some(LoadRequest { path: PathBuf::from("save.nvfsave") }));
+        h.0 = Leaving::Asked(Some(LoadRequest { path: PathBuf::from("save.nvfsave") }), 0);
         assert!(!h.leaving());
         assert!(h.loading());
         h.0 = Leaving::Covered(None, 0);
@@ -1711,5 +1750,13 @@ mod tests {
         assert!(!hidden.is_released());
         hidden.released = true;
         assert!(hidden.is_released());
+    }
+
+    #[test]
+    fn a_load_waits_for_the_save_asked_for_with_it() {
+        assert!(save_first(true, 0, false) && save_first(true, SAVE_SEEN - 1, false), "the save may not be queued yet");
+        assert!(!save_first(true, SAVE_SEEN, false));
+        assert!(save_first(true, SAVE_SEEN, true) && !save_first(true, SAVE_WAIT_MOST, true), "queued: waits, not for good");
+        assert!(!save_first(false, 0, true), "the main menu");
     }
 }

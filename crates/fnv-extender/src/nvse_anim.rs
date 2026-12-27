@@ -108,6 +108,12 @@ pub trait NvseAnimGame {
     fn script_sequence_time_for(&self, actor: FormId, path: &str, first: bool) -> f64;
 }
 
+/// The time a play-once clip (Gamebryo's CLAMP cycle) ends at and stays on; `None` for a
+/// clip that loops, or one whose header has no span or speed.
+fn play_once_end(info: &crate::nvse_knvse::SequenceInfo) -> Option<f64> {
+    (info.cycle == 2 && info.frequency > 0.0 && info.end > info.begin).then_some((info.end - info.begin) / info.frequency)
+}
+
 impl NvseAnimGame for Game<'_> {
     /// Read the same established animation clock/offset as GetAnimCurrentTime,
     /// without changing it while the renderer samples the requested pose.
@@ -128,7 +134,7 @@ impl NvseAnimGame for Game<'_> {
         let key = path.replace('/', "\\").to_ascii_lowercase();
         let seq_key = (actor, first, key.clone());
         if let Some(sequence) = self.anim_paths.sequences.get(&seq_key) {
-            if let Some(sc) = self.anim_paths.sequence_clocks.get(&seq_key) {
+            let t = if let Some(sc) = self.anim_paths.sequence_clocks.get(&seq_key) {
                 if !sc.initialized {
                     return f64::from(-f32::MAX);
                 }
@@ -138,6 +144,15 @@ impl NvseAnimGame for Game<'_> {
                 sc.current_time + dg * freq
             } else {
                 self.script_sequence_clock(actor, first) + sequence.clock_offset
+            };
+            // A clamped (play-once) clip holds its last frame, and its time stays at the
+            // clip's end: Realtime Pip-Boy Map lowers the Pip-Boy when `GetAnimCurrentTime
+            // "RealtimePipBoy\Check.kf" == 2` (the clip is 2.0 s); with the clock running on
+            // past it, the map never went down and the Pip-Boy key stayed disabled
+            // [observed: Nuclear Sunset, 2026-12-03; documented: Gamebryo CLAMP cycle].
+            match self.knvse.sequences.get(&key).and_then(play_once_end) {
+                Some(end) if t.is_finite() => t.min(end),
+                _ => t,
             }
         } else if let Some(pose) = self.knvse.pipboy_sequence.as_ref()
             .filter(|pose| actor == FormId::PLAYER_REF && first && pose.path == key)
@@ -203,7 +218,10 @@ impl NvseAnimOwn for Game<'_> {
             if sequence.auto_finish && sequence.stopped.is_none() {
                 if let Some(info) = self.knvse.sequences.get(&key.2) {
                     let t = self.script_sequence_time_for(key.0, &sequence.path, key.1);
-                    if t.is_finite() && info.cycle == 2 && t * info.frequency >= info.end - info.begin {
+                    // Against the very end the time is held at: `end / frequency * frequency`
+                    // can round to just under `end`, and the clip would never finish.
+                    let ended = play_once_end(info).map_or(t * info.frequency >= info.end - info.begin, |end| t >= end);
+                    if t.is_finite() && info.cycle == 2 && ended {
                         stop.push(key.clone());
                     }
                 }

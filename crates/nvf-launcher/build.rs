@@ -25,6 +25,21 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/nvf-launcher.ico");
         res.set_manifest(MANIFEST);
+        // What Windows shows for the program (Task Manager, the file's Details).
+        res.set("ProductName", "Forever Sunset").set("FileDescription", "Forever Sunset");
+        if let Some(build) = fork_build() {
+            res.set("ProductVersion", &build);
+        }
         res.compile().expect("embedding the launcher icon (needs the Windows SDK's rc.exe)");
     }
+}
+
+/// Nuclear Sunset fork: the release this is a build of (`fork::BUILD` of the launcher).
+#[cfg(all(windows, feature = "desktop"))]
+fn fork_build() -> Option<String> {
+    let path = "src/fork.rs";
+    println!("cargo:rerun-if-changed={path}");
+    let text = std::fs::read_to_string(path).ok()?;
+    let rest = text.split_once("pub const BUILD: &str = \"")?.1;
+    rest.split_once('"').map(|(build, _)| build.to_string())
 }

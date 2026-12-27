@@ -11,7 +11,7 @@
 //   location 4 TANGENT   x, y: a shaft's half widths at `a` and `b`, z: its light per pixel,
 //                        w: the card's kind (0 round, 1 shaft, 2 shaft fading from `a`,
 //                        3 a placed light's core and halo, 4 macro town skyglow dome,
-//                        5 macro ground-bounce pool; `CARD_*`);
+//                        5 macro ground-bounce pool, -1 a shaft's round glow; `CARD_*`);
 //   location 5 COLOR     rgb: normalized display colour (0..1); a: strength (merged lights,
 //                        the record's fade, the hand-over with its cell's fade).
 //
@@ -22,9 +22,9 @@
 // `glow.extra.x`). Shaft: the card spans the segment between its ends, widened across by
 // each end's half width (held to the same floors) and facing the camera around its axis
 // (an axial billboard; CPU copy `axial_corners`), its fragments mapped across by their
-// offset from the axis over the half width at that point (`shaft_x`); a shaft shorter on
-// screen than two floors, seen end-on, or with an end behind the camera is drawn as its
-// round card (`shaft_shows`).
+// offset from the axis over the half width at that point (`shaft_x`); a shaft shorter across
+// the line of sight than two floors is drawn as its round card, a card of its own that hands
+// over to the shaft until four floors (`shaft_share`), whichever way the camera faces.
 // Faded out over the reach's last cells (`glow.shape.yz`), by the night (`glow.shape.x`,
 // with the peak; `glow.atmo.x` for macro cards), and a slow shimmer for flickering and
 // pulsing lights. Physical lighting only (`NVF_PHYSICAL_PBR`): the flicker is a fire crackle
@@ -258,51 +258,56 @@ fn vertex(vertex: GlowVertex) -> GlowOut {
     let toward = max(dot(to_cam, back), 0.0);
     var soft_dist = min(pull * toward * 0.85, clamp(own * 0.35, 12.0, 90.0));
     var is_shaft = false;
-    if vertex.shape.w > 0.5 && vertex.shape.w < 2.5 {
-        // A shaft, when it shows as one: both ends in front of the camera, its length on
-        // screen at least two pixel floors, not seen end-on.
+    if vertex.shape.w < 2.5 && abs(vertex.shape.w) > 0.5 {
+        // A shaft, or its round glow (kind -1): how much of its light each gives.
         let a = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position + vertex.offset, 1.0)).xyz;
         let b = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position - vertex.offset, 1.0)).xyz;
-        // Decided once for the whole card, from both ends (the same for all four corners):
-        // both ends between the near and far planes (clip depth within 0..w), neither seen
-        // end-on, and the length on screen at least two floors in output and in render pixels
-        // (CPU copies: `axial_corners`, `shaft_shows`).
-        let ca = position_world_to_clip(a);
-        let cb = position_world_to_clip(b);
+        // The same for all corners of both cards: the shaft's length across the line of sight
+        // to its centre, in floors of output and of render pixels, none seen end-on (CPU
+        // copies: `axial_corners`, `shaft_share`). Nothing here depends on where the camera
+        // faces, so turning it never swaps the two.
         let axis = normalize(b - a);
         let side_a = cross(axis, normalize(view.world_position.xyz - a));
         let side_b = cross(axis, normalize(view.world_position.xyz - b));
-        let in_view = ca.w > 0.0 && cb.w > 0.0 && ca.z >= 0.0 && ca.z <= ca.w && cb.z >= 0.0 && cb.z <= cb.w;
-        if in_view && dot(side_a, side_a) > 1e-8 && dot(side_b, side_b) > 1e-8 {
-            let ndc = (ca.xy / ca.w - cb.xy / cb.w) * 0.5;
-            let length_px = length(ndc * view.viewport.zw);
-            let length_render = length(ndc * view.main_pass_viewport.zw);
-            if length_px >= 2.0 * glow.shape.w && length_render >= 2.0 * glow.extra.z {
-                let at_b = vertex.corner.y > 0.0;
-                let end = select(a, b, at_b);
-                let side = select(side_a, side_b, at_b);
-                // Both ends' drawn half widths at every corner, for the fragment's mapping
-                // across (`shaft_x`).
-                let own_s = max(vertex.shape.xy, vec2<f32>(1e-3));
-                let da = distance(a, view.world_position.xyz);
-                let db = distance(b, view.world_position.xyz);
-                widths = max(own_s, vec2<f32>(floor_half(da), floor_half(db)));
-                let own_w = select(own_s.x, own_s.y, at_b);
-                let half_w = select(widths.x, widths.y, at_b);
-                let end_d = select(da, db, at_b);
-                var end_pull: f32 = 0.0;
-                @if(NVF_PHYSICAL_PBR && DEPTH_PREPASS) {
-                    end_pull = min(min(own_w * 0.35, end_d * 0.02), WALL_PULL);
-                }
-                share = clamp(own_w / half_w, glow.extra.x, 1.0) * vertex.shape.z;
-                let end_to_cam = (view.world_position.xyz - end) / max(end_d, 1e-4);
-                world = end + normalize(side) * (vertex.corner.x * half_w) + end_to_cam * end_pull;
-                corner = vec2<f32>(vertex.corner.x * half_w, select(0.0, 1.0, at_b));
-                kind = vertex.shape.w;
-                // Per-end soft distance so narrow lamp bases are never eaten by the wide end.
-                soft_dist = min(end_pull * max(dot(end_to_cam, back), 0.0) * 0.85, clamp(half_w * 0.65, 12.0, 160.0));
-                is_shaft = true;
+        var as_shaft: f32 = 0.0;
+        if dot(side_a, side_a) > 1e-8 && dot(side_b, side_b) > 1e-8 {
+            let across = length(cross(b - a, to_cam));
+            as_shaft = smoothstep(1.0, 2.0, min(across / (2.0 * glow.shape.w * px.x), across / (2.0 * glow.extra.z * px.y)));
+        }
+        if vertex.shape.w < 0.0 {
+            share *= 1.0 - as_shaft;
+            if as_shaft >= 1.0 {
+                // The shaft gives it all: no card.
+                world = centre;
             }
+        } else if as_shaft <= 0.0 {
+            share = 0.0;
+            world = centre;
+        } else {
+            let at_b = vertex.corner.y > 0.0;
+            let end = select(a, b, at_b);
+            let side = select(side_a, side_b, at_b);
+            // Both ends' drawn half widths at every corner, for the fragment's mapping
+            // across (`shaft_x`).
+            let own_s = max(vertex.shape.xy, vec2<f32>(1e-3));
+            let da = distance(a, view.world_position.xyz);
+            let db = distance(b, view.world_position.xyz);
+            widths = max(own_s, vec2<f32>(floor_half(da), floor_half(db)));
+            let own_w = select(own_s.x, own_s.y, at_b);
+            let half_w = select(widths.x, widths.y, at_b);
+            let end_d = select(da, db, at_b);
+            var end_pull: f32 = 0.0;
+            @if(NVF_PHYSICAL_PBR && DEPTH_PREPASS) {
+                end_pull = min(min(own_w * 0.35, end_d * 0.02), WALL_PULL);
+            }
+            share = clamp(own_w / half_w, glow.extra.x, 1.0) * vertex.shape.z * as_shaft;
+            let end_to_cam = (view.world_position.xyz - end) / max(end_d, 1e-4);
+            world = end + normalize(side) * (vertex.corner.x * half_w) + end_to_cam * end_pull;
+            corner = vec2<f32>(vertex.corner.x * half_w, select(0.0, 1.0, at_b));
+            kind = vertex.shape.w;
+            // Per-end soft distance so narrow lamp bases are never eaten by the wide end.
+            soft_dist = min(end_pull * max(dot(end_to_cam, back), 0.0) * 0.85, clamp(half_w * 0.65, 12.0, 160.0));
+            is_shaft = true;
         }
     }
     out.position = position_world_to_clip(world);

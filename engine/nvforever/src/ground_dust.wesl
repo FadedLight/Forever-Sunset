@@ -64,6 +64,22 @@ fn haze_wisps(world_xz: vec2<f32>, drift_cells: vec4<f32>) -> f32 {
     return 0.28 + 1.10 * smoothstep(0.18, 0.85, n);
 }
 
+// The dust in a lamp's light at `p`: drifting clumps about 170 and 75 units across, so a lamp's
+// glow in the air shows moving dust and not an even ball of light (Nuclear Sunset fork). A mean of
+// about 1 keeps the glow's strength; held to [0.55, 1.45]. The height leans both layers, each its own way, so a
+// clump has a top and a bottom without a third dimension of noise. The drift is the fine haze layer's: 4
+// and 9 cells of these to one of its, whole numbers, so its wrap stays invisible. Far from the camera a
+// grid cell holds many clumps: the pattern fades to 1 there instead of flickering.
+fn lamp_dust(p: vec3<f32>, drift_cells: vec4<f32>, dist: f32) -> f32 {
+    let far = smoothstep(900.0, 2600.0, dist);
+    if far >= 1.0 {
+        return 1.0;
+    }
+    let a = value_noise_2d_periodic((p.xz + p.y * vec2<f32>(0.62, -0.45)) * (4.0 / 680.0) - 4.0 * drift_cells.zw);
+    let b = value_noise_2d_periodic((p.xz + p.y * vec2<f32>(-0.38, 0.71)) * (9.0 / 680.0) - 9.0 * drift_cells.zw + vec2<f32>(5.3, 21.1));
+    return mix(0.55 + 0.90 * (0.62 * a + 0.38 * b), 1.0, far);
+}
+
 // The dust's extinction `h_pos` units above the ground (the caller's band check passed):
 // `dust_sigma` falling off with the scale height `dust_h_scale`, ending between 260 and 540.
 fn ground_dust_density(dust_sigma: f32, h_pos: f32, dust_h_scale: f32) -> f32 {

@@ -180,7 +180,7 @@ mod tests {
         let list = ChoiceList { names: |_| vec!["Classic".into(), "Mark and Fire".into()], chosen: |_| "Classic".into(), pick: |_, _| true, save: |_| "Classic".into(), load: |_, _| true, ask_keep: false };
         add_choice_list(&mut app, setting("vats-style", "Gameplay", "V.A.T.S. style"), list);
         let upscaler = ChoiceList { names: |_| vec!["Off".into(), "DLSS".into(), "Download DLSS...".into()], chosen: |_| "Off".into(), pick: |_, _| true, save: |_| "Off".into(), load: |_, _| true, ask_keep: false };
-        add_choice_list(&mut app, setting("upscaler", "Display", "Upscaler"), upscaler);
+        add_choice_list(&mut app, setting("upscaler", "Graphics", "Upscaler"), upscaler);
         set_choice_action(&mut app, "upscaler", |name| name.starts_with("Download"));
         add_setting(&mut app, setting("a-later-row", "Gameplay", "A later row"));
         add_setting(&mut app, setting("vats-slowdown", "Gameplay", "Time slowdown"));
@@ -194,7 +194,7 @@ mod tests {
         let m = menu_of(w, w.resource::<Settings>());
         assert_eq!((m.version.as_str(), m.layout.clone()), (nvf_build::describe(), layout_stamp()));
         let tabs: Vec<&str> = m.tabs.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(tabs, ["Gameplay", "Display", "Audio"], "in the table's order, a tab with no rows left out");
+        assert_eq!(tabs, ["Gameplay", "Graphics", "Audio"], "in the table's order, a tab with no rows left out");
         let g = &m.tabs[0];
         let heads: Vec<Option<&str>> = g.categories.iter().map(|c| c.heading.as_deref()).collect();
         assert_eq!(heads, [Some("Game"), Some("V.A.T.S."), None], "the table's categories, then the row it does not place");

@@ -2,7 +2,7 @@
 //! on it (#9648).
 
 use crate::game::Game;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use fnv_sim::FormId;
 use std::collections::HashMap;
 
@@ -58,10 +58,10 @@ pub struct Jg7State {
     /// jg7 diagnostics, GetNiLODLevel -1 before any SetNiLODLevel].
     pub lod_level: Option<i64>,
     /// ToggleDisableSaves: the calling script's plugin (its lower-case name) that disabled
-    /// saving. Every console, query and Script Runner call counts as one shared plugin,
-    /// `CONSOLE_OR_RUNTIME` (#7229: those share one mod index
-    /// [documented: "the console ... share one mod index"]).
-    pub saves_disabled_by: BTreeSet<String>,
+    /// saving, with the game time ([`Game::time`]) it last did. Every console, query and
+    /// Script Runner call counts as one shared plugin, `CONSOLE_OR_RUNTIME` (#7229: those
+    /// share one mod index [documented: "the console ... share one mod index"]).
+    pub saves_disabled_by: BTreeMap<String, f64>,
     /// SetUIUpdateSound: 1 quest failed, 2 quest added, 3 quest completed, 4 location
     /// discovered.
     pub ui_sounds: HashMap<i64, FormId>,

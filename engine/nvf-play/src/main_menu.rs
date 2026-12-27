@@ -220,6 +220,8 @@ pub struct MainMenu {
     theme: Option<Theme>,
     logo_aspect: Option<f32>,
     logo_hidden: bool,
+    /// New Game waits for the answer about a raised trait limit (`fnv_game::trait_limit`).
+    trait_ask: bool,
 }
 
 /// Optional Android cover admission. Keep the existing menu until Java's own
@@ -693,7 +695,7 @@ type ChooseParts<'w, 's> = (
     Option<ResMut<'w, crate::split_screen::SplitScreen>>,
     Local<'s, Option<std::path::PathBuf>>,
     Option<Res<'w, crate::split_screen::PlayerTwo>>,
-    Option<Res<'w, crate::script::ScriptState>>,
+    Option<ResMut<'w, crate::script::ScriptState>>,
     Res<'w, bevy::diagnostic::FrameCount>,
     Option<Res<'w, crate::pause::FormOver>>,
 );
@@ -715,7 +717,7 @@ fn choose(
     roots: Query<Entity, With<MenuRoot>>,
     mut last_page: Local<Option<Page>>,
     mut sounds: MessageWriter<crate::ui_sounds::UiSound>,
-    (tweaks, mut auto_done, mut lobby, mut split, mut split_load, bare, script, frame, form_over): ChooseParts,
+    (tweaks, mut auto_done, mut lobby, mut split, mut split_load, bare, mut script, frame, form_over): ChooseParts,
 ) {
     let keys = keys.snapshot();
     use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
@@ -813,9 +815,14 @@ fn choose(
             take = Some(Entry::Continue);
         }
     }
-    if cover_ready { take = Some(Entry::New); }
+    // The trait question was answered: the New Game it held up goes on.
+    if cover_ready || std::mem::take(&mut menu.trait_ask) { take = Some(Entry::New); }
     let Some(e) = take else { return };
     if e == Entry::New {
+        if script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| !rt.game.trait_question_done()) {
+            menu.trait_ask = true;
+            return;
+        }
         if let Some(cover) = cover.as_deref_mut() {
             if !cover.ready { cover.request(); return; }
             cover.requested = false; cover.ready = false;
@@ -1222,6 +1229,44 @@ mod tests {
             assert!(!app.world().resource::<MainMenu>().open && app.world().get_entity(root).is_err());
             app.update();
             assert_eq!(reader.read(app.world().resource::<Messages<crate::intro::PlayIntro>>()).count(), 0);
+        }
+    }
+
+    /// A mod's raised trait limit: New Game asks first and goes on by itself once answered.
+    #[test]
+    fn new_game_asks_about_a_raised_trait_limit_and_goes_on_once_answered() {
+        use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState, InputPlugin};
+        use crate::script_draw::tests::{play_over, record, sub, top};
+        let raised = top(b"GMST", &record(b"GMST", 0, 0x800, &[
+            sub(b"EDID", b"iTraitMenuMaxNumTraits\0".to_vec()), sub(b"DATA", 99i32.to_le_bytes().to_vec()),
+        ]));
+        let play = play_over(&[raised]);
+        for (button, kept) in [(0, Some(5)), (1, None)] {
+            let script = crate::script::ScriptState::over_plugins(play.lo.plugins);
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, InputPlugin))
+                .insert_resource(MainMenu { open: true, selected: 1, ..default() }).insert_resource(script)
+                .init_resource::<Page>().init_resource::<PageRequest>()
+                .init_resource::<crate::pause::PlayClock>().init_resource::<MenuAid>()
+                .add_message::<crate::save::LoadRequest>().add_message::<crate::intro::PlayIntro>()
+                .add_message::<crate::ui_sounds::UiSound>().add_systems(Update, choose);
+            let mut reader = bevy::ecs::message::MessageCursor::<crate::intro::PlayIntro>::default();
+            app.world_mut().write_message(KeyboardInput { key_code: KeyCode::Enter, logical_key: Key::Enter,
+                state: ButtonState::Pressed, repeat: false, text: None, window: Entity::PLACEHOLDER });
+            for _ in 0..3 {
+                app.update();
+                assert_eq!(reader.read(app.world().resource::<Messages<crate::intro::PlayIntro>>()).count(), 0);
+                assert!(app.world().resource::<MainMenu>().open);
+            }
+            let mut st = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            assert_eq!(st.rt.as_ref().unwrap().game.boxes.len(), 1);
+            assert!(st.answer(Some(button), "click"));
+            st.rt.as_mut().unwrap().finish_answer();
+            assert_eq!(st.rt.as_ref().unwrap().game.player.trait_limit, kept);
+            app.update();
+            app.update();
+            assert_eq!(reader.read(app.world().resource::<Messages<crate::intro::PlayIntro>>()).count(), 1);
+            assert!(!app.world().resource::<MainMenu>().open);
         }
     }
 

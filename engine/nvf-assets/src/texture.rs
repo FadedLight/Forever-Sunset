@@ -17,7 +17,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::asset::AssetHandleProvider;
 use fnv_dds::{block_alpha, to_rgba8, Dds, DdsHeader, DdsLevels, Format};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 /// The interpretation requested by a texture consumer. Linear data is never
@@ -127,6 +127,19 @@ pub struct Residency {
 type CachedTexture = (Handle<Image>, TextureFormat, bool);
 type CachedTextures = HashMap<(String, TextureUsage), Option<CachedTexture>>;
 
+/// What makes two texture files the same picture for the cache: the hash of their bytes and
+/// how they are read (cube or not, usage, clamped edges, whether the device samples BC).
+type ShareKey = ([u8; 32], bool, TextureUsage, bool, bool, u8, u32);
+
+/// What content sharing has done so far ([`TextureCache::sharing_stats`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SharingStats {
+    /// Textures answered with another path's identical picture instead of decoding again.
+    pub hits: u64,
+    /// File bytes those hits did not decode and did not keep a second copy of.
+    pub bytes: u64,
+}
+
 /// Loaded textures by (VFS path, usage); `None` remembers a failure.
 /// Each loaded handle retains its source's alpha classification.
 #[derive(Resource, Default)]
@@ -150,6 +163,13 @@ pub struct TextureCache {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     mesh_normals_changed: bool,
     pub failures: Vec<String>,
+    /// Content sharing ([`Self::set_content_sharing`]): off by default.
+    sharing: bool,
+    /// The images made so far by what their file held, while sharing is on. Ids, not
+    /// handles: the cache keeps no second hold on an image, so the sweep (`release.rs`)
+    /// frees one as before.
+    shared: HashMap<ShareKey, (AssetId<Image>, TextureFormat, bool)>,
+    shared_stats: SharingStats,
     /// The residency record of each flat texture held, by the same key as `map` and
     /// `clamped` ([`Self::residency`]); dropped with the last of its entries.
     residency: HashMap<(String, TextureUsage), Residency>,
@@ -170,6 +190,24 @@ pub struct TextureCache {
 }
 
 impl TextureCache {
+    /// Share one image between texture files with the same bytes (a mod's copy of a vanilla
+    /// texture, the same file in two archives): the second path is answered with the first's
+    /// picture and the file is not decoded again [design: docs/design/engram-cache.md;
+    /// `notes/engram-cache-plan.md` step 2]. Off by default. What differs between the two
+    /// paths is only the image's debug label and the per-path notes `authored` keeps
+    /// (the sRGB warning and the source note), which the first path made.
+    pub fn set_content_sharing(&mut self, on: bool) {
+        self.sharing = on;
+        if !on {
+            self.shared.clear();
+        }
+    }
+
+    /// What content sharing saved since the start.
+    pub fn sharing_stats(&self) -> SharingStats {
+        self.shared_stats
+    }
+
     /// The state shared with the worker threads, for a background task to ask a texture's
     /// alpha of ([`WorkerTextures::solid_texels`]).
     pub fn worker_textures(&self) -> Arc<WorkerTextures> {
@@ -602,6 +640,49 @@ pub fn set_anisotropy(clamp: u16) {
     ANISOTROPY.store(clamp.clamp(1, 16), Ordering::Relaxed);
 }
 
+/// The largest side a texture made from now on keeps; 0: no cap. Set by the GPU memory
+/// budget (nvforever `memory_budget.rs`) when the card's memory runs short.
+static MAX_SIDE: AtomicU32 = AtomicU32::new(0);
+
+/// Cap the side of textures made from now on (0: no cap). Textures already made keep
+/// their size until their cache lets them go.
+pub fn set_max_texture_side(side: u32) {
+    MAX_SIDE.store(side, Ordering::Relaxed);
+}
+
+/// The current cap on a texture's side (0: none).
+pub fn max_texture_side() -> u32 {
+    MAX_SIDE.load(Ordering::Relaxed)
+}
+
+/// How many of a texture's largest mip levels to leave out so that its largest side is at
+/// most `cap`: a file that carries its smaller levels needs no resampling, the next level
+/// down is the same picture at half the size. Never leaves out the last level, and for a
+/// block-compressed texture (`block`) stops before a level whose sides are not multiples of
+/// 4, which the GPU does not take as a block texture's base. `cap` 0: none left out.
+/// [observed 2026-11-20: Nuclear Sunset outdoors at 4K held 7673 MB of a 6085 MB GPU budget
+/// on an 8 GB card and every GPU pass slowed tenfold; most of its textures are 2048-4096
+/// with full mip chains]
+pub fn levels_to_skip(w: u32, h: u32, count: usize, cap: u32, block: bool) -> usize {
+    if cap == 0 {
+        return 0;
+    }
+    let side = |k: usize| ((w >> k).max(1), (h >> k).max(1));
+    let mut k = 0;
+    while k + 1 < count {
+        let (lw, lh) = side(k);
+        if lw.max(lh) <= cap {
+            break;
+        }
+        let (nw, nh) = side(k + 1);
+        if block && (nw % 4 != 0 || nh % 4 != 0) {
+            break;
+        }
+        k += 1;
+    }
+    k
+}
+
 /// How many of the largest mip levels every flat texture the cache makes from now on leaves
 /// out (#3780). Full size is 0; Half and Quarter are 1 and 2. [design: the levels left out
 /// are never uploaded, so the texture takes a quarter or a sixteenth of the video memory]
@@ -806,6 +887,10 @@ enum LevelsOut {
     /// Texture streaming's first load of a texture whose floor is the setting's request:
     /// [`stream_start_level`], or the setting's count where the file is too short for it.
     Start(u8),
+    /// The setting's request `skip` under a cap on the largest side ([`max_texture_side`]):
+    /// the more of what the two leave out ([`levels_to_skip`]); with `stream`, texture
+    /// streaming's start from there.
+    Capped { skip: u8, cap: u32, stream: bool },
 }
 
 impl LevelsOut {
@@ -816,6 +901,11 @@ impl LevelsOut {
             LevelsOut::Setting(requested) => skip_levels(width, height, levels, requested, blocks),
             LevelsOut::Exact(n) => n as usize,
             LevelsOut::Start(floor) => stream_start_level(u32::from(floor), levels).map_or_else(|| skip_levels(width, height, levels, floor, blocks), |l| l as usize),
+            LevelsOut::Capped { skip, cap, stream } => {
+                let floor = skip_levels(width, height, levels, skip, blocks).max(levels_to_skip(width, height, levels as usize, cap, blocks));
+                let start = if stream { stream_start_level(floor as u32, levels) } else { None };
+                start.map_or(floor, |l| l as usize)
+            }
         }
     }
 
@@ -824,7 +914,7 @@ impl LevelsOut {
         match self {
             LevelsOut::Setting(requested) => requested > 0,
             LevelsOut::Exact(n) => n > 0,
-            LevelsOut::Start(_) => true,
+            LevelsOut::Start(_) | LevelsOut::Capped { .. } => true,
         }
     }
 }
@@ -1184,17 +1274,27 @@ fn load_file(data: &GameData, file: &str, cube: bool, usage: TextureUsage, bc_su
 fn load_file_as(data: &GameData, file: &str, cube: bool, usage: TextureUsage, bc_supported: bool, ahead: Option<Vec<u8>>, skip: u8, stream: bool) -> Result<DecodedTexture, String> {
     let stream = stream && !cube;
     // The menus' pictures keep their full size ([`keeps_full_size`]).
-    let skip = if keeps_full_size(file) { 0 } else { skip };
-    let out = if stream { LevelsOut::Start(skip) } else { LevelsOut::Setting(skip) };
+    let full = keeps_full_size(file);
+    let skip = if full { 0 } else { skip };
+    let cap = if full { 0 } else { max_texture_side() };
+    let out = match (cap, stream) {
+        (0, true) => LevelsOut::Start(skip),
+        (0, false) => LevelsOut::Setting(skip),
+        _ => LevelsOut::Capped { skip, cap, stream },
+    };
     let mut decoded = load_levels(data, file, cube, usage, bc_supported, ahead, out, &mut ReadTimes::default())?;
     if !cube {
+        // Under a size cap no later reload may be sharper than the cap allows either.
+        let (w, h) = decoded.file_size;
+        let capped = levels_to_skip(w, h, decoded.file_levels as usize, cap, decoded.image.texture_descriptor.format.is_compressed()) as u32;
+        let floor = u32::from(skip).max(capped);
         decoded.residency = Some(Residency {
             path: file.to_string(),
             source: data.vfs.source_kind(file),
             file_levels: decoded.file_levels,
             top_level: decoded.top_level,
-            floor: u32::from(skip),
-            streamed: stream && stream_start_level(u32::from(skip), decoded.file_levels).is_some(),
+            floor,
+            streamed: stream && stream_start_level(floor, decoded.file_levels).is_some(),
         });
     }
     Ok(decoded)
@@ -2017,6 +2117,27 @@ impl TextureCache {
         // The file behind the key: a cube map's key is its path with [`CUBE_KEY`] added.
         let (file, cube) = split_cube(&path);
         let ahead = self.ahead.remove(file).map(|(bytes, _)| bytes);
+        // The same bytes as a picture already made: that picture, if it is still alive. Not
+        // with texture streaming, which changes an image's levels in place.
+        let sharing = self.sharing && !streaming();
+        let ahead = if sharing { ahead.or_else(|| data.read(file)) } else { ahead };
+        let share_key = match (&ahead, sharing) {
+            (Some(bytes), true) => Some((*blake3::hash(bytes).as_bytes(), cube, usage, clamp, bc, mip_skip(), max_texture_side())),
+            _ => None,
+        };
+        if let Some(key) = &share_key {
+            if let Some(&(id, format, lacks_alpha)) = self.shared.get(key) {
+                if let Some(handle) = images.get_strong_handle(id) {
+                    self.shared_stats.hits += 1;
+                    self.shared_stats.bytes += ahead.as_ref().map_or(0, |b| b.len() as u64);
+                    let found = Some((handle, format, lacks_alpha));
+                    (if clamp { &mut self.clamped } else { &mut self.map }).insert((path, usage), found.clone());
+                    self.generation += 1;
+                    return found;
+                }
+                self.shared.remove(key);
+            }
+        }
         let result = load_file_as(data, file, cube, usage, bc, ahead, mip_skip(), stream);
         let handle = match result {
             Ok(DecodedTexture { mut image, lacks_alpha, srgb_code, source, file_size, residency, .. }) => {
@@ -2046,7 +2167,11 @@ impl TextureCache {
                     }
                 }
                 let format = image.texture_descriptor.format;
-                Some((images.add(image), format, lacks_alpha))
+                let handle = images.add(image);
+                if let Some(key) = share_key {
+                    self.shared.insert(key, (handle.id(), format, lacks_alpha));
+                }
+                Some((handle, format, lacks_alpha))
             }
             Err(e) => {
                 texture_failed(&mut self.failures, &path, &e);
@@ -2478,6 +2603,14 @@ pub enum SolidTexels {
     /// Of the texels a lower cut would take (`nif_spawn::SOLID_CORE_CUT`), all but a quarter at
     /// most are solid: the rest are the edges of what is solid (a border, a filtered seam).
     Mostly,
+    /// [`SolidTexels::Mostly`], and three quarters of all its texels are solid, but fewer than
+    /// nine tenths: a surface to the eye with a see-through part of a quarter at most, such as
+    /// an atlas with a pane (the Marigold Station mutagen tank's `MS04Mutagen01.dds`: 87.9 %,
+    /// #8960). As [`SolidTexels::Whole`], its shapes without an environment map have their core
+    /// at all times ([`SolidTexels::core_at_all_times`]); unlike it, it makes no blended shape
+    /// write depth in the main pass (`nif_spawn::blend_writes_depth`: that draw would put the
+    /// pane's depth over what is behind it) [engineering choice].
+    Surface,
     /// [`SolidTexels::Mostly`], and nine tenths of all its texels are solid: a surface to the eye
     /// with little that is see-through (the Goodsprings water tank's: 96 %). Its shapes without
     /// an environment map have their core at all times, not for the light in the air alone (#4290) [engineering choice].
@@ -2490,8 +2623,17 @@ impl SolidTexels {
         match self {
             SolidTexels::None => None,
             SolidTexels::Some => Some(crate::nif_spawn::SOLID_CORE_CUT_THIN),
-            SolidTexels::Mostly | SolidTexels::Whole => Some(crate::nif_spawn::SOLID_CORE_CUT),
+            SolidTexels::Mostly | SolidTexels::Surface | SolidTexels::Whole => Some(crate::nif_spawn::SOLID_CORE_CUT),
         }
+    }
+
+    /// Whether a shape of this texture without an environment map has its solid core at all
+    /// times, indoors and at night too, not under the light in the air alone: three quarters
+    /// or more of its texels are solid ([`SolidTexels::Surface`], [`SolidTexels::Whole`]). Its
+    /// blended triangles would otherwise paint in their stored order, the far side over the
+    /// near one (#4290, #8960) [engineering choice].
+    pub fn core_at_all_times(self) -> bool {
+        matches!(self, SolidTexels::Surface | SolidTexels::Whole)
     }
 
     /// From how many texels there are, how many the lower cut would take and how many are solid.
@@ -2499,6 +2641,8 @@ impl SolidTexels {
         match solid {
             0 => SolidTexels::None,
             n if n * 10 >= all * 9 => SolidTexels::Whole,
+            // Three quarters of all are three quarters of those taken too (taken <= all).
+            n if n * 4 >= all * 3 => SolidTexels::Surface,
             n if n * 4 >= taken * 3 => SolidTexels::Mostly,
             _ => SolidTexels::Some,
         }
@@ -3062,14 +3206,19 @@ mod tests {
         // Nine tenths of all the texels: 9 blocks of 10, not 8, clear ones counted.
         let of_ten = |solid: usize| [vec![dxt5_block(255); solid], vec![dxt5_block(0); 10 - solid]].concat().concat();
         assert_eq!(solidity(&of_ten(9), 40), Some(SolidTexels::Whole));
-        assert_eq!(solidity(&of_ten(8), 40), Some(SolidTexels::Mostly));
+        // Three quarters of all (#8960): 8 of 10 and not quite 3 of 4 (7 of 10) apart.
+        assert_eq!(solidity(&of_ten(8), 40), Some(SolidTexels::Surface));
+        assert_eq!(solidity(&of_ten(7), 40), Some(SolidTexels::Mostly));
         assert_eq!(SolidTexels::Whole.cut(), SolidTexels::Mostly.cut());
+        assert_eq!(SolidTexels::Surface.cut(), SolidTexels::Mostly.cut());
         assert_eq!(solidity(&dxt5_block(249), 4), Some(SolidTexels::None));
         // Clear texels do not count against it; a pane's do, though one texel is solid.
         assert_eq!(solidity(&[dxt5_block(0), dxt5_block(255)].concat(), 8), Some(SolidTexels::Mostly));
         assert_eq!(solidity(&[dxt5_block(230), dxt5_block(230), dxt5_block(255)].concat(), 12), Some(SolidTexels::Some));
-        // A border of 230 on three blocks of 255 is the edge of what is solid.
-        assert_eq!(solidity(&[dxt5_block(255), dxt5_block(255), dxt5_block(255), dxt5_block(230)].concat(), 16), Some(SolidTexels::Mostly));
+        // A border of 230 on three blocks of 255 is the edge of what is solid (three quarters of
+        // all are solid); beside a clear block too, the same edge of less (three fifths solid).
+        assert_eq!(solidity(&[dxt5_block(255), dxt5_block(255), dxt5_block(255), dxt5_block(230)].concat(), 16), Some(SolidTexels::Surface));
+        assert_eq!(solidity(&[dxt5_block(255), dxt5_block(255), dxt5_block(255), dxt5_block(0), dxt5_block(230)].concat(), 20), Some(SolidTexels::Mostly));
         assert_eq!(super::alpha_solidity(&dds(b"DXT1", 4, 4, &dxt1)), Some(SolidTexels::Mostly));
         assert_eq!((SolidTexels::None.cut(), SolidTexels::Some.cut(), SolidTexels::Mostly.cut()), (None, Some(0.98), Some(0.88)));
         // #9783: a lamp post with a glass globe in one texture, 87 % solid and 13 % at 217: the
@@ -3088,13 +3237,35 @@ mod tests {
             block
         });
         assert_eq!(super::alpha_solidity(&dds(b"DXT5", 1, 4, &pane)), Some(SolidTexels::None));
-        assert_eq!(super::alpha_solidity(&dds(b"DXT5", 4, 4, &pane)), Some(SolidTexels::Mostly));
+        assert_eq!(super::alpha_solidity(&dds(b"DXT5", 4, 4, &pane)), Some(SolidTexels::Surface), "12 of 16 solid");
         assert_eq!(super::alpha_solidity(b"not a dds"), None);
         // DXT3: explicit 4-bit alphas, 0x0F → 255 then 0.
         let mut dxt3 = [0u8; 16];
         dxt3[..8].copy_from_slice(&[0x0F; 8]);
         let s = alpha_shares(&dds(b"DXT3", 4, 4, &dxt3)).unwrap();
         assert_eq!(s, AlphaShares { clear: 0.5, opaque: 0.5, partial: 0.0 });
+    }
+
+    /// #8960: the Marigold Station mutagen tank's `MS04Mutagen01.dds` (DXT5, 512 x 512), its
+    /// counts as the issue gives them [observed: 262,144 texels, 232,567 at 225 (the 0.88 cut)
+    /// or above, 230,500 (87.9 %) at 250 or above]. Below the nine tenths of `Whole`, at or above
+    /// the three quarters of `Surface`: its core at all times, at the 0.88 cut. The water tank's
+    /// 96 % stays `Whole`; a texture of 74 % solid and nothing else above the cut is `Mostly`,
+    /// its core under the light in the air alone.
+    #[test]
+    fn the_mutagen_tanks_atlas_has_its_core_at_all_times() {
+        use super::SolidTexels;
+        let tank = SolidTexels::of(512 * 512, 232_567, 230_500);
+        assert_eq!(tank, SolidTexels::Surface);
+        assert!(tank.core_at_all_times());
+        assert_eq!(tank.cut(), Some(crate::nif_spawn::SOLID_CORE_CUT));
+        assert!(SolidTexels::of(100, 96, 96).core_at_all_times());
+        assert_eq!(SolidTexels::of(100, 96, 96), SolidTexels::Whole);
+        assert_eq!(SolidTexels::of(100, 74, 74), SolidTexels::Mostly);
+        assert_eq!(SolidTexels::of(100, 75, 75), SolidTexels::Surface);
+        for t in [SolidTexels::None, SolidTexels::Some, SolidTexels::Mostly] {
+            assert!(!t.core_at_all_times(), "{t:?}");
+        }
     }
 
     #[test]
@@ -3465,6 +3636,39 @@ pub(crate) mod bc5_tests {
         let fallback = dds_texture(&ati2, TextureUsage::Normal, false, false).unwrap();
         assert_eq!(fallback.image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
         assert_eq!(fallback.image.data.as_deref(), Some([255, 0, 128, 255].repeat(16).as_slice()));
+    }
+
+    #[test]
+    fn a_size_cap_leaves_out_the_largest_levels() {
+        // No cap, or already small enough: nothing left out.
+        assert_eq!(levels_to_skip(4096, 4096, 13, 0, true), 0);
+        assert_eq!(levels_to_skip(1024, 1024, 11, 2048, true), 0);
+        // 4096 under a 2048 cap starts one level down; under 1024, two.
+        assert_eq!(levels_to_skip(4096, 4096, 13, 2048, true), 1);
+        assert_eq!(levels_to_skip(4096, 2048, 13, 1024, true), 2);
+        // A file without its smaller levels cannot be shrunk this way.
+        assert_eq!(levels_to_skip(4096, 4096, 1, 1024, true), 0);
+        // Never past the last level.
+        assert_eq!(levels_to_skip(64, 64, 3, 4, false), 2);
+        // A block texture stops before a base whose sides are not multiples of 4.
+        assert_eq!(levels_to_skip(8, 8, 4, 1, true), 1);
+        assert_eq!(levels_to_skip(8, 8, 4, 1, false), 3);
+    }
+
+    #[test]
+    fn a_capped_texture_uploads_from_the_first_level_that_fits() {
+        // BC1: 8 bytes a 4x4 block. 16x16 with three levels: 16 blocks, 4, 1.
+        let payload: Vec<u8> = [vec![1; 16 * 8], vec![2; 4 * 8], vec![3; 8]].concat();
+        let bytes = dds(b"DXT1", 16, 16, 3, &payload);
+        let full = dds_image_unguarded(&bytes, TextureUsage::Color, true, false, 0).unwrap().image;
+        assert_eq!((full.width(), full.height(), full.texture_descriptor.mip_level_count), (16, 16, 3));
+        let cap = LevelsOut::Capped { skip: 0, cap: 8, stream: false };
+        let capped = dds_image_levels(&bytes, TextureUsage::Color, true, false, cap).unwrap().image;
+        assert_eq!((capped.width(), capped.height(), capped.texture_descriptor.mip_level_count), (8, 8, 2));
+        assert_eq!(capped.data.as_deref(), Some([vec![2; 4 * 8], vec![3; 8]].concat().as_slice()));
+        // A font sheet (top level only) is never capped.
+        let top = dds_image_levels(&bytes, TextureUsage::Color, true, true, cap).unwrap().image;
+        assert_eq!((top.width(), top.texture_descriptor.mip_level_count), (16, 1));
     }
 
     #[test]
@@ -4161,6 +4365,38 @@ mod dx10_tests {
         assert_eq!(cache.generation, gen_before + 1);
         assert_eq!(cache.map.get(&key), Some(&None));
         assert_eq!(cache.failures.len(), 1);
+    }
+
+    /// Two paths holding the same bytes share one image when content sharing is on, are two
+    /// images when it is off, and a path with other bytes never shares (engram plan, step 2).
+    #[test]
+    fn identical_files_share_one_image_only_when_content_sharing_is_on() {
+        let owned = bc5_tests::OwnedData::new();
+        let bytes = std::fs::read(owned.root().join("textures/old.dds")).unwrap();
+        std::fs::write(owned.root().join("textures/copy.dds"), &bytes).unwrap();
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 0xff;
+        std::fs::write(owned.root().join("textures/other.dds"), &other).unwrap();
+        // The archive index is read when the data opens: open it again with the new files.
+        let data = GameData::new(Arc::new(fnv_vfs::Vfs::open(owned.root(), &[]).unwrap()), Arc::new(fnv_nif::Schema::default()));
+        let load = |cache: &mut TextureCache, images: &mut Assets<Image>, name: &str| cache.load_key(format!("textures\\{name}"), TextureUsage::Color, false, &data, images, None).map(|t| t.0.id());
+
+        let mut images = Assets::<Image>::default();
+        let mut cache = TextureCache::default();
+        let (a, b) = (load(&mut cache, &mut images, "old.dds"), load(&mut cache, &mut images, "copy.dds"));
+        assert!(a.is_some() && b.is_some() && a != b, "off: each file its own image");
+        assert_eq!(cache.sharing_stats(), SharingStats::default());
+
+        let mut images = Assets::<Image>::default();
+        let mut cache = TextureCache::default();
+        cache.set_content_sharing(true);
+        let a = load(&mut cache, &mut images, "old.dds");
+        let b = load(&mut cache, &mut images, "copy.dds");
+        let c = load(&mut cache, &mut images, "other.dds");
+        assert!(a.is_some() && a == b, "on: the copy is the same image");
+        assert!(c.is_some() && c != a, "other bytes: its own image");
+        assert_eq!(cache.sharing_stats(), SharingStats { hits: 1, bytes: bytes.len() as u64 });
+        assert_eq!(images.len(), 2, "two pictures decoded, not three");
     }
 
     /// A texture warmed on a read-pool thread ([`TextureWarmer`]) is taken by the
