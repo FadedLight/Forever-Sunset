@@ -484,17 +484,14 @@ fn with_aids(base: Tuning, var: fn(&str) -> Option<String>, bounded: fn(&str, f3
 /// Whether the rows (no aid of the RT effects set) ask for the RT effects: the lamp shadows, or
 /// a look's contact rays (rt_shadows.rs `arm`).
 pub(crate) fn effects_wanted() -> bool {
-    effects_wanted_of(choice().lamp_shadows, nvf_assets::authored::physical_pbr(), tuning())
+    effects_wanted_of(choice().lamp_shadows, tuning())
 }
 
-/// [`effects_wanted`] for the lamp shadows row, Physical lighting (`physical`) and the look's
-/// display values. The lamp shadows row asks only without Physical lighting, as the shared rule
-/// that greys it there says (nvf_settings_layout `NEEDS_CHOICE`; its stored value is kept while
-/// greyed): their hook edits the display-value lamp loop and is not made under Physical
-/// lighting (lights.rs), so the hard arm would start, check the device and run its systems for
-/// nothing. The look gives no display values there ([`base_of`]).
-fn effects_wanted_of(lamp_shadows: bool, physical: bool, look: Option<Tuning>) -> bool {
-    (lamp_shadows && !physical) || look.is_some_and(|t| t.contact)
+/// [`effects_wanted`] for the lamp shadows row (in either lighting: both lamp loops hold their
+/// hook, lights.rs) and the look's display values, of which it gives none under Physical
+/// lighting ([`base_of`]).
+fn effects_wanted_of(lamp_shadows: bool, look: Option<Tuning>) -> bool {
+    lamp_shadows || look.is_some_and(|t| t.contact)
 }
 
 /// A feature's device answer, as the page greys it.
@@ -956,21 +953,21 @@ mod tests {
     fn under_physical_the_look_asks_for_no_contact() {
         for look in Look::ALL {
             assert_eq!(base_of(None, look, true), None, "{look:?}");
-            assert!(!effects_wanted_of(false, true, base_of(None, look, true)), "{look:?}: no RT effects for the look alone");
-            assert!(!effects_wanted_of(true, true, base_of(None, look, true)), "{look:?}: the lamp shadows row, kept on while greyed, does not ask either");
-            assert!(effects_wanted_of(true, false, base_of(None, look, false)), "{look:?}: the lamp shadows row asks without Physical lighting");
+            assert!(!effects_wanted_of(false, base_of(None, look, true)), "{look:?}: no RT effects for the look alone");
+            assert!(effects_wanted_of(true, base_of(None, look, true)), "{look:?}: the lamp shadows row asks under Physical lighting too");
+            assert!(effects_wanted_of(true, base_of(None, look, false)), "{look:?}: the lamp shadows row asks without Physical lighting");
             // The Pip-Boy light's bounce as live.rs takes it: the look's gain, else 1.
             assert_eq!(base_of(None, look, true).map_or(1.0, |t| t.gain), 1.0, "{look:?}: the Pip-Boy bounce not scaled twice");
         }
         for look in [Look::Softer, Look::Pronounced] {
             assert_eq!(base_of(None, look, false), look.preset(), "{look:?}: the display look");
-            assert!(effects_wanted_of(false, false, base_of(None, look, false)), "{look:?}: its contact rays");
+            assert!(effects_wanted_of(false, base_of(None, look, false)), "{look:?}: its contact rays");
         }
         assert_eq!(base_of(None, Look::Faithful, false), None);
         for physical in [false, true] {
             assert_eq!(base_of(Some("pronounced"), Look::Faithful, physical), Some(AID_BASE), "the aid, as before");
             assert_eq!(base_of(Some("0"), Look::Pronounced, physical), None, "the aid set to anything else: faithful");
-            assert!(!effects_wanted_of(false, physical, base_of(Some("pronounced"), Look::Faithful, physical)), "the aid's base has no contact rays");
+            assert!(!effects_wanted_of(false, base_of(Some("pronounced"), Look::Faithful, physical)), "the aid's base has no contact rays");
         }
     }
 
@@ -1445,11 +1442,11 @@ mod tests {
         assert_eq!(status(&app, CHARACTERS_KEY), None);
         assert_eq!(status(&app, CLUSTERS_KEY), Some("Needs Ray-traced character shadows."));
         app.world_mut().resource_mut::<Graphics>().rt_lamp_shadows = false;
-        // Physical lighting on as well: the outdoors part and the lamp shadows greyed, the look
-        // live (it sets the bounce's gain there).
+        // Physical lighting on as well: the outdoors part greyed, the lamp shadows live, and the
+        // look (it sets the bounce's gain there).
         app.world_mut().resource_mut::<Graphics>().physical_pbr = true;
         assert_eq!((status(&app, BOUNCE_KEY), status(&app, LOOK_KEY)), (None, None));
-        assert_eq!((status(&app, OUTDOORS_KEY), status(&app, LAMP_SHADOWS_KEY)), (physical, physical));
+        assert_eq!((status(&app, OUTDOORS_KEY), status(&app, LAMP_SHADOWS_KEY)), (physical, None));
         // Both off again: the bounce light's need named first.
         app.world_mut().resource_mut::<Graphics>().rt_bounce_light = false;
         assert_eq!((status(&app, OUTDOORS_KEY), status(&app, LAMP_SHADOWS_KEY), status(&app, LOOK_KEY)), (needs, needs, needs));

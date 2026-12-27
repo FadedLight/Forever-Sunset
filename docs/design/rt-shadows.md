@@ -507,11 +507,11 @@ only with the bounce light's refusal (its fit still acts without the contact ray
 a row only while it is off (a look: Faithful, `rt_settings::refused_status`): a greyed row takes no
 edit, so a row stored on would stay on, refused at every start, with no way to turn it off in the
 game. While on it stays live and its note says the refusal (`refused_note`, "No ray tracing on this
-GPU, so this does nothing. It can be turned off, not on again."); once off it greys. Under Physical
-lighting the lamp loop's hook is not installed, so the lamp shadows row is greyed there
-(`nvf_settings_layout::NEEDS_CHOICE`), and its value, kept On while greyed, does not start the hard
-arm either (`effects_wanted`, the same rule): no device check, no per-frame systems, no structure
-for a hook that is not made. The look's row stays live: under Physical lighting it sets the physical
+GPU, so this does nothing. It can be turned off, not on again."); once off it greys. The lamp
+loop's hook is in both light loops (the display sum's and Physical lighting's, where a slotted lamp
+takes the shadowed lamps' ambient occlusion factor as well), so the lamp shadows, the characters'
+and the clusters' rows act in either; not looked at in the game under Physical lighting yet. The
+look's row stays live too: under Physical lighting it sets the physical
 bounce's gain alone (rt_settings.rs `LOOKS`' physical column, rtgi-volume.md "Under Physical
 lighting"), and its contact rays are not asked for (`rt_settings::tuning` gives no display values
 there), so Softer or Pronounced alone does not start the hard arm (`effects_wanted`) and nothing of

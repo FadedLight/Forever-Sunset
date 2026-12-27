@@ -1099,19 +1099,19 @@ mod shared_table_tests {
         // Sun shafts have no shared rule: whether Volumetric light replaces them depends on its
         // strength (nvforever settings.rs `shafts_status`, the game's page alone).
         assert_eq!(needs("light-shafts"), vec![]);
-        // #3009's ray-traced rows: the last three need the bounce light; the outdoors row and the
-        // lamp shadows need Physical lighting off as well, the look does not (it sets the
-        // bounce's gain there).
+        // #3009's ray-traced rows: the last three need the bounce light; the outdoors row
+        // needs Physical lighting off as well, the lamp shadows and the look do not (the look
+        // sets the bounce's gain there).
         let bounce = Rule { parent: "rt-bounce-light", choices: &[], why: "Needs Ray-traced bounce light." };
         let not_physical = Rule { parent: "physical-pbr", choices: &["Off"], why: "Not with Physical lighting yet." };
         assert_eq!(needs("rt-bounce-light"), vec![]);
         assert_eq!(needs("rt-bounce-light-outdoors"), vec![bounce, not_physical], "the window is not made under Physical lighting");
         assert_eq!(needs("rt-bounce-look"), vec![bounce], "the look acts under Physical lighting");
-        assert_eq!(needs("rt-lamp-shadows"), vec![bounce, not_physical]);
+        assert_eq!(needs("rt-lamp-shadows"), vec![bounce], "their hook is in both light loops");
         let lamps = Rule { parent: "rt-lamp-shadows", choices: &[], why: "Needs Ray-traced lamp shadows." };
-        assert_eq!(needs("rt-character-shadows"), vec![bounce, lamps, not_physical]);
+        assert_eq!(needs("rt-character-shadows"), vec![bounce, lamps]);
         let characters = Rule { parent: "rt-character-shadows", choices: &[], why: "Needs Ray-traced character shadows." };
-        assert_eq!(needs("rt-clusters"), vec![bounce, lamps, characters, not_physical]);
+        assert_eq!(needs("rt-clusters"), vec![bounce, lamps, characters]);
         assert_eq!(l.control_placement("bind:Jump").unwrap().path(), "Controls > Movement");
         assert_eq!(l.control_placement("bind:Sprint").unwrap().path(), "Controls > Movement", "beside the movement controls (#3000)");
         // Sprint is not greyed under the Global Toggle, as its Advanced Movement neighbours

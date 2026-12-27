@@ -1472,14 +1472,11 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // The Fast filter compiles the soft path out; Physical lighting always takes it.
     ("soft-sun-shadows", "shadow-filter", &["Smooth", "Temporal"], "Not with Fast shadow filtering."),
     ("soft-sun-shadows", "physical-pbr", &["Off"], "Always on with Physical lighting."),
-    // #3009: the lamp shadows do not act under Physical lighting yet (its light loop has no
-    // hook of theirs), nor the bounce light outdoors (the physical hook keeps the sky's own light
-    // where the exterior window is bound, so the window is not made there). The look acts in
-    // both: under Physical lighting it sets the bounce's gain.
+    // #3009: the bounce light does not act outdoors under Physical lighting yet (the physical
+    // hook keeps the sky's own light where the exterior window is bound, so the window is not
+    // made there). The lamp shadows and the look act in both: under Physical lighting the look
+    // sets the bounce's gain.
     ("rt-bounce-light-outdoors", "physical-pbr", &["Off"], "Not with Physical lighting yet."),
-    ("rt-lamp-shadows", "physical-pbr", &["Off"], "Not with Physical lighting yet."),
-    ("rt-character-shadows", "physical-pbr", &["Off"], "Not with Physical lighting yet."),
-    ("rt-clusters", "physical-pbr", &["Off"], "Not with Physical lighting yet."),
     ("dialogue-speaker-side", "dialogue-theme-v1", &["Field Notes", "Retro Console", "Wrist Terminal"], "Available with Field Notes, Retro Console and Wrist Terminal."),
     ("dialogue-device-side-v1", "dialogue-theme-v1", &["Retro Console", "Wrist Terminal"], "Available with Retro Console and Wrist Terminal."),
     ("dialogue-background-opacity-v1", "dialogue-theme-v1", &["Field Notes"], "Available with the Field Notes theme."),

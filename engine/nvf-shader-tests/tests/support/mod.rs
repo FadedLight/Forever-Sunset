@@ -100,8 +100,8 @@ impl Compiler {
         Self::with_physical_pbr_and_pairing()
     }
 
-    /// As [`Self::with_reflection_gate`], with the RT lamp shadows' hook before the gate (not
-    /// under Physical lighting, where lights.rs installs neither the display-value RTGI hook nor the RT hook).
+    /// As [`Self::with_reflection_gate`], with the RT lamp shadows' hook before the gate,
+    /// on the display-value sum.
     pub fn with_rt_shadows_hook() -> Self {
         Self::build_with(&[], true, true, false, true, false)
     }
@@ -113,7 +113,7 @@ impl Compiler {
     }
 
     /// Any run lights.rs can make (#6219): Physical lighting or the display-value sum, with or
-    /// without subsurface scattering, the RT lamp shadows' hard arm (display-value only) and the
+    /// without subsurface scattering, the RT lamp shadows' hard arm and the
     /// reflection pairing (physical only).
     pub fn for_run(physical_pbr: bool, sss: bool, rt_shadows_hook: bool, pairing: bool) -> Self {
         Self::build_with(&[], true, pairing, physical_pbr, rt_shadows_hook, sss)
@@ -277,7 +277,7 @@ impl Compiler {
         if self.sss {
             defs.push("NVF_LIGHTS_SSS");
         }
-        if self.rt_shadows_hook && !self.physical_pbr {
+        if self.rt_shadows_hook {
             defs.push("NVF_LIGHTS_RT_SHADOWS");
         }
         if self.reflection_gate && self.physical_pbr {

@@ -73,6 +73,29 @@ fn the_nif_main_pass_with_the_def_reads_the_slots_visibility_and_distances() {
     }
 }
 
+/// Physical lighting's lamp loop reads the slots' visibility too, and with the def off it is the
+/// loop of a run without the hook.
+#[test]
+fn physical_lighting_takes_the_slots_visibility() {
+    for (sss, pairing) in [(false, false), (true, false), (true, true)] {
+        let mut hooked = Compiler::for_run(true, sss, true, pairing);
+        let mut plain = Compiler::for_run(true, sss, false, pairing);
+        for extra in [&[][..], &["NVF_AMBIENT_OCCLUSION"][..], &["NVF_AMBIENT_OCCLUSION", "NVF_RTGI_VOLUME", "MAY_DISCARD"][..], &["FIRST_PERSON_DEPTH", "NVF_AMBIENT_OCCLUSION"][..]] {
+            let mut off = vec!["NVF_PHYSICAL_PBR"];
+            off.extend_from_slice(extra);
+            let on: Vec<&str> = off.iter().copied().chain(["NVF_RT_SHADOWS"]).collect();
+            let without = plain.compile(NIF, &off).wgsl.clone();
+            assert_eq!(items(&hooked.compile(NIF, &off).wgsl), items(&without), "{extra:?}: the same without the def");
+            let compiled = hooked.compile(NIF, &on);
+            if !extra.contains(&"FIRST_PERSON_DEPTH") {
+                for binding in [59, 60, 61] {
+                    assert!(fragment_reads(&compiled, (0, binding)), "{extra:?}: binding {binding}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn wet_ground_is_available_outside_faithful_bounce() {
     let mut compiler = Compiler::with_rt_shadows_hook();

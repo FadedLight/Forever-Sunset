@@ -2034,8 +2034,7 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   ALCS draws no maps for those lamps. Actors cast these shadows only with
   Ray-traced character shadows. Needs
   Ray-traced bounce light (it traces the room the bounce light keeps); greyed while that is
-  off, while Physical lighting is on (it does not act there yet), and with the reason when
-  the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
+  off, and with the reason when the device refused it, or refused Ray-traced bounce light, in this run (while off: an On row
   can still be turned off); on a device with no ray queries, from the first start. Read at
   the start. Off by default and in every preset.
 - Command-line switches: `--graphics-only` (`rt-lamp-shadows`)
