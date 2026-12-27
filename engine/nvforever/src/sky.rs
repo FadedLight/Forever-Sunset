@@ -4666,6 +4666,7 @@ pub fn update_sky(
         Option<Res<crate::tone_presets::TonePresets>>,
         Option<Res<nvf_play::creator::CreatorMenu>>,
         Option<Res<nvf_play::photo_mode::PhotoMode>>,
+        Option<Res<crate::graphics::Graphics>>,
     ),
     mut last_fair_sun: Local<([f32; 2], Option<[f32; 6]>)>,
 ) {
@@ -4778,7 +4779,8 @@ pub fn update_sky(
             .unwrap_or(1.0);
         let base_full = PI * unit * sky.sun_scale() * sun_mod * dir_mult;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
-        aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult);
+        let soft = volume.5.as_ref().is_some_and(|g| g.soft_sun_shadows);
+        aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult, soft);
         // The display lighting's illuminance, whatever the mode (DisplayLights).
         sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full, moon_mult, false);
     }
@@ -4952,7 +4954,10 @@ pub fn initial_fog() -> DistanceFog {
 /// about it as the sun moves, instead of also rolling as they did with the world's up:
 /// less crawl along the shadows' edges while the sun light follows the clock every frame
 /// (`SkyState::sun_light_hour`). [engineering choice]
-pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32) {
+///
+/// `soft` is the Soft sun shadows row (`soft-sun-shadows`): the light takes Physical
+/// lighting's soft size under display lighting too.
+pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32, soft: bool) {
     // Below the horizon the light comes from the opposite side (moonlight colour is the
     // weather's night "sunlight") [hypothesis].
     let from = if sun_dir.y >= 0.0 { sun_dir } else { -sun_dir };
@@ -4962,7 +4967,7 @@ pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>,
     if light.illuminance != illuminance {
         light.illuminance = illuminance;
     }
-    let pcss = physical_sun_pcss_size(sun_dir.y, physical);
+    let pcss = physical_sun_pcss_size(sun_dir.y, physical || soft);
     let pcss_changed = match (light.soft_shadow_size, pcss) {
         (Some(a), Some(b)) => (a - b).abs() > 1e-4,
         (None, None) => false,
@@ -4973,14 +4978,14 @@ pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>,
     }
 }
 
-/// Physical lighting contact-hardening PCSS penumbra slope (`tan(angular_radius)`) for the
+/// Contact-hardening PCSS penumbra slope (`tan(angular_radius)`) for the
 /// outdoor sun/moon directional light: crisp at high noon (`0.018`), softer and more velvety
 /// at low golden-hour elevations (`0.032`), a smoothstep of the elevation's sine from 0.18 to
 /// 0.70 [design: look choices of ours, fitted by picture; docs/design/graphics-enhanced.md
-/// §3.25]. Returns `None` outside Physical lighting so Default/Enhanced shadow filtering
-/// stays bit-identical.
-pub(crate) fn physical_sun_pcss_size(sun_y: f32, physical: bool) -> Option<f32> {
-    if !physical {
+/// §3.25]. `soft`: Physical lighting or the Soft sun shadows row is on. Returns `None`
+/// otherwise, so Default/Enhanced shadow filtering stays bit-identical.
+pub(crate) fn physical_sun_pcss_size(sun_y: f32, soft: bool) -> Option<f32> {
+    if !soft {
         return None;
     }
     let elev = sun_y.abs().clamp(0.0, 1.0);

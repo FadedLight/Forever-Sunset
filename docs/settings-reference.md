@@ -2140,6 +2140,20 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - More: docs/design/graphics-enhanced.md
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `soft-sun-shadows`: Soft sun shadows
+
+- On the page: On: the sun's shadows are crisp where they touch and grow softer farther from
+  what casts them, as in real light. Costs some frame rate. Not in the original.
+- In full: The two nearest shadow cascades take Physical lighting's soft filter: a search for
+  what casts the shadow, then a disk as wide as its distance asks (up to 25 shadow map reads
+  a pixel). Off by default; no quality preset sets it. The softening is a noise pattern that
+  temporal anti-aliasing or an upscaler smooths; without them some grain can show. Greyed
+  under Fast shadow filtering, which leaves the path out, and under Physical lighting, which
+  always has it. Outdoors only.
+- Command-line switches: `--graphics-only`
+- More: docs/design/graphics-enhanced.md
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `no-interior-sun-shadows`: No sun shadows indoors
 
 - On the page: On: in a room with its own light the sun casts no shadows, which saves frame

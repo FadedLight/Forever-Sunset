@@ -252,7 +252,7 @@ const fn effect(enhanced: [Cap; 5]) -> Entry {
 ///
 /// A row whose cost was measured cites it beside its line; the others say "unmeasured". The
 /// costs are each row against a fresh install's value, the rest of the picture unchanged.
-pub const TABLE: [(&str, Entry); 58] = [
+pub const TABLE: [(&str, Entry); 59] = [
     // Shadows.
     ("sun-shadows", Entry::Files),
     ("shadow-filter", Entry::Files),
@@ -262,6 +262,8 @@ pub const TABLE: [(&str, Entry); 58] = [
     ("shadow-distance", Entry::Files),
     // On in Enhanced, unmeasured: kept.
     ("fine-shadows", effect(FREE)),
+    // Off in both looks, unmeasured: kept.
+    ("soft-sun-shadows", effect(FREE)),
     // Off in both looks; with terrain shadows +1.8 ms (GTX 1050) [observed].
     // Slice 2, each: Off at Low, Medium and Steam Deck.
     ("cloud-shadows", effect(FREE)),

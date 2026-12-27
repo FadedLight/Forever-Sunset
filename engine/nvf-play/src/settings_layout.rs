@@ -555,6 +555,7 @@ mod shared_table_tests {
         ("shadow-resolution", "Graphics"),
         ("ambient-occlusion", "Graphics"),
         ("fine-shadows", "Graphics"),
+        ("soft-sun-shadows", "Graphics"),
         ("no-interior-sun-shadows", "Graphics"),
         ("cloud-shadows", "Graphics"),
         ("terrain-shadows", "Graphics"),

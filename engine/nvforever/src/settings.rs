@@ -1888,7 +1888,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             save: interior_beams_chosen, load: take_interior_beams, ask_keep: false,
         },
     );
-    let switches: [Switch; 36] = [
+    let switches: [Switch; 37] = [
         (
             "fine-shadows",
             "Longer sun shadows",
@@ -1896,6 +1896,16 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             "--shadow-distance, --graphics, --graphics-only",
             |w| w.resource::<Graphics>().fine_shadows,
             |w, on| w.resource_mut::<Graphics>().fine_shadows = on,
+        ),
+        // Physical lighting's contact-hardening sun shadows for the display lighting too
+        // (sky.rs `physical_sun_pcss_size`; docs/design/graphics-enhanced.md §3.25).
+        (
+            "soft-sun-shadows",
+            "Soft sun shadows",
+            "On: the sun's shadows are crisp where they touch and grow softer farther from what casts them, as in real light. Costs some frame rate. Not in the original.",
+            "--graphics-only",
+            |w| w.resource::<Graphics>().soft_sun_shadows,
+            |w, on| w.resource_mut::<Graphics>().soft_sun_shadows = on,
         ),
         // #5246: off by default, today's look [design: maintainer 2026-12-13, until observer
         // check #101 says whether the original's interiors cast them]; graphics.rs
@@ -4708,6 +4718,7 @@ dlss-model=Preset K
             ("latency-reduction", &["--latency-reduction"]),
             ("ambient-occlusion", &["--graphics", "--ambient-occlusion", "--graphics-only"]),
             ("fine-shadows", &["--shadow-distance", "--graphics", "--graphics-only"]),
+            ("soft-sun-shadows", &["--graphics-only"]),
             ("cloud-shadows", &["--graphics", "--graphics-only"]),
             ("terrain-shadows", &["--graphics", "--graphics-only"]),
             ("bloom", &["--graphics", "--graphics-only"]),

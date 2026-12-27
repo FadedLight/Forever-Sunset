@@ -184,6 +184,10 @@ pub struct Graphics {
     /// `--ambient-occlusion`; ssao.rs `AoLevel`): Quality in every preset.
     pub ambient_occlusion_level: AoLevel,
     pub fine_shadows: bool,
+    /// Soft sun shadows (`soft-sun-shadows`): the sun's shadow edges widen with the distance
+    /// from what casts them, without Physical lighting (sky.rs `physical_sun_pcss_size`).
+    /// Off in both looks: an addition of our own [design].
+    pub soft_sun_shadows: bool,
     pub bloom: bool,
     /// Light glow from the image space's HDR values (on in vanilla; see the module notes).
     pub glow: bool,
@@ -366,9 +370,10 @@ impl Reflections {
 /// The keys of `--graphics-only`: the settings page's switches and the anti-aliasing,
 /// shadow-filter, full-detail, distant-object, cloud-level, reflection and bounce-look choices
 /// that are not vanilla's, in the order of [`Graphics::describe`].
-pub const KEYS: [&str; 45] = [
+pub const KEYS: [&str; 46] = [
     "ambient-occlusion",
     "fine-shadows",
+    "soft-sun-shadows",
     "bloom",
     "sharpen",
     "anisotropic",
@@ -434,6 +439,7 @@ impl Graphics {
             ambient_occlusion: on,
             ambient_occlusion_level: AoLevel::Quality,
             fine_shadows: on,
+            soft_sun_shadows: false,
             bloom: on,
             glow: true,
             eye_adaptation: true,
@@ -549,6 +555,7 @@ impl Graphics {
         Some(match key {
             "ambient-occlusion" => &mut self.ambient_occlusion,
             "fine-shadows" => &mut self.fine_shadows,
+            "soft-sun-shadows" => &mut self.soft_sun_shadows,
             "bloom" => &mut self.bloom,
             "glow" => &mut self.glow,
             "eye-adaptation" => &mut self.eye_adaptation,
@@ -648,6 +655,7 @@ impl Graphics {
         let names = [
             (self.ambient_occlusion, "ambient occlusion"),
             (self.fine_shadows, "longer shadows"),
+            (self.soft_sun_shadows, "soft sun shadows"),
             (self.bloom, "bloom"),
             (self.glow, "light glow"),
             ((self.glow || self.physical_pbr) && !self.eye_adaptation, "no eye adaptation"),
@@ -2680,6 +2688,14 @@ mod tests {
         assert_eq!(g, on);
         let cycle = FrameTimes::parse_cycle("vanilla;terrain-shadows").expect("cycle");
         assert!(!cycle[0].graphics.terrain_shadows && cycle[1].graphics.terrain_shadows);
+    }
+
+    #[test]
+    fn soft_sun_shadows_is_off_in_both_looks_and_has_its_own_key() {
+        assert!(!Graphics::preset(Preset::Vanilla).soft_sun_shadows && !Graphics::preset(Preset::Enhanced).soft_sun_shadows);
+        let on = Graphics::only(&["soft-sun-shadows".into()]).expect("soft-sun-shadows");
+        assert!(on.soft_sun_shadows && !on.fine_shadows && !on.physical_pbr);
+        assert!(on.describe().contains("soft sun shadows"), "{}", on.describe());
     }
 
     #[test]
