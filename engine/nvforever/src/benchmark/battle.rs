@@ -257,6 +257,12 @@ pub(super) fn turn_lamps(run: Res<Runtime>, mut lamps: Query<(&ShowLamp, &mut Tr
     }
 }
 
+/// The most one frame moves the game's clock on in this scene (`Battle::full_speed_from`).
+fn longest_frame(scene: &Scene) -> Option<std::time::Duration> {
+    let from = scene.battle.as_ref()?.full_speed_from?;
+    Some(std::time::Duration::from_secs_f32(1.0 / from))
+}
+
 /// How far in front of the view each kind of explosion is set off once during warm-up, so
 /// its pipelines are built before measuring, game units [our choice: out of reach of the
 /// fighters at a first key that stands back from them].
@@ -293,6 +299,7 @@ pub(super) fn drive(
     mut lamps: Lamps,
     mut exit: MessageWriter<AppExit>,
     mut clock_set: Local<bool>,
+    virt: Option<ResMut<Time<Virtual>>>,
 ) {
     if run.done() {
         return;
@@ -370,6 +377,10 @@ pub(super) fn drive(
             match staged {
                 Ok(tally) => {
                     lamps.hang(&scene);
+                    if let (Some(longest), Some(mut virt)) = (longest_frame(&scene), virt) {
+                        virt.set_max_delta(longest);
+                        info!("benchmark battle: a frame moves the game's clock on by {} ms at most", longest.as_millis());
+                    }
                     if let Some(c) = combat.as_mut() {
                         let mut kinds: Vec<FormId> = tally.shots.iter().map(|s| s.explosion).collect();
                         kinds.sort_unstable();
@@ -453,6 +464,20 @@ fn land(phys: &mut PhysState, player: &mut Player, spot: Spot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The show slows down instead of catching up: a frame of it runs three physics steps at
+    /// most, not fifteen; a battle that measures keeps the game's own limit.
+    #[test]
+    fn the_show_goes_into_slow_motion_instead_of_catching_up() {
+        let of = |suite: &str| longest_frame(&super::super::path::Suite::load(suite).unwrap().0[0]);
+        assert_eq!(of("war"), Some(std::time::Duration::from_millis(50)));
+        assert_eq!(of("battle-goodsprings"), None);
+        let mut scene = super::super::path::Suite::load("war").unwrap().0.remove(0);
+        for (from, fine) in [(4.0, true), (60.0, true), (3.0, false), (0.0, false), (f32::NAN, false)] {
+            scene.battle.as_mut().unwrap().full_speed_from = Some(from);
+            assert_eq!(scene.battle.as_ref().unwrap().validate().is_ok(), fine, "{from}");
+        }
+    }
 
     /// The show's explosions go off in order, each once, when their second has come, however
     /// long a frame was; an entry whose form is missing is named.

@@ -283,6 +283,13 @@ during warm-up, so its pipelines are built before measuring. The fight itself va
 every battle scene's does. `--benchmark-watch` plays sound effects and voices and lets
 Escape end the run; without it the same scene is measured in silence.
 
+[observed 2026-12-27, a stack sampling of the show on an i7-9700KF, RTX 2080 SUPER, 1080p,
+128 fighters] Half of the main thread's time was physics catching up, up to 15 steps a frame,
+at 8 frames a second. So the show names `full_speed_from`: a frame slower than that rate moves
+the game's clock on by no more than that rate's frame, and the fight goes into slow motion
+instead. The camera, the explosions and the lamps keep to the path's clock. A battle that
+measures leaves it out and keeps the game's own limit.
+
 `--benchmark-ray-tracing`, for battle scenes, turns every ray-traced lighting row on and
 Physical lighting, which excludes them, off, over the settings and without writing them; with
 stored settings the report lists it among the rows.

@@ -35,6 +35,7 @@ waypoints = [
 [scenes.battle]
 # On the roof of the west elevator tower, above the fight and out of the camera's way.
 player = { x = 72200, y = 28500 }
+full_speed_from = 20
 sides = [
   { base = "VNCRWastelandMaleTrooper", count = 32, x = 70900, y = 28850, z = 4350, army = 1 },
   { base = "VLegionaryWastelandVeteranT2", count = 32, x = 73000, y = 29600, z = 4400, army = 2 },

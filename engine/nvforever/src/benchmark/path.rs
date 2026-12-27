@@ -44,6 +44,12 @@ pub struct Battle {
     /// Lamps the benchmark hangs up for the scene, moving or still.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lamps: Vec<Lamp>,
+    /// Frames a second from which the fight runs at full speed. A slower frame moves the
+    /// game's clock on by no more than this rate's frame: the fight goes into slow motion
+    /// instead of the physics catching up with up to 15 steps, which makes the next frame
+    /// slow as well. Absent: the game's own limit (a quarter of a second).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_speed_from: Option<f32>,
 }
 
 /// An explosion (an EXPL form by Editor ID, or `0x…`) at a point of the scene, game units:
@@ -118,6 +124,9 @@ pub const FLOOR_NEAR: f32 = 160.0;
 pub const MAX_BLASTS: usize = 32;
 pub const MAX_LAMPS: usize = 32;
 pub const MAX_EXPLOSIONS: u32 = 512;
+/// What a battle's `full_speed_from` may be, frames a second [our choice: from the game's own
+/// longest frame, a quarter of a second, to one physics step].
+pub const FULL_SPEED_FROM: std::ops::RangeInclusive<f32> = 4.0..=60.0;
 
 /// Sides a battle has, fighters a side has, and fighters in all [our choice: the profile
 /// campaign's largest battle is 50 a side, tools/profile/campaign.toml].
@@ -458,6 +467,9 @@ impl Battle {
             }
         }
         self.validate_show()?;
+        if !self.full_speed_from.is_none_or(|f| FULL_SPEED_FROM.contains(&f)) {
+            return Err(format!("full_speed_from is {}–{} frames a second", FULL_SPEED_FROM.start(), FULL_SPEED_FROM.end()));
+        }
         let fighters = self.fighters();
         if fighters > BATTLE_FIGHTERS {
             return Err(format!("has {fighters} fighters (at most {BATTLE_FIGHTERS} in all)"));
