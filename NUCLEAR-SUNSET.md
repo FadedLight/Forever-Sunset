@@ -157,7 +157,7 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
 
 ## Changelog
 
-**2026-12-27, `ns-2026.12.27`**
+**2026-12-28, `ns-2026.12.28`**
 - Everything here passed the automatic tests. What has not been checked in the game by hand says so in
   the README's status list; please report what looks wrong.
 - **The folder looks like a normal app.** One program to start, `Forever Sunset.exe`; the game itself is in
@@ -168,6 +168,8 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
   follows it when a loaded save starts a new run, and refuses a second game.
 - **Options are easier to find.** The first page, **Overview**, has the most used rows and links to the rest;
   the tabs are sorted by what a row changes. The launcher uses the same order.
+- **The launcher answers controller buttons at once.** Most presses took up to a second to show and short
+  taps were lost; now they show in about a tenth of a second at most (measured with simulated presses).
 - **Presets in the launcher**: Performance, Balanced, Quality and Cinematic, fitted to your card and screen.
   Your own settings are kept to go back to.
 - **New graphics switches, all off by default** (Settings > Graphics): **Ground detail**, **Metal and rust**,

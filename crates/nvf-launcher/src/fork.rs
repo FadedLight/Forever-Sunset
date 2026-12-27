@@ -28,7 +28,7 @@ pub const NIGHTLIES: bool = false;
 /// The fork's release tags start with this.
 pub const TAG_PREFIX: &str = "ns-";
 /// This build, as its release tag names it without [`TAG_PREFIX`].
-pub const BUILD: &str = "2026.12.27";
+pub const BUILD: &str = "2026.12.28";
 
 /// The version a release tag names: `ns-2026.11.27` -> `2026.11.27` (`v…` as upstream's).
 pub fn version_of_tag(tag: &str) -> &str {
