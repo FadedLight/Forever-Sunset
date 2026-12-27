@@ -47,6 +47,7 @@ systems ignore it.
 In `bevy_winit/src/winit_windows.rs` and `system.rs`, `leave_mouse_alone` makes a process
 never hold, move or hide the mouse, whatever its windows ask for: nvforever calls it for a
 run out of sight (`--unseen`), while somebody uses the computer. Not called, nothing changes.
+`keep_helper_window_hidden` beside it passes such a run's wish on to winit (below).
 
 Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 `397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6`.
@@ -2721,6 +2722,13 @@ identifier, and the primary monitor's size, position and scale factor (upstream 
 origin and 1.0 for the last two); exclusive full screen on it becomes borderless on the
 window's own monitor [design]. Its refresh rate and video modes were none already. A valid
 handle answers as before. Drop it when winit handles these errors itself.
+
+Fifth change (Windows), marked `NVForever` in `src/platform_impl/windows/event_loop.rs`
+(`create_event_target_window`) and `src/platform/windows.rs` (`keep_event_target_hidden`): the
+event loop's own helper window can go without `WS_VISIBLE`. Nothing is ever drawn in it, but
+Windows lists it as a visible window of 13 x 13 pixels [observed: 2026-12-26, Windows 11
+26340], and a run out of sight (nvforever's `--unseen`) must have none. Its events are posted
+messages, which a hidden window gets too. Not asked for, nothing changes.
 
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 

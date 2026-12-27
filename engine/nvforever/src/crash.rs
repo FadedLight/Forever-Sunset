@@ -1005,6 +1005,7 @@ pub fn run_unseen() {
     UNSEEN.store(true, std::sync::atomic::Ordering::Relaxed);
     std::env::set_var(nvf_play::audio_out::MUTE_AID, "1");
     bevy::winit::leave_mouse_alone();
+    bevy::winit::keep_helper_window_hidden();
 }
 
 /// Whether [`run_unseen`] was called.

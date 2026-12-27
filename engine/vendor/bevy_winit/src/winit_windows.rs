@@ -444,6 +444,14 @@ pub fn leave_mouse_alone() {
     MOUSE_LEFT_ALONE.store(true, core::sync::atomic::Ordering::Relaxed);
 }
 
+/// NVForever: winit's own helper window stays hidden for Windows, which otherwise counts it as
+/// visible though nothing is drawn in it (a test run out of sight). Called before the app is
+/// built; for the whole process. Only Windows has that window.
+pub fn keep_helper_window_hidden() {
+    #[cfg(windows)]
+    winit::platform::windows::keep_event_target_hidden();
+}
+
 /// Whether [`leave_mouse_alone`] was called.
 pub(crate) fn mouse_left_alone() -> bool {
     MOUSE_LEFT_ALONE.load(core::sync::atomic::Ordering::Relaxed)
