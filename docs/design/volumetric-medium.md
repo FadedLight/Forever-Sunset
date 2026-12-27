@@ -1609,6 +1609,16 @@ wind direction that is not leaves the dust the velocity it had.
 drops are not counted. A fade redirected away from a wet weather that has no model may lower the
 amount within a second with no rain to see.
 
+## Dust in lamplight (Nuclear Sunset fork)
+
+With Volumetric light and Physical lighting on, a lamp's glow in the air is weighted by drifting
+clumps of dust (`ground_dust.wesl` `lamp_dust`), about 170 and 75 units across, instead of being an
+even ball of light [design: Light 2026-12-27, volumetric fog looked over once more]. Its mean is
+about 1, so a lamp glows as strongly as before; it fades out between 900 and 2,600 units, where a
+grid cell holds many clumps. Outdoors the clumps go with the trees' wind, indoors with a slow
+draught. Not looked at in the game yet. Still missing: a lamp's glow has no shadows, so a lamp
+close behind a thin wall also lights the air on this side.
+
 ## Ground dust: the shared density (#7083)
 
 [design] An engineering choice for the enhanced look, like the dust itself: not a fact about the

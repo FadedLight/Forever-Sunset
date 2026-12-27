@@ -94,6 +94,10 @@ pub(crate) fn haze_drift_velocity(wind: Vec4) -> Vec2 {
     dir * (22.0 + 1.15 * byte)
 }
 
+/// How fast the dust in a room's lamplight drifts (Bevy XZ, units a second): no wind indoors,
+/// only a slow draught [design] (Nuclear Sunset fork).
+const INDOOR_DRAUGHT: Vec2 = Vec2::new(5.0, 2.5);
+
 /// How far the wind has carried the haze, per noise layer, in that layer's cells: kept in
 /// `f64` within `0..`[`HAZE_LATTICE_PERIOD`] on each axis, so it neither loses precision
 /// over a long session nor jumps where it wraps.
@@ -482,7 +486,8 @@ pub(crate) fn collect_air_local_lights(
         )
     } else {
         let d = AirLocalLightsUniform::default();
-        (d.haze_params, d.haze_wind, d.haze_drift, d.haze_sun, d.haze_ambient)
+        wind_drift.advance(INDOOR_DRAUGHT, time.as_deref().map_or(0.0, Time::delta_secs).clamp(0.0, 0.25));
+        (d.haze_params, d.haze_wind, wind_drift.uniform(), d.haze_sun, d.haze_ambient)
     };
 
     let mut uniform = AirLocalLightsUniform {
@@ -764,7 +769,7 @@ mod tests {
 
     const LOCAL_WGSL: &str = include_str!("medium_air_local.wesl");
     /// The ground dust's module (ground_dust.wesl), which the local pass imports.
-    const GROUND_DUST_IMPORT: &str = "import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight};";
+    const GROUND_DUST_IMPORT: &str = "import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight, lamp_dust};";
 
     /// The local pass as plain WGSL: the ground dust's module (no imports of its own) in its
     /// import's place, as medium_air_grid.rs `grid_variant` links the shared lookups.
@@ -857,6 +862,41 @@ mod tests {
         let phase = if layer == 0 { Vec2::new(drift.x, drift.y) } else { Vec2::new(drift.z, drift.w) };
         let p = world_xz * (1.0 / cell as f32) - phase;
         (lattice(p.floor()), wfract(p), noise(p))
+    }
+
+    /// The shader's `lamp_dust` near the camera, in f32 as there.
+    fn lamp_dust(p: Vec3, drift: Vec4) -> f32 {
+        let (xz, d) = (Vec2::new(p.x, p.z), Vec2::new(drift.z, drift.w));
+        let a = noise((xz + p.y * Vec2::new(0.62, -0.45)) * (4.0 / 680.0) - 4.0 * d);
+        let b = noise((xz + p.y * Vec2::new(-0.38, 0.71)) * (9.0 / 680.0) - 9.0 * d + Vec2::new(5.3, 21.1));
+        0.55 + 0.90 * (0.62 * a + 0.38 * b)
+    }
+
+    /// The dust in a lamp's light changes where the glow is, not how strong it is as a whole,
+    /// and does not jump where the drift wraps.
+    #[test]
+    fn lamp_dust_keeps_the_glows_strength_and_never_jumps() {
+        let (mut sum, mut least, mut most, mut n) = (0.0f64, f32::MAX, f32::MIN, 0u32);
+        for x in 0..60 {
+            for y in 0..6 {
+                for z in 0..60 {
+                    let v = lamp_dust(Vec3::new(x as f32 * 37.0, y as f32 * 41.0, z as f32 * 43.0), Vec4::ZERO);
+                    (sum, least, most, n) = (sum + f64::from(v), least.min(v), most.max(v), n + 1);
+                }
+            }
+        }
+        let mean = sum / f64::from(n);
+        assert!((mean - 1.0).abs() < 0.08, "{mean}");
+        assert!(least >= 0.55 && most <= 1.45 && most - least > 0.4, "{least}..{most}");
+        let end = HAZE_LATTICE_PERIOD as f32;
+        for at in [Vec3::new(120.0, 30.0, -75.0), Vec3::new(-900.0, 210.0, 640.0)] {
+            let (before, after) = (lamp_dust(at, Vec4::new(0.0, 0.0, end, end)), lamp_dust(at, Vec4::ZERO));
+            assert!((before - after).abs() < 0.01, "{before} {after}");
+        }
+        let linked = local_linked();
+        assert!(linked.contains("let dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);"));
+        assert!(linked.contains("(4.0 / 680.0) - 4.0 * drift_cells.zw") && linked.contains("(9.0 / 680.0) - 9.0 * drift_cells.zw"));
+        assert_eq!(HAZE_LAYERS[1].0, 680.0, "the cells the drift is counted in");
     }
 
     #[test]

@@ -19,7 +19,7 @@
 // The ground dust's noise, height fall-off, phase, colour and near fade (the mist shares the
 // fade, the noise and the phase) live in ground_dust.wesl, shared with a later near pass (#7083).
 
-import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight};
+import nvforever::ground_dust::{haze_phase, haze_wisps, ground_dust_density, ground_dust_colour, ground_dust_grid_weight, lamp_dust};
 
 struct AirUniform {
     world_from_view: mat4x4<f32>,
@@ -328,6 +328,7 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var s = 0u; s < 2u; s += 1u) {
                 let z = mix(z0, z1, (f32(s) + o0) * 0.5);
                 let p = origin + ray_world * z;
+                let dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);
                 var mask = active_mask;
                 while mask != 0u {
                     let li = countTrailingZeros(mask);
@@ -348,7 +349,7 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
                         if cone > 0.0 {
                             let phase = air_local_phase(dot(ray_dir, l_dir_pt));
                             let ds_norm = ds / max(l.color_range.w, 120.0);
-                            accum += l.color_range.rgb * (trans * atten * cone * phase * sigma_s * local_boost * ds_norm);
+                            accum += l.color_range.rgb * (trans * atten * cone * phase * sigma_s * dust * local_boost * ds_norm);
                         }
                     }
                 }
