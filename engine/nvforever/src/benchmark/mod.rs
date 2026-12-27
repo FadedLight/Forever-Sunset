@@ -227,6 +227,9 @@ pub(crate) struct Job {
     /// `--benchmark-overlay`: the performance overlay is drawn (the default).
     #[serde(skip)]
     overlay: bool,
+    /// `--benchmark-watch`: somebody watches: sound plays and Escape ends the run.
+    #[serde(skip)]
+    watched: bool,
     /// `--benchmark-quality`: the preset and the folder of its files, as the driver found
     /// them (sent: the scene process cannot see the test aid's folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -336,6 +339,10 @@ pub(crate) fn run(args: &Args, selection: &str, line: &[String]) -> Result<(), S
         );
     }
     let ttw = is_ttw(selection);
+
+    if args.benchmark_ray_tracing && !scenes.iter().all(|s| s.battle.is_some()) {
+        return Err("--benchmark-ray-tracing is for battle scenes: the others run without the play mode, which traces the rays".into());
+    }
     if torture::selection(selection) && args.benchmark_actors {
         return Err("torture scenes use their own procedural rigs".into());
     }
@@ -449,6 +456,7 @@ pub(crate) fn run(args: &Args, selection: &str, line: &[String]) -> Result<(), S
                 clouds: false,
                 stored,
                 overlay: true,
+                watched: false,
                 quality: quality.clone(),
                 skip_data_errors: from_folder,
                 sweep: None,
@@ -628,6 +636,7 @@ impl Job {
         job.stored =
             args.benchmark_settings == Some(SettingsSource::Stored) || job.sweep.is_some();
         job.overlay = args.benchmark_overlay.unwrap_or_default() == Overlay::On;
+        job.watched = args.benchmark_watch;
         let first = &job.scenes[0].scene;
         let start = first.waypoints[0];
         args.world.clone_from(&first.world);
@@ -651,8 +660,8 @@ impl Job {
         }
         args.no_overlay = true;
         args.no_music = true;
-        args.no_sound = true;
-        args.no_voice = true;
+        args.no_sound = !job.watched;
+        args.no_voice = !job.watched;
         args.frame_generation = Some(crate::frame_gen::FrameGenKind::Off);
         args.graphics = Some(Preset::from_str(&job.preset, false)?);
         // Both modes: the play mode's start, which a stored Sun shadows row then changes like
@@ -1020,6 +1029,7 @@ pub(crate) fn install(app: &mut App, job: Job, start: Instant) {
                 battle::drive
                     .after(runtime::tick)
                     .before(nvf_play::PlaySet::Physics),
+                battle::turn_lamps.after(runtime::tick),
             ),
         );
     } else {
@@ -1082,6 +1092,7 @@ fn test_job(selection: &str, process: Process) -> Job {
         clouds: false,
         stored: false,
         overlay: true,
+        watched: false,
         quality: None,
         skip_data_errors: false,
         sweep: None,
@@ -1255,6 +1266,24 @@ mod tests {
         job.quality = Some(low.clone());
         let decoded: Job = serde_json::from_slice(&serde_json::to_vec(&job).unwrap()).unwrap();
         assert_eq!(decoded.quality(), Some(&low));
+    }
+
+    /// `--unseen` and `--benchmark-watch` belong to a benchmark, never to each other or to a
+    /// played game; the ray-traced run is a battle's.
+    #[test]
+    fn a_run_is_watched_or_unseen_and_only_a_benchmark_is_either() {
+        let parse = |line: &[&str]| Args::try_parse_from(["nvforever"].iter().chain(line));
+        assert!(parse(&["--benchmark", "all", "--unseen"]).unwrap().unseen);
+        assert!(parse(&["--benchmark-sweep", "--unseen"]).unwrap().unseen);
+        assert!(parse(&["--benchmark", "war", "--benchmark-watch"]).unwrap().benchmark_watch);
+        assert!(!parse(&["--benchmark", "all"]).unwrap().unseen);
+        assert!(parse(&["--play", "--unseen"]).is_err());
+        assert!(parse(&["--play", "--benchmark-watch"]).is_err());
+        assert!(parse(&["--benchmark", "war", "--benchmark-watch", "--unseen"]).is_err());
+
+        let line = ["nvforever", "--benchmark", "default", "--benchmark-ray-tracing"].map(String::from);
+        let args = Args::try_parse_from(&line).unwrap();
+        assert!(run(&args, "default", &line).unwrap_err().contains("--benchmark-ray-tracing"));
     }
 
     /// The benchmark's overlay: the frame rate and the graph, which read the frame times, and

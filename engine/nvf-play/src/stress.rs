@@ -215,6 +215,50 @@ pub struct Group {
     pub base: String,
     pub count: usize,
     pub at: [f32; 2],
+    /// Groups of the same number fight together, against every other; `None` in every group:
+    /// each against all others.
+    pub army: Option<u32>,
+    /// Where each fighter's feet go ([`find_floors`]); empty: [`block`]'s places on the
+    /// worldspace's ground.
+    pub spots: Vec<[f32; 3]>,
+}
+
+/// Whether groups `a` and `b` (their numbers and armies) are enemies.
+fn enemies(a: (usize, Option<u32>), b: (usize, Option<u32>)) -> bool {
+    a.0 != b.0 && (a.1.is_none() || a.1 != b.1)
+}
+
+/// Where group `i` faces: the middle of the other groups, or, with armies, the nearest
+/// enemy group (the middle of enemies on both sides is no way to face).
+fn faces(groups: &[Group], i: usize) -> [f32; 2] {
+    let me = &groups[i];
+    let others = groups.iter().enumerate().filter(|(j, g)| enemies((i, me.army), (*j, g.army))).map(|(_, g)| g.at);
+    if me.army.is_some() {
+        let away = |p: &[f32; 2]| (p[0] - me.at[0]).hypot(p[1] - me.at[1]);
+        return others.min_by(|a, b| away(a).total_cmp(&away(b))).unwrap_or(me.at);
+    }
+    let others: Vec<[f32; 2]> = others.collect();
+    let n = others.len().max(1) as f32;
+    [others.iter().map(|p| p[0]).sum::<f32>() / n, others.iter().map(|p| p[1]).sum::<f32>() / n]
+}
+
+/// Rows a group on a floor may take for each row it needs, where some places have no floor
+/// [our choice].
+const FLOOR_ROWS: usize = 3;
+
+/// Put group `i` on the floor near height `z` (a bridge or a dam's road stands above the
+/// ground): the first solid thing within `near` above or below each place of its block. A
+/// place beyond the floor's edge is left out and the block goes on further back; an error
+/// where [`FLOOR_ROWS`] times the block does not hold the group.
+pub fn find_floors(phys: &mut PhysState, groups: &mut [Group], i: usize, z: f32, near: f32) -> Result<(), String> {
+    let (at, count) = (groups[i].at, groups[i].count);
+    let places = rows(at, faces(groups, i), columns(count), count * FLOOR_ROWS);
+    let spots: Vec<[f32; 3]> = places.into_iter().filter_map(|p| phys.ground_below([p[0], p[1], z], near, near).map(|h| [p[0], p[1], h.point[2]])).take(count).collect();
+    if spots.len() < count {
+        return Err(format!("only {} of {count} places at ({:.0}, {:.0}) have a floor within {near:.0} of height {z:.0}", spots.len(), at[0], at[1]));
+    }
+    groups[i].spots = spots;
+    Ok(())
 }
 
 /// `<at seconds>;<base>:<count>:<x>:<y>;…` (two groups at least).
@@ -227,7 +271,7 @@ pub fn parse_battle(v: &str) -> Result<(f32, Vec<Group>), String> {
             let [base, count, x, y] = f[..] else { return Err(format!("group {g:?}: expected <base>:<count>:<x>:<y>")) };
             let n = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("group {g:?}: {s:?} is not a number"));
             let count = count.parse::<usize>().map_err(|_| format!("group {g:?}: {count:?} is not a count"))?;
-            Ok(Group { base: base.to_string(), count, at: [n(x)?, n(y)?] })
+            Ok(Group { base: base.to_string(), count, at: [n(x)?, n(y)?], army: None, spots: Vec::new() })
         })
         .collect::<Result<Vec<_>, _>>()?;
     if groups.len() < 2 {
@@ -239,10 +283,19 @@ pub fn parse_battle(v: &str) -> Result<(f32, Vec<Group>), String> {
 /// Where a group's `count` fighters stand: a block of rows across the way to `towards`,
 /// [`BATTLE_SPACING`] apart, centred on `at`.
 pub fn block(at: [f32; 2], towards: [f32; 2], count: usize) -> Vec<[f32; 2]> {
+    rows(at, towards, columns(count), count)
+}
+
+/// How many stand side by side in a [`block`] of `count`.
+fn columns(count: usize) -> usize {
+    (count as f32).sqrt().ceil().max(1.0) as usize
+}
+
+/// `count` places in rows of `cols` across the way to `towards`, front row at `at`.
+fn rows(at: [f32; 2], towards: [f32; 2], cols: usize, count: usize) -> Vec<[f32; 2]> {
     let d = [towards[0] - at[0], towards[1] - at[1]];
     let len = d[0].hypot(d[1]);
     let (fwd, side) = if len > 1e-3 { ([d[0] / len, d[1] / len], [-d[1] / len, d[0] / len]) } else { ([0.0, 1.0], [1.0, 0.0]) };
-    let cols = (count as f32).sqrt().ceil().max(1.0) as usize;
     (0..count)
         .map(|i| {
             let (row, col) = ((i / cols) as f32, (i % cols) as f32);
@@ -667,11 +720,7 @@ pub fn stage_battle(rt: &mut crate::script::Runtime, sim: &mut SimState, phys: &
     let refs = sim.refs;
     let world = phys.worldspace;
     let feet_z = phys.player.as_ref().map_or(0.0, |c| c.feet[2]);
-    let centre = |skip: usize| {
-        let others: Vec<[f32; 2]> = groups.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, g)| g.at).collect();
-        let n = others.len().max(1) as f32;
-        [others.iter().map(|p| p[0]).sum::<f32>() / n, others.iter().map(|p| p[1]).sum::<f32>() / n]
-    };
+    let centre = |i: usize| faces(groups, i);
     let label = how.label;
     let word = how.group;
     with_world(rt, sim, |rt| {
@@ -692,7 +741,8 @@ pub fn stage_battle(rt: &mut crate::script::Runtime, sim: &mut SimState, phys: &
             }
             // Every fighter on loaded ground, not at the player's height where it is not.
             for (i, grp) in groups.iter().enumerate() {
-                if let Some(p) = block(grp.at, centre(i), grp.count).into_iter().find(|p| phys.terrain_z(p[0], p[1]).is_none()) {
+                let places = if grp.spots.is_empty() { block(grp.at, centre(i), grp.count) } else { grp.spots.iter().map(|p| [p[0], p[1]]).collect() };
+                if let Some(p) = places.into_iter().find(|p| phys.terrain_z(p[0], p[1]).is_none()) {
                     return Err(format!("{word} {}: no loaded ground at ({:.0}, {:.0}); put the side within the cells loaded around the player's spot", i + 1, p[0], p[1]));
                 }
             }
@@ -711,13 +761,17 @@ pub fn stage_battle(rt: &mut crate::script::Runtime, sim: &mut SimState, phys: &
                 };
                 let towards = centre(i);
                 let heading = (towards[0] - grp.at[0]).atan2(towards[1] - grp.at[1]);
-                let made: Vec<FormId> = block(grp.at, towards, grp.count)
+                let on_ground = |p: [f32; 2]| [p[0], p[1], phys.terrain_z(p[0], p[1]).map_or(feet_z, |z| z + 10.0)];
+                let spots: Vec<[f32; 3]> = match &grp.spots[..] {
+                    [] => block(grp.at, towards, grp.count).into_iter().map(on_ground).collect(),
+                    s => s.iter().map(|p| [p[0], p[1], p[2] + 10.0]).collect(),
+                };
+                let made: Vec<FormId> = spots
                     .into_iter()
                     .filter_map(|p| {
-                        let z = phys.terrain_z(p[0], p[1]).map_or(feet_z, |z| z + 10.0);
                         let (cx, cy) = ((p[0] / CELL).floor() as i32, (p[1] / CELL).floor() as i32);
                         let cell = refs.world_grid.get(&FormId(world)).and_then(|w| w.get(&(cx, cy))).copied();
-                        g.create_at(base, cell, [p[0], p[1], z], [0.0, 0.0, heading]).map_err(|e| warn!("{label}: {word} {} {}: {e}", i + 1, grp.base)).ok()
+                        g.create_at(base, cell, p, [0.0, 0.0, heading]).map_err(|e| warn!("{label}: {word} {} {}: {e}", i + 1, grp.base)).ok()
                     })
                     .collect();
                 let ids = match (made.first(), made.last()) {
@@ -737,7 +791,7 @@ pub fn stage_battle(rt: &mut crate::script::Runtime, sim: &mut SimState, phys: &
                 let nearest = sides
                     .iter()
                     .enumerate()
-                    .filter(|(j, _)| *j != i)
+                    .filter(|(j, _)| enemies((i, groups[i].army), (*j, groups[*j].army)))
                     .flat_map(|(_, s)| s.made.iter().copied())
                     .filter_map(|b| pos(b).map(|pb| (b, (pb[0] - pa[0]).hypot(pb[1] - pa[1]))))
                     .min_by(|x, y| x.1.total_cmp(&y.1));
@@ -885,6 +939,22 @@ mod tests {
         // A route's motion does not change its points or lap count.
         let r = parse_route("move walk\nstep 1000\ndwell 0.5\nlaps 2\n0 0\n3000 0\n3000 2500 # corner\n").unwrap();
         assert_eq!((r.motion, r.points.len(), lap_points(&r).len()), (Motion::Walk, 3, 10));
+    }
+
+    #[test]
+    fn groups_of_one_army_are_no_enemies_and_face_the_nearest_one() {
+        let g = |x: f32, army: Option<u32>| Group { base: "A".into(), count: 4, at: [x, 0.0], army, spots: Vec::new() };
+        // No armies: each against all others, facing their middle (as before the field).
+        let all = [g(0.0, None), g(1000.0, None), g(3000.0, None)];
+        assert!(enemies((0, None), (1, None)) && !enemies((1, None), (1, None)));
+        assert_eq!(faces(&all, 0), [2000.0, 0.0]);
+        // Two armies twice over: the second group looks back at the first, not on to the
+        // middle of the first and the third.
+        let armies = [g(0.0, Some(1)), g(1000.0, Some(2)), g(5000.0, Some(1)), g(6000.0, Some(2))];
+        assert!(!enemies((0, Some(1)), (2, Some(1))) && enemies((0, Some(1)), (3, Some(2))));
+        assert_eq!([0, 1, 2, 3].map(|i| faces(&armies, i)[0]), [1000.0, 0.0, 6000.0, 5000.0]);
+        // A block that goes on further back begins with the block itself.
+        assert_eq!(rows([5.0, 5.0], [9.0, 5.0], columns(32), 96)[..32], block([5.0, 5.0], [9.0, 5.0], 32)[..]);
     }
 
     #[test]

@@ -312,6 +312,11 @@ impl Choice {
         Choice { bounce: g.rt_bounce_light, outdoors: g.rt_bounce_outdoors, look: g.rt_bounce_look, lamp_shadows: g.rt_lamp_shadows, characters: g.rt_character_shadows, clusters: g.rt_clusters }
     }
 
+    /// Every switch on, the look kept (`--benchmark-ray-tracing`).
+    pub(crate) fn all_on(self) -> Choice {
+        Choice { bounce: true, outdoors: true, look: self.look, lamp_shadows: true, characters: true, clusters: true }
+    }
+
     /// Whether anything ray-traced runs for it: the bounce light. The other rows need it
     /// (the shared rules grey them while it is off; the RT effects trace the room it keeps,
     /// rt_shadows.rs `arm`), so a look or lamp shadows left on with it off run nothing.

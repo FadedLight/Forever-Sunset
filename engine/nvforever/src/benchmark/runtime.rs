@@ -136,7 +136,11 @@ pub(super) struct StoredSettings(std::collections::BTreeMap<String, String>, boo
 /// of them is judged from its text, not from whether the file exists: the start's setup
 /// can write an INI without them into a new home (fnv_install `adopt_legacy`).
 pub(super) fn record_settings(world: &mut World) {
-    let rows = crate::settings::benchmark_texts(world);
+    let mut rows = crate::settings::benchmark_texts(world);
+    if world.get_resource::<crate::Args>().is_some_and(|a| a.benchmark_ray_tracing) {
+        // Over the rows (main.rs), so a comparison sees the difference.
+        rows.insert("benchmark-ray-tracing".into(), "on".into());
+    }
     let listed: Vec<String> = rows.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let file = nvf_play::settings::SettingsFile::for_run(false).0;
     let text = file
@@ -315,6 +319,11 @@ impl Runtime {
     /// The run is over, or failed.
     pub(super) fn done(&self) -> bool {
         self.phase == Phase::Done
+    }
+
+    /// Somebody watches this run (`--benchmark-watch`).
+    pub(super) fn watched(&self) -> bool {
+        self.job.watched
     }
 
     /// End the run with `why` (a battle scene's staging that failed).

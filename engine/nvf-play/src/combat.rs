@@ -2284,6 +2284,12 @@ impl Combat {
         self.boom.push(QueuedBlast { id: explosion, at, cause: by.map(|(actor, weapon)| Cause { actor, weapon, vats: false }), normal: None, source: None, emitter: None, placed: None });
     }
 
+    /// A benchmark scene's explosion at `at` (game units), nobody's: `None` when `explosion` is
+    /// no explosion of the load order.
+    pub fn stage_blast(&mut self, explosion: FormId, at: V3) -> Option<()> {
+        self.forms.explosions.contains_key(&explosion).then(|| self.mine_explodes(explosion, at, None))
+    }
+
     /// A placed mine goes off (`crate::mines`): as [`Self::mine_explodes`], and marked a
     /// mine, so its blast goes to the other games whoever set it off.
     pub(crate) fn mine_goes_off(&mut self, explosion: FormId, at: V3, by: Option<(FormId, FormId)>) {

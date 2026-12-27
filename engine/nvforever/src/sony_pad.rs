@@ -341,6 +341,10 @@ pub struct SonyPadPlugin;
 
 impl Plugin for SonyPadPlugin {
     fn build(&self, app: &mut App) {
+        if crate::crash::unseen() {
+            info!("controller: none is read in a run out of sight (--unseen)");
+            return;
+        }
         if std::env::var("NVF_DS4_NATIVE").is_ok_and(|v| v.trim() == "0") {
             info!("controller: the DualShock 4 reader is off (NVF_DS4_NATIVE=0)");
             return;

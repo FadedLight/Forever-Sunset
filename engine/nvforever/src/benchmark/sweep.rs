@@ -887,6 +887,7 @@ pub(crate) fn run(args: &crate::Args, line: &[String]) -> Result<(), String> {
         stored: true,
         // Set from the child's own command line (`Job::receive`).
         overlay: true,
+        watched: false,
         quality: None,
         skip_data_errors: false,
         sweep: Some(request),

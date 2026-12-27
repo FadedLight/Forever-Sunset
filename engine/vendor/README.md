@@ -44,6 +44,10 @@ Third change (split screen on Linux), `src/window_system.rs` and two lines in `s
 screen, and under Wayland a program cannot place its own windows. Off by default; other
 systems ignore it.
 
+In `bevy_winit/src/winit_windows.rs` and `system.rs`, `leave_mouse_alone` makes a process
+never hold, move or hide the mouse, whatever its windows ask for: nvforever calls it for a
+run out of sight (`--unseen`), while somebody uses the computer. Not called, nothing changes.
+
 Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 `397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6`.
 

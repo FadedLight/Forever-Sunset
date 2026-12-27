@@ -19,6 +19,10 @@ pub struct KeepAwakePlugin;
 
 impl Plugin for KeepAwakePlugin {
     fn build(&self, #[allow(unused_variables)] app: &mut App) {
+        // Nobody watches a run out of sight (`--unseen`): the display may sleep.
+        if crate::crash::unseen() {
+            return;
+        }
         #[cfg(target_os = "windows")]
         win::install(app);
     }

@@ -937,6 +937,21 @@ struct Args {
     benchmark_compare: Vec<PathBuf>,
     #[arg(long, hide = true, requires = "benchmark")]
     benchmark_job: bool,
+    /// With --benchmark: for watching. Sound effects and voices play, and Escape ends it
+    /// (a measured run is silent and takes no input). `--benchmark war` is made for it.
+    #[arg(long, requires = "benchmark", conflicts_with = "unseen")]
+    benchmark_watch: bool,
+    /// With a battle scene of --benchmark: every ray-traced lighting row on (bounce light also
+    /// outdoors, lamp and character shadows, clusters) and Physical lighting, which excludes
+    /// them, off, whatever the settings say. Needs a graphics card with ray tracing. Off after
+    /// the run: no setting is written.
+    #[arg(long, requires = "benchmark")]
+    benchmark_ray_tracing: bool,
+    /// With --benchmark or --benchmark-sweep: run out of sight, for tests nobody watches. The
+    /// window is never shown and never takes the focus, no message box opens, no controller is
+    /// read, the mouse is never held, the sound device gets silence and the display may sleep.
+    #[arg(long, requires = "benchmark_runs")]
+    unseen: bool,
     /// Play: the camera is the player, walking with collision, activating with E
     /// (Layer 4, nvf-play) instead of the free-fly camera.
     #[arg(long)]
@@ -1784,6 +1799,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(windows)]
     launch_console::init(parsed.as_ref().is_ok_and(|args| args.console));
     let mut args = parsed.unwrap_or_else(|error| error.exit());
+    if args.unseen {
+        // Before any thread starts and anything could open.
+        crash::run_unseen();
+    }
     // The first line of the log (help, version and parse errors have exited above).
     eprintln!("{}", built_from_line(BUILT_FROM.get().copied()));
     let pilot_batch = match args.pilot_batch.as_deref().map(|path| pilot::batch::Manifest::read(path, args.pilot_known.as_deref())).transpose() {
@@ -2694,7 +2713,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // fixed before the first shader hook and material; the page's row changes the next start's.
     // With or without a material pack (settings.rs `physical_pbr_start`); the start line says
     // which, the pack looked for only when the run asks for Physical lighting.
-    let (physical_pbr, physical_words) = settings::physical_pbr_start(settings::physical_pbr_asked(graphics.physical_pbr, start_given.as_ref()), || game.has_material_pack());
+    let asked = if args.benchmark_ray_tracing { settings::PhysicalAsk::Forced(false) } else { settings::physical_pbr_asked(graphics.physical_pbr, start_given.as_ref()) };
+    let (physical_pbr, physical_words) = settings::physical_pbr_start(asked, || game.has_material_pack());
     nvf_assets::authored::set_physical_pbr(physical_pbr);
     let sss = settings::sss_after_ini(graphics.subsurface_scattering, start_given.as_ref());
     nvf_assets::authored::set_sss_enabled(sss);
@@ -2719,6 +2739,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // fixed before the bounce light and the RT effects are added (in play only) and
     // before the lighting hooks are installed; the page's rows change the next start's.
     let rt = rt_settings::decide(&graphics, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    let rt = if args.benchmark_ray_tracing { rt.all_on() } else { rt };
     rt_settings::set(rt);
     rt_shadows::clusters::ask_at_start(&mut app);
     app.add_systems(Startup, move || info!("ray-traced lighting: {}", rt.words()));
@@ -2889,6 +2910,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 title: "NVForever".into(),
                 mode: if cfg!(uikit) {
                     bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+                } else if args.unseen {
+                    // Full screen would show the window.
+                    bevy::window::WindowMode::Windowed
                 } else {
                     args.window.mode()
                 },
@@ -2899,16 +2923,17 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 },
                 position: args.window_at.map_or(WindowPosition::Automatic, WindowPosition::At),
                 // Player 2's window in split screen never takes the focus (split.rs) ...
-                focused: args.split_p2.is_none(),
+                focused: args.split_p2.is_none() && !args.unseen,
                 // ... and is borderless from the start: a frame taken off later shows the
                 // window again, which on Windows activates it [documented: winit 0.30
                 // `WindowFlags::apply_diff`, `SW_SHOW` after the first `SW_SHOWNOACTIVATE`].
                 decorations: args.split_p2.is_none(),
                 // ... and has no taskbar button of its own: the two halves are one game on
                 // the taskbar, player 1's [design].
-                skip_taskbar: args.split_p2.is_some(),
-                // Taking over a load: shown once its loading screen is up (handoff.rs).
-                visible: args.handoff.is_none(),
+                skip_taskbar: args.split_p2.is_some() || args.unseen,
+                // Taking over a load: shown once its loading screen is up (handoff.rs). Out of
+                // sight (`--unseen`): never.
+                visible: args.handoff.is_none() && !args.unseen,
                 resizable: !benchmarking,
                 // Measuring frame times: not held to the display's refresh.
                 present_mode: if args.log_frame_times.is_some() || benchmarking { bevy::window::PresentMode::AutoNoVsync } else { default() },
@@ -2919,6 +2944,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             }),
             ..default()
         });
+    // A run out of sight reads no controller: somebody may be using it.
+    let default_plugins = if args.unseen { default_plugins.disable::<bevy::gilrs::GilrsPlugin>() } else { default_plugins };
     // Android handles controllers natively via ControllerDevices.java; gilrs does not support Android.
     #[cfg(target_os = "android")]
     let default_plugins = default_plugins.disable::<bevy::gilrs::GilrsPlugin>();

@@ -260,6 +260,43 @@ stood at the end, the NCR side 25 every time, and no resident joined. So the fig
 one-sided over the measured window; whether that changes the load it makes is not
 measured [hypothesis].
 
+## The war
+
+[design] `nvforever --benchmark war --benchmark-watch` is the benchmark to watch
+(`engine/nvforever/src/benchmark/war.toml`): Hoover Dam at half past nine in the evening, 64
+NCR and 64 Legion fighters on both halves of the dam's road, about ninety explosions on the
+road and over the lake, two of them a mini nuke's, and eleven coloured lamps, seven of them
+moving, on a 60 s flight from the water over the road and back. The lake below reflects it.
+It is a selection of its own, never part of `default` or `all`, and runs with the installed
+load order, so its report compares only with runs of the same plugins.
+
+[observed: `fnvtool nav near` over FalloutNV.esm] The dam's road is a built floor at about
+z 4,350, 1,700 units above the lake (z 2,600) and far above the landscape, which is why its
+sides name a `z`. Its two halves are not joined on foot outdoors, so each half has its own
+two sides, and `army` keeps the NCR of one half from being set on that of the other.
+
+[design] The fighters, explosions and lamps exist only in the benchmark's process: nothing
+is written into the load order, the settings or a save (as for every battle scene). The
+explosions' places are worked out from the scene file alone and their seconds are the
+path's, so every run sets off the same ones; each kind goes off once in front of the camera
+during warm-up, so its pipelines are built before measuring. The fight itself varies as
+every battle scene's does. `--benchmark-watch` plays sound effects and voices and lets
+Escape end the run; without it the same scene is measured in silence.
+
+`--benchmark-ray-tracing`, for battle scenes, turns every ray-traced lighting row on and
+Physical lighting, which excludes them, off, over the settings and without writing them; with
+stored settings the report lists it among the rows.
+
+## Out of sight
+
+[design] `--unseen`, with `--benchmark` or `--benchmark-sweep`, is for tests nobody watches.
+The process never shows its window (Bevy keeps drawing while every window is invisible),
+never asks for the focus or a taskbar button, opens no message box, adds neither controller
+reader, hands the sound device silence and does not keep the display awake. The play mode
+of a battle scene asks for the mouse; the process never holds, moves or hides it
+(`bevy_winit::leave_mouse_alone`, a patch of the vendored crate). The scenes, the measuring
+and the screenshots are the same.
+
 ## Overlay
 
 [design: #5086] Every scene process (world routes, TTW, torture, custom routes; fresh or
@@ -983,7 +1020,11 @@ schema 1 file, `.toml` or `.json`, the same format as the stock scenes
 | `base` | The side's fighters: an NPC or creature by Editor ID, or its load-order FormID `0x…` | A fixed NPC or creature, not a leveled list nor one whose template takes its fighters from a leveled list |
 | `count` | Fighters on the side | 1–64 |
 | `x`, `y` (side) | Where the middle of the side's front row stands, game units; the rows face the other sides | Inside the worldspace's mapped cells, on loaded ground (near the player) |
+| `z` (side) | The height the side stands at, for a floor above the ground (a bridge, a dam's road): each fighter stands on what is solid within 160 units above or below | Optional (default: on the ground) |
+| `army` (side) | Sides of the same number fight together against the others, and each faces the nearest enemy side | Optional whole number: every side names one or none does; two different ones at least |
 | `battle.player` | Where the player stands, `{ x, y }`, out of the picture | Optional (default: 1,500 units behind the first key); keep it near the fight, since cells load around the player |
+| `battle.blasts` | Explosions, each `{ explosion, x, y, z, at }`: an explosion by Editor ID or FormID, its place, and its second of the measured path; `every` (seconds), `times` and `spread` (game units) repeat it at places of their own around the point | Optional; at most 32 entries and 512 explosions |
+| `battle.lamps` | Point lights of the scene's own, each `{ x, y, z, color, radius, brightness }` (`color` three numbers 0–255); with `orbit` (game units) and `period` (seconds, negative the other way) it circles its place | Optional; at most 32 |
 
 The camera eases in and out of every key and turns the short way round; it has no
 collision, so keep the path clear of terrain, walls and furniture yourself, and check it

@@ -428,7 +428,8 @@ pub(crate) fn changed_windows(
                 }
             }
 
-            if window.physical_cursor_position() != cache.physical_cursor_position()
+            if !crate::winit_windows::mouse_left_alone()
+                && window.physical_cursor_position() != cache.physical_cursor_position()
                 && let Some(physical_position) = window.physical_cursor_position() {
                     let position = PhysicalPosition::new(physical_position.x, physical_position.y);
 
@@ -631,7 +632,7 @@ pub(crate) fn changed_cursor_options(
                 cache.grab_mode = cursor_options.grab_mode;
             }
 
-            if cursor_options.visible != cache.visible {
+            if cursor_options.visible != cache.visible && !crate::winit_windows::mouse_left_alone() {
                 winit_window.set_cursor_visible(cursor_options.visible);
                 cache.visible = cursor_options.visible;
             }

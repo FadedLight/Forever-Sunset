@@ -9,12 +9,19 @@
 //! are put down by the stress battle aid's staging (`nvf_play::stress::stage_battle`), in
 //! its strict form: a base that does not resolve to a fixed NPC or creature fails the scene
 //! before anything is placed.
+//!
+//! A battle may also set off explosions and hang up lamps of its own (`blasts` and `lamps`,
+//! path.rs), each at its second and place of the measured path. They exist only here: nothing
+//! of them is written into the load order or a save.
 
-use super::path::{Scene, Spot, Waypoint};
+use super::path::{Lamp, Scene, Spot, Waypoint, FLOOR_NEAR};
 use super::report::{fighters_digest, BattleOutcome, BattleSide};
 use super::runtime::{Phase, Runtime};
+use bevy::ecs::system::SystemParam;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use fnv_sim::FormId;
+use nvf_play::combat::Combat;
 use nvf_play::free_cam::FreeCam;
 use nvf_play::phys::PhysState;
 use nvf_play::player::Player;
@@ -38,6 +45,35 @@ pub(super) struct Tally {
     start: Option<Vec<u32>>,
     /// Alive per side when measuring ended, and the others in combat then.
     end: Option<(Vec<u32>, u32)>,
+    /// The scene's explosions, soonest first, and how many have gone off.
+    shots: Vec<Shot>,
+    fired: usize,
+}
+
+/// One explosion: its second of the measured path, its form and its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shot {
+    at: f64,
+    explosion: FormId,
+    place: [f32; 3],
+}
+
+/// The scene's explosions in the order they go off, each form found by `find`; an error
+/// names the entry whose form is no explosion.
+fn shots(scene: &Scene, find: impl Fn(&str) -> Result<FormId, String>) -> Result<Vec<Shot>, String> {
+    let mut out = Vec::new();
+    for (i, b) in scene.battle.iter().flat_map(|b| &b.blasts).enumerate() {
+        let explosion = find(&b.explosion).map_err(|e| format!("blast {}: {e}", i + 1))?;
+        out.extend(b.shots().map(|(at, place)| Shot { at, explosion, place }));
+    }
+    out.sort_by(|a, b| a.at.total_cmp(&b.at));
+    Ok(out)
+}
+
+/// The explosions due by second `elapsed` that have not gone off yet.
+fn due(shots: &[Shot], fired: usize, elapsed: f64) -> &[Shot] {
+    let rest = shots.get(fired..).unwrap_or_default();
+    &rest[..rest.partition_point(|s| s.at <= elapsed)]
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +114,8 @@ impl Tally {
             digest,
             start: None,
             end: None,
+            shots: Vec::new(),
+            fired: 0,
         })
     }
 
@@ -141,8 +179,93 @@ fn groups(scene: &Scene) -> Vec<Group> {
             base: s.base.clone(),
             count: s.count as usize,
             at: [s.x, s.y],
+            army: s.army,
+            spots: Vec::new(),
         })
         .collect()
+}
+
+/// A lamp of the scene (`path::Lamp`), moved along its circle while the scene is measured.
+#[derive(Component)]
+pub(super) struct ShowLamp(Lamp);
+
+/// The size of a lamp's bulb, game units [our choice: seen from the lake, small on the road].
+const BULB: f32 = 14.0;
+
+fn lamp_at(lamp: &Lamp, elapsed: f64) -> Vec3 {
+    crate::world::game_to_bevy().transform_point(Vec3::from(lamp.place(elapsed)))
+}
+
+/// What hangs up the scene's lamps.
+#[derive(SystemParam)]
+pub(super) struct Lamps<'w, 's> {
+    commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+
+impl Lamps<'_, '_> {
+    /// Each lamp as a script's attached light (`SourceKind::Attached`), so it takes part in
+    /// the lamp shadows, the ray-traced ones and the bounce light as the game's own do, with
+    /// a bulb in its colour for the eye and the water to see.
+    fn hang(&mut self, scene: &Scene) {
+        let Some(battle) = &scene.battle else { return };
+        if battle.lamps.is_empty() {
+            return;
+        }
+        let bulb = self.meshes.add(Sphere::new(BULB));
+        for lamp in &battle.lamps {
+            let [r, g, b] = lamp.color;
+            let color = Color::srgb_u8(r, g, b);
+            self.commands
+                .spawn((
+                    Name::new("Benchmark lamp"),
+                    PointLight {
+                        color,
+                        intensity: crate::lights::lumens(lamp.brightness, crate::sky::light_unit()),
+                        range: lamp.radius,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    crate::light_shadows::ShadowSource(crate::light_shadows::SourceKind::Attached),
+                    Transform::from_translation(lamp_at(lamp, 0.0)),
+                    Visibility::default(),
+                    ShowLamp(lamp.clone()),
+                ))
+                .with_child((
+                    Mesh3d(bulb.clone()),
+                    MeshMaterial3d(self.materials.add(StandardMaterial { base_color: color, unlit: true, ..default() })),
+                    // The light is inside the bulb.
+                    NotShadowCaster,
+                    NotShadowReceiver,
+                ));
+        }
+        info!("benchmark battle: {} lamps", battle.lamps.len());
+    }
+}
+
+/// The lamps' places while the scene is measured: by the path's clock, so every run has them
+/// at the same place at the same second.
+pub(super) fn turn_lamps(run: Res<Runtime>, mut lamps: Query<(&ShowLamp, &mut Transform)>) {
+    let Phase::Measuring { start, previous } = run.phase else { return };
+    let elapsed = (previous - start).as_secs_f64();
+    for (lamp, mut at) in &mut lamps {
+        if lamp.0.orbit.is_some() {
+            at.translation = lamp_at(&lamp.0, elapsed);
+        }
+    }
+}
+
+/// How far in front of the view each kind of explosion is set off once during warm-up, so
+/// its pipelines are built before measuring, game units [our choice: out of reach of the
+/// fighters at a first key that stands back from them].
+const TRY_AHEAD: f32 = 2500.0;
+
+/// The point [`TRY_AHEAD`] in front of a pose, game units (heading 0 north, clockwise).
+fn ahead(p: Waypoint) -> [f32; 3] {
+    let (sin, cos) = p.yaw.to_radians().sin_cos();
+    let (up, flat) = p.pitch.to_radians().sin_cos();
+    [p.x + sin * flat * TRY_AHEAD, p.y + cos * flat * TRY_AHEAD, p.z + up * TRY_AHEAD]
 }
 
 /// The free camera's place for a pose of the path (Bevy space), as `runtime::pose` puts
@@ -164,10 +287,18 @@ pub(super) fn drive(
     phys: Option<ResMut<PhysState>>,
     player: Option<ResMut<Player>>,
     free: Option<ResMut<FreeCam>>,
+    mut combat: Option<ResMut<Combat>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut lamps: Lamps,
     mut exit: MessageWriter<AppExit>,
     mut clock_set: Local<bool>,
 ) {
     if run.done() {
+        return;
+    }
+    // Whoever watches can end it (`--benchmark-watch`); a measured run takes no input.
+    if run.watched() && keys.just_pressed(KeyCode::Escape) {
+        run.fail(&mut exit, "stopped with Escape".into());
         return;
     }
     let Some(mut script) = script else { return };
@@ -219,10 +350,33 @@ pub(super) fn drive(
             if let (Some(spot), Some(mut player)) = (scene.player_spot(), player) {
                 land(&mut phys, &mut player, spot);
             }
-            let staged = nvf_play::stress::stage_battle(rt, &mut sim, &phys, &groups(&scene), STAGING)
-                .and_then(|(sides, _)| Tally::new(&scene, sides));
+            // What the scene sets off, before anything is placed.
+            let known = |id: FormId| combat.as_ref().is_some_and(|c| c.forms.explosions.contains_key(&id));
+            let found = shots(&scene, |name| {
+                let id = fnv_game::runner::resolve(&rt.game, name)?;
+                known(id).then_some(id).ok_or_else(|| format!("{name} ({id}) is not an explosion"))
+            });
+            let mut staging = groups(&scene);
+            let staged = found.and_then(|shots| {
+                for (i, side) in scene.battle.iter().flat_map(|b| &b.sides).enumerate() {
+                    if let Some(z) = side.z {
+                        nvf_play::stress::find_floors(&mut phys, &mut staging, i, z, FLOOR_NEAR).map_err(|e| format!("side {}: {e}", i + 1))?;
+                    }
+                }
+                let (sides, _) = nvf_play::stress::stage_battle(rt, &mut sim, &phys, &staging, STAGING)?;
+                Ok(Tally { shots, ..Tally::new(&scene, sides)? })
+            });
             match staged {
                 Ok(tally) => {
+                    lamps.hang(&scene);
+                    if let Some(c) = combat.as_mut() {
+                        let mut kinds: Vec<FormId> = tally.shots.iter().map(|s| s.explosion).collect();
+                        kinds.sort_unstable();
+                        kinds.dedup();
+                        for kind in kinds {
+                            let _ = c.stage_blast(kind, ahead(scene.waypoints[0]));
+                        }
+                    }
                     // Every actor's AI held (`tai`'s state) until measuring starts, so each
                     // run measures from the same point of the fight; the staging stays early
                     // so the fighters' pipelines are built during warm-up.
@@ -234,7 +388,14 @@ pub(super) fn drive(
                 Err(e) => run.fail_or_skip(&mut exit, format!("battle {e}")),
             }
         }
-        Phase::Measuring { .. } => {
+        Phase::Measuring { start, previous } => {
+            if let (Some(tally), Some(c)) = (run.battle.as_mut(), combat.as_mut()) {
+                let now = due(&tally.shots, tally.fired, (previous - start).as_secs_f64());
+                for shot in now {
+                    let _ = c.stage_blast(shot.explosion, shot.place);
+                }
+                tally.fired += now.len();
+            }
             if let Some(tally) = run.battle.as_mut().filter(|t| !t.started()) {
                 let standing = tally.standing(|r| rt.game.is_dead(r));
                 rt.game.toggles.actors_ai_off = false;
@@ -291,6 +452,29 @@ fn land(phys: &mut PhysState, player: &mut Player, spot: Spot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The show's explosions go off in order, each once, when their second has come, however
+    /// long a frame was; an entry whose form is missing is named.
+    #[test]
+    fn a_shows_explosions_go_off_once_each_in_order() {
+        let scene = super::super::path::Suite::load("war").unwrap().0.remove(0);
+        let all = shots(&scene, |_| Ok(FormId(7))).unwrap();
+        assert!(all.len() > 80 && all.is_sorted_by(|a, b| a.at <= b.at));
+        let (mut fired, mut seen) = (0, 0);
+        for frame in 0..=scene.duration() as u32 * 3 {
+            let now = due(&all, fired, f64::from(frame) / 3.0);
+            assert!(now.iter().all(|s| s.at <= f64::from(frame) / 3.0));
+            seen += now.len();
+            fired += now.len();
+        }
+        assert_eq!(seen, all.len());
+        assert!(due(&all, fired, 1e9).is_empty());
+        let why = shots(&scene, |name| if name == "NVDynamiteExplosion" { Err("gone".into()) } else { Ok(FormId(7)) }).unwrap_err();
+        assert_eq!(why, "blast 4: gone");
+        // The tries of warm-up go off over the lake, away from every side.
+        let at = ahead(scene.waypoints[0]);
+        assert!(scene.battle.unwrap().sides.iter().all(|s| (s.x - at[0]).hypot(s.y - at[1]) > 2500.0), "{at:?}");
+    }
 
     fn staged(base: u32, refs: std::ops::Range<u32>) -> nvf_play::stress::Staged {
         nvf_play::stress::Staged {

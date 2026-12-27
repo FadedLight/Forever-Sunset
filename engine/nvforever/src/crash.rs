@@ -995,9 +995,26 @@ pub fn tell_player_at_start(text: &str, handoff: bool) {
     let _ = text;
 }
 
+/// Set once by `--unseen` ([`run_unseen`]), before anything else of the process starts.
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This process runs out of sight (`--unseen`): its window is never shown or focused, no
+/// message box waits for anyone, no controller is read, the mouse is never held, the sound
+/// device gets silence and the display may go to sleep. Called before any thread starts.
+pub fn run_unseen() {
+    UNSEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    std::env::set_var(nvf_play::audio_out::MUTE_AID, "1");
+    bevy::winit::leave_mouse_alone();
+}
+
+/// Whether [`run_unseen`] was called.
+pub fn unseen() -> bool {
+    UNSEEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether [`tell_player_at_start`] shows a message box (which waits for the player).
 fn shows_player(handoff: bool) -> bool {
-    cfg!(windows) && !handoff && !std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run))
+    cfg!(windows) && !handoff && !unseen() && !std::env::vars_os().any(|(k, _)| k.to_str().is_some_and(nvf_play::drives_run))
 }
 
 /// The run log's path, when there is one.
