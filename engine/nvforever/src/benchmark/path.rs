@@ -195,7 +195,12 @@ pub fn suite_version(selection: &str, builtin: bool) -> Option<u32> {
 
 /// The show, by its word or its scene's id: a selection of its own, never part of `default`.
 pub fn is_war(selection: &str) -> bool {
-    matches!(selection, "war" | "war-hoover-dam")
+    matches!(selection, "war" | "war-hoover-dam") || is_full_war(selection)
+}
+
+/// The show with as many fighters as a battle takes, for a PC with processor time to spare.
+fn is_full_war(selection: &str) -> bool {
+    matches!(selection, "war-128" | "war-hoover-dam-128")
 }
 
 /// `--benchmark custom`: every valid scene of the engine home's scene folder.
@@ -309,7 +314,16 @@ impl Suite {
                 // With the installed load order, as TTW's routes are: the show is the game as
                 // it is played here, and its report names the plugins.
                 builtin = false;
-                toml::from_str(include_str!("war.toml")).map_err(|e| e.to_string())?
+                let mut suite: Suite = toml::from_str(include_str!("war.toml")).map_err(|e| e.to_string())?;
+                if is_full_war(selection) {
+                    for scene in &mut suite.scenes {
+                        scene.id.push_str("-128");
+                        for side in scene.battle.iter_mut().flat_map(|b| &mut b.sides) {
+                            side.count = 32;
+                        }
+                    }
+                }
+                suite
             }
             _ if super::torture::selection(selection) => {
                 builtin = true;
@@ -649,15 +663,17 @@ pub(crate) mod tests {
     /// explosion inside the measured path, every side in one of two armies on the dam's road.
     #[test]
     fn the_war_is_a_scene_of_its_own() {
-        for selection in ["war", "war-hoover-dam"] {
+        for selection in ["war", "war-hoover-dam", "war-128", "war-hoover-dam-128"] {
             let (scenes, builtin) = Suite::load(selection).unwrap();
             assert_eq!((scenes.len(), builtin), (1, false));
-            assert!(Suite::reserved(selection) && suite_version(selection, builtin).is_none());
+            assert!(is_war(&scenes[0].id) && Suite::reserved(selection) && suite_version(selection, builtin).is_none());
         }
         assert!(!Suite::vanilla().unwrap().scenes.iter().any(|s| is_war(&s.id)));
         let scene = Suite::load("war").unwrap().0.remove(0);
         let battle = scene.battle.as_ref().unwrap();
-        assert_eq!(battle.fighters(), BATTLE_FIGHTERS, "as many as a battle takes");
+        assert_eq!(battle.fighters(), 32);
+        let full = Suite::load("war-128").unwrap().0.remove(0);
+        assert_eq!((full.id.as_str(), full.battle.unwrap().fighters()), ("war-hoover-dam-128", BATTLE_FIGHTERS));
         assert_eq!(battle.sides.iter().map(|s| s.army.unwrap()).collect::<Vec<_>>(), [1, 2, 1, 2]);
         assert!(battle.sides.iter().all(|s| s.z.is_some_and(|z| (4300.0..4500.0).contains(&z))));
         let shots: Vec<_> = battle.blasts.iter().flat_map(Blast::shots).collect();

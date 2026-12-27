@@ -263,9 +263,9 @@ measured [hypothesis].
 ## The war
 
 [design] `nvforever --benchmark war --benchmark-watch` is the benchmark to watch
-(`engine/nvforever/src/benchmark/war.toml`): Hoover Dam at half past nine in the evening, 64
-NCR and 64 Legion fighters on both halves of the dam's road, about ninety explosions on the
-road and over the lake, two of them a mini nuke's, and eleven coloured lamps, seven of them
+(`engine/nvforever/src/benchmark/war.toml`): Hoover Dam at half past nine in the evening, 16
+NCR and 16 Legion fighters on both halves of the dam's road, over a hundred explosions on the
+road and over the lake, two of them a mini nuke's, and thirteen coloured lamps, nine of them
 moving, on a 60 s flight from the water over the road and back. The lake below reflects it.
 It is a selection of its own, never part of `default` or `all`, and runs with the installed
 load order, so its report compares only with runs of the same plugins.
@@ -289,6 +289,12 @@ at 8 frames a second. So the show names `full_speed_from`: a frame slower than t
 the game's clock on by no more than that rate's frame, and the fight goes into slow motion
 instead. The camera, the explosions and the lamps keep to the path's clock. A battle that
 measures leaves it out and keeps the game's own limit.
+
+[observed 2026-12-27, hidden runs on a Ryzen 7 5800XT, RTX 4060 Ti, 1080p, the installed mods]
+The frame rate follows the number of fighters, about 0.65 ms of the main thread each: 128 ran
+at 10.7 frames a second, 64 at 20.2, 40 at 28.3. So the show has 32 [design: 30 frames a second
+at full speed], and `--benchmark war-128` (the launcher's "All 128 fighters") is the same show
+with 32 a side, in slow motion on most PCs.
 
 `--benchmark-ray-tracing`, for battle scenes, turns every ray-traced lighting row on and
 Physical lighting, which excludes them, off, over the settings and without writing them; with

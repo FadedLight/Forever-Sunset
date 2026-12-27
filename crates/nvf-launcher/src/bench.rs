@@ -36,7 +36,8 @@ pub enum Suite {
     Ttw,
     /// The battle to watch (`--benchmark war --benchmark-watch`), started by its own button
     /// only. `ray_tracing`: `--benchmark-ray-tracing`, for that run alone.
-    War { ray_tracing: bool },
+    /// `full`: with 128 fighters in place of 32.
+    War { ray_tracing: bool, full: bool },
 }
 
 impl Suite {
@@ -45,7 +46,8 @@ impl Suite {
         match self {
             Suite::NewVegas => "default",
             Suite::Ttw => "ttw",
-            Suite::War { .. } => "war",
+            Suite::War { full: false, .. } => "war",
+            Suite::War { full: true, .. } => "war-128",
         }
     }
 
@@ -94,11 +96,12 @@ pub fn suites(ttw: bool) -> &'static [Suite] {
 }
 
 /// The one run of the war button.
-fn war(ray_tracing: bool) -> &'static [Suite] {
-    if ray_tracing {
-        &[Suite::War { ray_tracing: true }]
-    } else {
-        &[Suite::War { ray_tracing: false }]
+fn war(ray_tracing: bool, full: bool) -> &'static [Suite] {
+    match (ray_tracing, full) {
+        (false, false) => &[Suite::War { ray_tracing: false, full: false }],
+        (true, false) => &[Suite::War { ray_tracing: true, full: false }],
+        (false, true) => &[Suite::War { ray_tracing: false, full: true }],
+        (true, true) => &[Suite::War { ray_tracing: true, full: true }],
     }
 }
 
@@ -283,7 +286,7 @@ impl Request<'_> {
                 a.extend(self.window.iter().cloned());
             }
         }
-        if let Suite::War { ray_tracing } = self.suite {
+        if let Suite::War { ray_tracing, .. } = self.suite {
             a.push("--benchmark-watch".into());
             if ray_tracing {
                 a.push("--benchmark-ray-tracing".into());
@@ -488,8 +491,8 @@ impl Chain {
     }
 
     /// The war button's press.
-    pub fn war(ray_tracing: bool) -> Chain {
-        Chain { suites: war(ray_tracing), at: 0 }
+    pub fn war(ray_tracing: bool, full: bool) -> Chain {
+        Chain { suites: war(ray_tracing, full), at: 0 }
     }
 
     /// The run going now.
@@ -572,8 +575,8 @@ fn found(dir: PathBuf) -> Option<Found> {
     let suite = if named(TTW_SUFFIX) {
         Suite::Ttw
     } else if named(WAR_SUFFIX) {
-        // The folder does not say whether rays were on; its summary does.
-        Suite::War { ray_tracing: false }
+        // The folder does not say how it was started; its summary does.
+        Suite::War { ray_tracing: false, full: false }
     } else {
         Suite::NewVegas
     };
@@ -921,15 +924,15 @@ mod tests {
     fn the_war_show() {
         let o = out();
         let window = strings(&["--size", "1920x1080"]);
-        for ray_tracing in [false, true] {
-            let suite = Suite::War { ray_tracing };
-            let mut want = strings(&["--benchmark", "war", "--benchmark-settings", "stored", "--size", "1920x1080", "--benchmark-watch"]);
+        for (ray_tracing, full) in [(false, false), (true, false), (false, true), (true, true)] {
+            let suite = Suite::War { ray_tracing, full };
+            let mut want = strings(&["--benchmark", if full { "war-128" } else { "war" }, "--benchmark-settings", "stored", "--size", "1920x1080", "--benchmark-watch"]);
             want.extend(ray_tracing.then(|| "--benchmark-ray-tracing".to_string()));
             want.extend(["--benchmark-out".to_string(), o.display().to_string()]);
             assert_eq!(Request { suite, look: Look::Mine, window: &window, out: &o, upload: false }.args(), want);
             assert_eq!(out_dir(Path::new("b"), "abc", suite), Path::new("b").join("abc-war"));
             assert!([false, true].iter().all(|&ttw| !suites(ttw).contains(&suite)));
-            let mut c = Chain::war(ray_tracing);
+            let mut c = Chain::war(ray_tracing, full);
             assert_eq!((c.suite(), c.total(), c.ended(true)), (suite, 1, Next::Finished));
             assert!(ended_by_player(suite, "stopped with Escape") && !ended_by_player(suite, "out of memory"));
         }

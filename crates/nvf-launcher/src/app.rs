@@ -671,6 +671,8 @@ pub struct App {
     bench_upload: bool,
     /// The war show's Ray tracing box, for its next start only.
     bench_war_rays: bool,
+    /// Its box for 128 fighters, the same.
+    bench_war_full: bool,
     /// The engine's `benchmark upload: …` line of each run of this session, by its folder,
     /// for the result card.
     bench_uploads: HashMap<PathBuf, String>,
@@ -1310,6 +1312,7 @@ impl App {
             bench_said: None,
             bench_upload: false,
             bench_war_rays: false,
+            bench_war_full: false,
             bench_uploads: HashMap::new(),
             shot: std::env::var_os("NVF_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
             shot_wait: 0,
@@ -2080,7 +2083,7 @@ impl App {
     /// the result. There is no Stop: closing the benchmark's window stops it, as stopping the
     /// driver would leave its scene process running. `war`: the war show instead, with or
     /// without ray tracing, in the player's own settings and never sent.
-    fn start_benchmark(&mut self, war: Option<bool>) {
+    fn start_benchmark(&mut self, war: Option<(bool, bool)>) {
         if self.bench.is_some() || self.child.is_some() {
             return;
         }
@@ -2110,7 +2113,7 @@ impl App {
             benchmarks: home.root.join(crate::bench::RESULTS_DIR),
             id: uuid::Uuid::new_v4().to_string(),
         };
-        let chain = war.map_or_else(|| crate::bench::Chain::new(self.ttw_benchmark()), crate::bench::Chain::war);
+        let chain = war.map_or_else(|| crate::bench::Chain::new(self.ttw_benchmark()), |(rays, full)| crate::bench::Chain::war(rays, full));
         match setup.start(chain.suite()) {
             Ok(run) => {
                 self.bench = Some(BenchPress { setup, chain, run, skips: Vec::new() });
@@ -2292,9 +2295,11 @@ impl App {
             ui.add_enabled_ui(self.exe.is_some() && !busy, |ui| {
                 ui.checkbox(&mut self.bench_war_rays, "Ray tracing");
                 ui.label(RichText::new(BENCH_WAR_RAYS).small().color(theme::p().weak));
+                ui.checkbox(&mut self.bench_war_full, "All 128 fighters");
+                ui.label(RichText::new(BENCH_WAR_FULL).small().color(theme::p().weak));
                 ui.add_space(6.0);
                 if big_button(ui, "Watch the war", "Your settings and mods", false, 48.0).clicked() {
-                    self.start_benchmark(Some(self.bench_war_rays));
+                    self.start_benchmark(Some((self.bench_war_rays, self.bench_war_full)));
                 }
             });
         });
@@ -3103,6 +3108,7 @@ const BENCH_STOP: &str = "Close the benchmark's window to stop it.";
 /// The war show's card.
 const BENCH_WAR: &str = "A battle to sit back and watch, with explosions, coloured lights and reflections. It takes about 2 minutes, plays sound and shows how your PC did at the end. Escape ends it.";
 const BENCH_WAR_RAYS: &str = "Light bounces off the ground and walls near you, the coloured lamps' too. Shadows stay as they are without it. Needs an RTX card or another one with ray tracing. Only for this show: your saved settings stay as they are.";
+const BENCH_WAR_FULL: &str = "Heavy: 128 fighters instead of 32. On most PCs the fight then runs in slow motion.";
 const BENCH_WAR_ENDED: &str = "You ended the war show with Escape.";
 const BENCH_STARTED: &str = "The benchmark is starting…";
 /// The launcher stays open while a benchmark runs: it shows the result and starts the TTW run.

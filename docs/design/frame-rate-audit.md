@@ -481,7 +481,10 @@ Measured on the bench machine (i9-14900K), `battle-50`, profile builds; logs pri
   moving. So about half the solver's ragdoll time is corpses woken again by stray shots.
   That is a look decision ([owner-review](../owner-review.md) item 51).
 - **Lead 1, rapier's `parallel` feature: results unchanged, no gain in the game; not
-  taken.** [observed] With `parallel` (and a 4-thread pool of its own), a pile of 42
+  taken then, taken 2026-12-27** (`crates/fnv-phys/src/workers.rs`: a pool of up to four
+  threads for each world. [observed, Ryzen 7 5800XT] 30 falling figures take 1.09 ms a step on
+  one thread and 0.61 ms on four, bit for bit the same; in the war show the step was 30 % of
+  the main thread, one thread, before it). [observed] With `parallel` (and a 4-thread pool of its own), a pile of 42
   jointed figures, and 14 or 30 human skeletons (`_male\skeleton.nif`, 18 bodies, 17
   joints) on flat ground, gave the same state digest bit for bit as the build without
   it, on 1 to 32 threads; all fnv-phys tests passed. Off the game the step got 1.5–2.2×

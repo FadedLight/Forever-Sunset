@@ -62,6 +62,10 @@ pub struct AiConfig {
 /// game units [design: a cell; farther away a script has put it there].
 const HOME_REACH: f32 = 4096.0;
 
+/// How long a fighter's list of locked doors open to it is kept ([`Ai::doors_open_to`]),
+/// game seconds [design].
+const FIGHTER_DOORS_SECONDS: f64 = 0.5;
+
 /// What a unit of water costs on a way planned for an actor whose package does not
 /// allow swimming (`Ai::path_params`), against 1 on land [our choice].
 pub const NO_SWIM_WATER_COST: f32 = 50.0;
@@ -1084,6 +1088,8 @@ pub struct Ai {
     /// The graph's locked doors as last brought in ([`Ai::apply_door_locks`]): the ones an
     /// actor owns are open to its paths ([`Ai::path_params`]).
     locked_doors: Vec<u32>,
+    /// The locked doors open to a fighter and when that was read ([`Ai::doors_open_to`]).
+    fighter_doors: std::sync::Mutex<BTreeMap<FormId, (f64, Vec<u32>)>>,
     /// Actors near enough to force-greet the one their Dialogue package names but with a
     /// wall or a closed door between ([`Game::greet_sight`]), logged once until they talk
     /// or the line clears.
@@ -1313,7 +1319,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new(), watch: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), fighter_doors: Default::default(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new(), watch: BTreeMap::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -3898,6 +3904,57 @@ impl Ai {
         fnv_game::functions::actor_value_capped(game, actor, fnv_game::actor_values::RAD_RESISTANCE) < level
     }
 
+    /// The locked doors that are open to `actor`'s ways all the same. Every check asks every
+    /// locked door of the loaded places, and a fighter's ways are planned several times a
+    /// frame: 6 % of the main thread with 128 of them [observed 2026-12-27, a stack sampling].
+    /// So while it fights they are read again every [`FIGHTER_DOORS_SECONDS`] only; out of a
+    /// fight, where a script may have just opened its way, at every plan [design]. The door
+    /// itself is asked again when it gets there ([`Ai::ask_door`]).
+    fn doors_open_to(&self, game: &mut Game, actor: FormId) -> Vec<u32> {
+        if !game.awareness.state(actor).in_combat() {
+            return self.read_doors_open_to(game, actor);
+        }
+        let now = game.time;
+        if let Some((at, doors)) = self.fighter_doors.lock().unwrap_or_else(|e| e.into_inner()).get(&actor) {
+            if (0.0..FIGHTER_DOORS_SECONDS).contains(&(now - at)) {
+                return doors.clone();
+            }
+        }
+        let doors = self.read_doors_open_to(game, actor);
+        self.fighter_doors.lock().unwrap_or_else(|e| e.into_inner()).insert(actor, (now, doors.clone()));
+        doors
+    }
+
+    fn read_doors_open_to(&self, game: &mut Game, actor: FormId) -> Vec<u32> {
+        // Locked doors whose own owner it is (its base, or a faction it is in at the rank
+        // asked for; not by the cell's ownership) are open to it as if it carried the key
+        // [hypothesis: Fallout 3's baby stage has Dad
+        // walk out of the playroom through CG01PlayroomDoor, locked Requires Key with no
+        // key and owned by Dad's base (TTW's Fallout3.esm REFR 0602EA4A); without this his
+        // package was out of reach and the scene stopped, owner's TTW run 2026-11-02].
+        let mut open: Vec<u32> = self.locked_doors.iter().copied().filter(|&d| game.ownership(FormId(d)).is_some_and(|o| !o.from_cell && game.counts_as_owner(actor, &o))).collect();
+        // Locked doors whose own OnActivate block lets it through by name (`IsActionRef
+        // <actor>` … `Activate`, `Game::door_script_admits`) are open to it the same way;
+        // at the door the block decides ([`Ai::ask_door`]) [hypothesis, #8055: the
+        // interrogation room's doors in McCarran (VMcCarranSilusDoorSCRIPT, SCPT
+        // 0x00172536) are locked at level 255 with no key and their block activates them
+        // for Lt. Boyd, Cpl. Hornsby and the player; the quest has Boyd walk out;
+        // docs/spec-notes/doors.md §5.3].
+        let admitted: Vec<u32> = self.locked_doors.iter().copied().filter(|&d| !open.contains(&d) && game.door_script_admits(actor, FormId(d))).collect();
+        open.extend(admitted);
+        // Locked doors that a trigger's script would unlock or open for it by name when it
+        // walks in (`<door>.Unlock` under `IsActionRef <actor>` in an OnTriggerEnter block,
+        // `Game::trigger_opens_door_for`) are open to its planning too, so that it sets
+        // out and can reach the trigger; the lock is kept until the block runs, and at a
+        // door still locked it is turned back ([`Ai::ask_door`]) [hypothesis, #8291: in
+        // Point Lookout's lab the trigger in the first, open door (SCPT 0x..00B853)
+        // opens the locked second door for Desmond alone, whose Escort package ends
+        // behind it; out of reach, he never set out; docs/spec-notes/doors.md §5.5].
+        let promised: Vec<u32> = self.locked_doors.iter().copied().filter(|&d| !open.contains(&d) && game.trigger_opens_door_for(actor, FormId(d))).collect();
+        open.extend(promised);
+        open
+    }
+
     /// Path parameters for `actor`: everything it carries may be a key [documented:
     /// locks name a key form].
     pub(crate) fn path_params(&self, game: &mut Game, actor: FormId) -> PathParams {
@@ -3934,32 +3991,7 @@ impl Ai {
         if let Ok(s) = game.world.get(actor) {
             params.keys.extend(s.inventory.iter().flat_map(|inv| inv.iter()).map(|(item, _)| item.0));
         }
-        // Locked doors whose own owner it is (its base, or a faction it is in at the rank
-        // asked for; not by the cell's ownership) are open to it as if it carried the key
-        // [hypothesis: Fallout 3's baby stage has Dad
-        // walk out of the playroom through CG01PlayroomDoor, locked Requires Key with no
-        // key and owned by Dad's base (TTW's Fallout3.esm REFR 0602EA4A); without this his
-        // package was out of reach and the scene stopped, owner's TTW run 2026-11-02].
-        params.owned_doors.extend(self.locked_doors.iter().copied().filter(|&d| game.ownership(FormId(d)).is_some_and(|o| !o.from_cell && game.counts_as_owner(actor, &o))));
-        // Locked doors whose own OnActivate block lets it through by name (`IsActionRef
-        // <actor>` … `Activate`, `Game::door_script_admits`) are open to it the same way;
-        // at the door the block decides ([`Ai::ask_door`]) [hypothesis, #8055: the
-        // interrogation room's doors in McCarran (VMcCarranSilusDoorSCRIPT, SCPT
-        // 0x00172536) are locked at level 255 with no key and their block activates them
-        // for Lt. Boyd, Cpl. Hornsby and the player; the quest has Boyd walk out;
-        // docs/spec-notes/doors.md §5.3].
-        let admitted: Vec<u32> = self.locked_doors.iter().copied().filter(|&d| !params.owned_doors.contains(&d) && game.door_script_admits(actor, FormId(d))).collect();
-        params.owned_doors.extend(admitted);
-        // Locked doors that a trigger's script would unlock or open for it by name when it
-        // walks in (`<door>.Unlock` under `IsActionRef <actor>` in an OnTriggerEnter block,
-        // `Game::trigger_opens_door_for`) are open to its planning too, so that it sets
-        // out and can reach the trigger; the lock is kept until the block runs, and at a
-        // door still locked it is turned back ([`Ai::ask_door`]) [hypothesis, #8291: in
-        // Point Lookout's lab the trigger in the first, open door (SCPT 0x..00B853)
-        // opens the locked second door for Desmond alone, whose Escort package ends
-        // behind it; out of reach, he never set out; docs/spec-notes/doors.md §5.5].
-        let promised: Vec<u32> = self.locked_doors.iter().copied().filter(|&d| !params.owned_doors.contains(&d) && game.trigger_opens_door_for(actor, FormId(d))).collect();
-        params.owned_doors.extend(promised);
+        params.owned_doors.extend(self.doors_open_to(game, actor));
         // [design, #2716 / fnv_sim::World::initial] An untouched locked door uses its
         // default-open placement; a materialized reference's live state wins below.
         // Open locked doors do not refuse nav triangles [hypothesis,
