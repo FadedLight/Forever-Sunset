@@ -33,10 +33,14 @@ Ubuntu 24.04.5 LTS, runner image `ubuntu24` `20261129.29.1`, Rust 1.100.1
 `20ddd0171`, WASI SDK 34.0, `wasi-libc` `2e6fb9d8ee0c`, LLVM/Clang
 `23.1.0-wasi-sdk` `895aa2c896ad`, `--locked`, `incremental=0`, remapped
 `/nvf-src` and `/cargo-registry`) in run
+<https://github.com/FadedLight/Forever-Sunset/actions/runs/52090477522>
+(2,803,094 bytes, SHA-256
+`574e83342cd7929d1d1063acb9d098dd44e3fa8a3c7303061032bfe488212550`; this
+fork's own run, whose bytes differ from upstream's because the checkout folder
+is named after the repository, superseding run
 <https://github.com/LootJunkieAzza/NVForever/actions/runs/50822322015>
-(2,803,095 bytes, SHA-256
-`71f989f51379a9235a430764d4cf19987eb61d3636962c59d225dbd9c5b931ea`,
-superseding run
+of 2,803,095 bytes, SHA-256
+`71f989f51379a9235a430764d4cf19987eb61d3636962c59d225dbd9c5b931ea`, run
 <https://github.com/LootJunkieAzza/NVForever/actions/runs/50262685289>
 of 2,803,079 bytes, SHA-256
 `38a70dc58fdf679a41e9d8e2988554e70a6e18d9de60b55c117a24db94b9e977`, and
