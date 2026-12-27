@@ -111,7 +111,7 @@ pub trait NvseAnimGame {
 /// The time a play-once clip (Gamebryo's CLAMP cycle) ends at and stays on; `None` for a
 /// clip that loops, or one whose header has no span or speed.
 fn play_once_end(info: &crate::nvse_knvse::SequenceInfo) -> Option<f64> {
-    (info.cycle == 2 && info.frequency > 0.0 && info.end > info.begin).then(|| (info.end - info.begin) / info.frequency)
+    (info.cycle == 2 && info.frequency > 0.0 && info.end > info.begin).then_some((info.end - info.begin) / info.frequency)
 }
 
 impl NvseAnimGame for Game<'_> {
@@ -220,7 +220,7 @@ impl NvseAnimOwn for Game<'_> {
                     let t = self.script_sequence_time_for(key.0, &sequence.path, key.1);
                     // Against the very end the time is held at: `end / frequency * frequency`
                     // can round to just under `end`, and the clip would never finish.
-                    let ended = play_once_end(info).map_or_else(|| t * info.frequency >= info.end - info.begin, |end| t >= end);
+                    let ended = play_once_end(info).map_or(t * info.frequency >= info.end - info.begin, |end| t >= end);
                     if t.is_finite() && info.cycle == 2 && ended {
                         stop.push(key.clone());
                     }
