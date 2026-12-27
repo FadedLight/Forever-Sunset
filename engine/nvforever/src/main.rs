@@ -939,13 +939,14 @@ struct Args {
     benchmark_job: bool,
     /// With --benchmark: for watching. Sound effects and voices play, and Escape ends it
     /// (a measured run is silent and takes no input). `--benchmark war` is made for it.
-    #[arg(long, requires = "benchmark", conflicts_with = "unseen")]
+    // `play` by name: clap does not ask for a required switch that a given one excludes.
+    #[arg(long, requires = "benchmark", conflicts_with_all = ["unseen", "play"])]
     benchmark_watch: bool,
     /// With a battle scene of --benchmark: every ray-traced lighting row on (bounce light also
     /// outdoors, lamp and character shadows, clusters) and Physical lighting, which excludes
     /// them, off, whatever the settings say. Needs a graphics card with ray tracing. Off after
     /// the run: no setting is written.
-    #[arg(long, requires = "benchmark")]
+    #[arg(long, requires = "benchmark", conflicts_with = "play")]
     benchmark_ray_tracing: bool,
     /// With --benchmark or --benchmark-sweep: run out of sight, for tests nobody watches. The
     /// window is never shown and never takes the focus, no message box opens, no controller is
