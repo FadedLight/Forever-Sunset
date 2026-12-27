@@ -307,6 +307,8 @@ pub struct App {
     /// The controller (src/pad.rs): whether one is connected, and when to look again.
     pad: crate::pad::Pad,
     pad_on: bool,
+    /// How soon to look at the pad again; asked for inside the pass (`ui`), where egui keeps it.
+    pad_again: Option<std::time::Duration>,
     pad_look: f64,
     /// The controller warning the player closed (its text), not shown again.
     pad_warning_closed: Option<String>,
@@ -1124,6 +1126,7 @@ impl App {
             first_look: false,
             pad: Default::default(),
             pad_on: false,
+            pad_again: None,
             pad_look: 0.0,
             pad_warning_closed: None,
             full: false,
@@ -2373,6 +2376,14 @@ fn bench_scenes_line(ttw: bool) -> String {
     }
 }
 
+/// Ask for the next look at the pad. Only inside a pass: egui drops a delay asked for before
+/// one when the last pass wanted an immediate repaint.
+fn look_again(ctx: &egui::Context, after: Option<Duration>) {
+    if let Some(d) = after {
+        ctx.request_repaint_after(d);
+    }
+}
+
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         self.read_pad(ctx, input);
@@ -2386,6 +2397,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        look_again(ui.ctx(), self.pad_again);
         // A controller problem the player can fix (Light, 2026-12-12), until closed.
         let now = ui.ctx().input(|i| i.time);
         let warning = if crate::pad::hidden_by_ds4windows() {
@@ -2888,6 +2900,7 @@ impl App {
     /// (a pad playing the game must not click here).
     fn read_pad(&mut self, ctx: &egui::Context, input: &egui::RawInput) {
         use crate::pad;
+        self.pad_again = None;
         let now = ctx.input(|i| i.time);
         let slot = match self.input_pick {
             PadPick::Off => {
@@ -2899,21 +2912,22 @@ impl App {
         };
         // With no pad, look once a second: asking an empty XInput slot is slow.
         if !self.pad_on && now < self.pad_look {
+            self.pad_again = Some(std::time::Duration::from_secs(1));
             return;
         }
         let down = pad::read(slot);
         self.pad_on = down.is_some();
         let Some(down) = down else {
             self.pad_look = now + 1.0;
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            self.pad_again = Some(std::time::Duration::from_secs(1));
             return;
         };
         if !input.focused || self.running() {
             self.pad.hold(down);
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            self.pad_again = Some(std::time::Duration::from_millis(500));
             return;
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        self.pad_again = Some(std::time::Duration::from_millis(30));
         let hit = self.pad.pressed(down, now);
         if hit == 0 {
             return;
@@ -11535,6 +11549,23 @@ mod tests {
         assert!(!auto_update(Some("later"), true, args(&[])));
         assert!(!auto_update(Some("now"), true, args(&["--updated"])), "the started launcher does not update again");
         assert!(!auto_update(Some("now"), true, args(&["--rolled-back"])));
+    }
+
+    #[test]
+    fn the_pad_is_looked_at_again_after_every_redraw() {
+        let ctx = egui::Context::default();
+        for pass in 0..6 {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                look_again(ui.ctx(), Some(Duration::from_millis(30)));
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+                if pass == 0 {
+                    ui.ctx().request_repaint();
+                }
+            });
+            let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            out.drop_without_applying_deltas();
+            assert!(delay <= Duration::from_millis(30), "pass {pass}: {delay:?}");
+        }
     }
 
     #[test]
