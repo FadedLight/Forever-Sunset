@@ -470,7 +470,8 @@ mod tests {
     #[test]
     fn the_show_goes_into_slow_motion_instead_of_catching_up() {
         let of = |suite: &str| longest_frame(&super::super::path::Suite::load(suite).unwrap().0[0]);
-        assert_eq!(of("war"), Some(std::time::Duration::from_millis(50)));
+        // To the microsecond: the rate is a 32-bit number.
+        assert_eq!(of("war").map(|d| d.as_micros()), Some(50_000));
         assert_eq!(of("battle-goodsprings"), None);
         let mut scene = super::super::path::Suite::load("war").unwrap().0.remove(0);
         for (from, fine) in [(4.0, true), (60.0, true), (3.0, false), (0.0, false), (f32::NAN, false)] {
