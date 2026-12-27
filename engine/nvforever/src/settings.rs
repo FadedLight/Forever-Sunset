@@ -1246,7 +1246,10 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
 
 /// The rows of another tab a benchmark with stored settings reads all the same: how its
 /// frames reach the window, on Debug since #9746.
+#[cfg(not(target_os = "android"))]
 const BENCHMARK_ELSEWHERE: &[&str] = &[DEFERRED_PRESENT_KEY];
+#[cfg(target_os = "android")]
+const BENCHMARK_ELSEWHERE: &[&str] = &[];
 
 /// Whether a benchmark run with stored settings reads the row `key` (any case): a row the
 /// settings page shows on its Graphics, Display or Interface tab (`nvf_play::settings_layout::SECTIONS`)
