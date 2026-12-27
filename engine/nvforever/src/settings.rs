@@ -1177,6 +1177,7 @@ pub(crate) const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("renderer", "a benchmark draws with the renderer WGPU_BACKEND gives it, so its runs compare"),
     ("display-sync", "every benchmark presents its frames uncapped"),
     ("frame-cap", "every benchmark presents its frames uncapped"),
+    ("pause-unfocused", "the play mode's: a benchmark measures whether or not its window is in front"),
     ("physics-rate", "the play mode's physics, which a benchmark does not run"),
     (FRAME_GENERATION_KEY, "every benchmark draws without generated frames"),
     (FRAMES_KEY, "every benchmark draws without generated frames"),
