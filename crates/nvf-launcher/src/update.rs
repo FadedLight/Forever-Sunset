@@ -507,6 +507,28 @@ pub fn busy_program(install: &Path) -> Option<String> {
     programs().into_iter().find(|p| busy(install.join(p)) || busy(install.join(GAME_DIR).join(p)))
 }
 
+/// How long [`busy_program_settled`] waits, and how often it looks.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+const SETTLE_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// [`busy_program`], asked again for up to [`SETTLE`]: a program just closed (or a virus
+/// scanner reading it) can hold its file for a moment longer, and is not running.
+fn busy_program_settled(install: &Path) -> Option<String> {
+    still_busy(|| busy_program(install), SETTLE, SETTLE_STEP)
+}
+
+/// What `busy` names once it has named something for all of `wait`; `None` as soon as it does not.
+fn still_busy(mut busy: impl FnMut() -> Option<String>, wait: std::time::Duration, step: std::time::Duration) -> Option<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let p = busy()?;
+        if start.elapsed() >= wait {
+            return Some(p);
+        }
+        std::thread::sleep(step);
+    }
+}
+
 /// The journal of a swap under way (`update/swap.json`): written once every new file is
 /// staged, removed once the swap is done; a launcher that finds one at start finishes the
 /// swap ([`resume_interrupted`]).
@@ -874,7 +896,7 @@ pub fn install(install: &Path, ready: &Ready, current: &str, game: Option<&GameI
         return Ok(finished);
     }
     check_install(install, game)?;
-    if let Some(p) = busy_program(install) {
+    if let Some(p) = busy_program_settled(install) {
         return Err(format!("{p} is running: close it, then install."));
     }
     let exists = |p: &Path| p.exists();
@@ -917,7 +939,7 @@ pub fn roll_back(install: &Path, current: &str, game: Option<&GameInstall>) -> R
         return Err(format!("an interrupted update to v{finished} was just finished: start the launcher again, then roll back"));
     }
     check_install(install, game)?;
-    if let Some(p) = busy_program(install) {
+    if let Some(p) = busy_program_settled(install) {
         return Err(format!("{p} is running: close it, then roll back."));
     }
     let (version, dir) = previous_version(install).ok_or("no previous version is kept")?;
@@ -1463,6 +1485,25 @@ mod tests {
         assert!(check_install(here.parent().unwrap(), None).is_err(), "a cargo build of this checkout");
         assert_eq!(busy_program(&d), None);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A program just closed is not called running; one that keeps its file is, after the wait.
+    #[test]
+    fn a_program_just_closed_is_waited_for() {
+        let ms = std::time::Duration::from_millis;
+        let mut left = 3;
+        let closing = || {
+            left -= 1;
+            (left > 0).then(|| "nvforever.exe".to_string())
+        };
+        assert_eq!(still_busy(closing, ms(60_000), ms(1)), None, "let go at the third look");
+        let mut looks = 0;
+        let running = || {
+            looks += 1;
+            Some("nvforever.exe".to_string())
+        };
+        assert_eq!(still_busy(running, ms(20), ms(1)).as_deref(), Some("nvforever.exe"));
+        assert!(looks > 1, "asked more than once");
     }
 
     /// A local HTTP server answering `files` by path (404 otherwise), one request per
