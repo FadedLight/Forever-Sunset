@@ -188,6 +188,14 @@ pub struct Graphics {
     /// from what casts them, without Physical lighting (sky.rs `physical_sun_pcss_size`).
     /// Off in both looks: an addition of our own [design].
     pub soft_sun_shadows: bool,
+    /// Ground detail (`ground-detail`): broad patches, cliff bands and sand grain in the
+    /// landscape from noise (nvf_assets terrain_macro.rs). Read once at the start. Off in both
+    /// looks: an addition of our own [design].
+    pub ground_detail: bool,
+    /// Metal and rust (`metal-rust`) and Rim light (`rim-light`): nvf_assets nif_material.wesl.
+    /// Read once at the start, off in both looks: additions of our own [design].
+    pub metal_rust: bool,
+    pub rim_light: bool,
     pub bloom: bool,
     /// Light glow from the image space's HDR values (on in vanilla; see the module notes).
     pub glow: bool,
@@ -370,7 +378,7 @@ impl Reflections {
 /// The keys of `--graphics-only`: the settings page's switches and the anti-aliasing,
 /// shadow-filter, full-detail, distant-object, cloud-level, reflection and bounce-look choices
 /// that are not vanilla's, in the order of [`Graphics::describe`].
-pub const KEYS: [&str; 46] = [
+pub const KEYS: [&str; 49] = [
     "ambient-occlusion",
     "fine-shadows",
     "soft-sun-shadows",
@@ -388,6 +396,9 @@ pub const KEYS: [&str; 46] = [
     "shadow-filter-temporal",
     "terrain-height-blend",
     "terrain-anti-tiling",
+    "ground-detail",
+    "metal-rust",
+    "rim-light",
     "terrain-parallax",
     "cloud-shadows",
     "terrain-shadows",
@@ -440,6 +451,9 @@ impl Graphics {
             ambient_occlusion_level: AoLevel::Quality,
             fine_shadows: on,
             soft_sun_shadows: false,
+            ground_detail: false,
+            metal_rust: false,
+            rim_light: false,
             bloom: on,
             glow: true,
             eye_adaptation: true,
@@ -556,6 +570,9 @@ impl Graphics {
             "ambient-occlusion" => &mut self.ambient_occlusion,
             "fine-shadows" => &mut self.fine_shadows,
             "soft-sun-shadows" => &mut self.soft_sun_shadows,
+            "ground-detail" => &mut self.ground_detail,
+            "metal-rust" => &mut self.metal_rust,
+            "rim-light" => &mut self.rim_light,
             "bloom" => &mut self.bloom,
             "glow" => &mut self.glow,
             "eye-adaptation" => &mut self.eye_adaptation,
@@ -674,6 +691,9 @@ impl Graphics {
             (self.shadow_filter == ShadowFilteringMethod::Temporal, "temporal shadow filtering"),
             (self.terrain_height_blend, "terrain height blending"),
             (self.terrain_anti_tiling, "terrain anti-tiling"),
+            (self.ground_detail, "ground detail"),
+            (self.metal_rust, "metal and rust"),
+            (self.rim_light, "rim light"),
             (self.terrain_parallax, "terrain parallax"),
             (self.cloud_shadows, "cloud shadows"),
             (self.terrain_shadows, "terrain shadows"),
@@ -2693,6 +2713,13 @@ mod tests {
     #[test]
     fn soft_sun_shadows_is_off_in_both_looks_and_has_its_own_key() {
         assert!(!Graphics::preset(Preset::Vanilla).soft_sun_shadows && !Graphics::preset(Preset::Enhanced).soft_sun_shadows);
+        assert!(!Graphics::preset(Preset::Vanilla).ground_detail && !Graphics::preset(Preset::Enhanced).ground_detail);
+        assert!(Graphics::only(&["ground-detail".into()]).expect("ground-detail").ground_detail);
+        for p in [Preset::Vanilla, Preset::Enhanced] {
+            assert!(!Graphics::preset(p).metal_rust && !Graphics::preset(p).rim_light);
+        }
+        let both = Graphics::only(&["metal-rust".into(), "rim-light".into()]).expect("both");
+        assert!(both.metal_rust && both.rim_light && !both.ground_detail);
         let on = Graphics::only(&["soft-sun-shadows".into()]).expect("soft-sun-shadows");
         assert!(on.soft_sun_shadows && !on.fine_shadows && !on.physical_pbr);
         assert!(on.describe().contains("soft sun shadows"), "{}", on.describe());

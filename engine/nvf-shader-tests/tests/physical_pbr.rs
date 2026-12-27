@@ -558,6 +558,40 @@ fn terrain_macro_strata_validates_on_loaded_and_lod_terrain_under_physical_pbr()
     );
 }
 
+/// The Metal and rust and Rim light rows compile alone and together, for still and moving
+/// shapes, under both lightings.
+#[test]
+fn metal_rust_and_rim_light_validate_under_both_lightings() {
+    for physical in [false, true] {
+        let mut compiler = if physical { Compiler::with_physical_pbr() } else { Compiler::with_ambient_occlusion_hook() };
+        for own in [&["NVF_METAL_RUST"][..], &["NVF_RIM_LIGHT"], &["NVF_METAL_RUST", "NVF_RIM_LIGHT"], &["NVF_METAL_RUST", "NVF_RIM_LIGHT", "SKINNED"], &["NVF_RIM_LIGHT", "NVF_SKIN_SSS"]] {
+            let defs: Vec<&'static str> = own.iter().copied().chain(physical.then_some("NVF_PHYSICAL_PBR")).collect();
+            let shader = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+            assert!(shader.module.entry_points.iter().any(|e| e.stage == naga::ShaderStage::Fragment), "{defs:?}");
+        }
+    }
+}
+
+/// The Ground detail row: the macro variation and the sand grain compile and are linked under
+/// both lightings, and a bake of the ground's colour takes neither.
+#[test]
+fn ground_detail_validates_under_both_lightings() {
+    let linked = |c: &Compiled, name: &str| c.module.functions.iter().any(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains(name)));
+    for physical in [false, true] {
+        let mut compiler = if physical { Compiler::with_physical_pbr() } else { Compiler::with_ambient_occlusion_hook() };
+        let with = |own: &[&'static str]| -> Vec<&'static str> { own.iter().copied().chain(physical.then_some("NVF_PHYSICAL_PBR")).collect() };
+        let folded = compiler.compile("nvforever/terrain.wesl", &with(&["NVF_GROUND_DETAIL"]));
+        let single = compiler.compile("nvf_assets/nif_material.wesl", &with(&["NVF_TERRAIN_MACRO", "NVF_GROUND_DETAIL"]));
+        for (what, shader) in [("folded ground", &folded), ("single layer and distant ground", &single)] {
+            for name in ["terrain_macro_apply", "terrain_grain_apply"] {
+                assert!(linked(shader, name), "{what}, physical {physical}: {name}");
+            }
+        }
+        let bake = compiler.compile("nvforever/terrain.wesl", &with(&["NVF_GROUND_DETAIL", "SURFACE_BAKE"]));
+        assert!(!linked(&bake, "terrain_macro_apply") && !linked(&bake, "terrain_grain_apply"), "a bake keeps the plain colour");
+    }
+}
+
 /// Physical directional PCSS (`nvf_sample_directional_pcss`) compiles and validates under
 /// Naga with point-sampled depth loads (`nvf_load_directional_depth`), receiver-plane bias,
 /// and all combinations of `PCSS_SAMPLERS_AVAILABLE`, `TEMPORAL_JITTER`,

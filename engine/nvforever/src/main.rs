@@ -2718,6 +2718,14 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     nvf_assets::authored::set_physical_pbr(physical_pbr);
     let sss = settings::sss_after_ini(graphics.subsurface_scattering, start_given.as_ref());
     nvf_assets::authored::set_sss_enabled(sss);
+    let ground_detail = settings::start_switch_after_ini("ground-detail", graphics.ground_detail, start_given.as_ref());
+    nvf_assets::authored::set_ground_detail(ground_detail);
+    let metal_rust = settings::start_switch_after_ini("metal-rust", graphics.metal_rust, start_given.as_ref());
+    nvf_assets::authored::set_metal_rust(metal_rust);
+    let rim_light = settings::start_switch_after_ini("rim-light", graphics.rim_light, start_given.as_ref());
+    nvf_assets::authored::set_rim_light(rim_light);
+    app.add_systems(Startup, move || info!("metal and rust: {}, rim light: {}", if metal_rust { "on" } else { "off" }, if rim_light { "on" } else { "off" }));
+    app.add_systems(Startup, move || info!("ground detail: {}", if ground_detail { "on" } else { "off" }));
     // The Texture size row (#3780), before any texture is loaded: read once at the start.
     let mip_skip = texture_size::wanted(start_given.is_some());
     nvf_assets::texture::set_mip_skip(mip_skip);

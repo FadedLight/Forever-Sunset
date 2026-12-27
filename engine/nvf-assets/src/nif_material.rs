@@ -1587,18 +1587,24 @@ impl MaterialExtension for NifSurface {
             &[]
         };
         // World-space macro variation and biplanar cliff strata on loaded single-layer terrain
-        // and distant LOD terrain chunks under Physical lighting (#6176).
-        let terrain_macro_def: &[&str] = if crate::authored::physical_pbr()
-            && (key.bind_group_data.terrain_layer || key.bind_group_data.lod_terrain)
-        {
+        // and distant LOD terrain chunks under Physical lighting (#6176); with the Ground detail
+        // row under either lighting, and with the sand grain.
+        let land = key.bind_group_data.terrain_layer || key.bind_group_data.lod_terrain;
+        let terrain_macro_def: &[&str] = if land && crate::authored::ground_detail() {
+            &[crate::terrain_macro::TERRAIN_MACRO_DEF, crate::terrain_macro::GROUND_DETAIL_DEF]
+        } else if land && crate::authored::physical_pbr() {
             &[crate::terrain_macro::TERRAIN_MACRO_DEF]
         } else {
             &[]
         };
+        // The Metal and rust and Rim light rows: things and people, never the land or leaves.
+        let thing = !land && !key.bind_group_data.foliage && !key.bind_group_data.eye && !key.bind_group_data.pipboy_screen;
+        let metal_rust_def: &[&str] = if thing && !key.bind_group_data.skin && !key.bind_group_data.hair && crate::authored::metal_rust() { &["NVF_METAL_RUST"] } else { &[] };
+        let rim_def: &[&str] = if thing && crate::authored::rim_light() { &["NVF_RIM_LIGHT"] } else { &[] };
         let view_defs = crate::authored::view().shader_defs();
-        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty() && terrain_macro_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty() && terrain_macro_def.is_empty() && metal_rust_def.is_empty() && rim_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).chain(terrain_macro_def).map(|d| ShaderDefVal::from(*d)));
+                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).chain(terrain_macro_def).chain(metal_rust_def).chain(rim_def).map(|d| ShaderDefVal::from(*d)));
             }
         }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {

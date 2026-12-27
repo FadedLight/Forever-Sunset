@@ -252,7 +252,7 @@ const fn effect(enhanced: [Cap; 5]) -> Entry {
 ///
 /// A row whose cost was measured cites it beside its line; the others say "unmeasured". The
 /// costs are each row against a fresh install's value, the rest of the picture unchanged.
-pub const TABLE: [(&str, Entry); 59] = [
+pub const TABLE: [(&str, Entry); 62] = [
     // Shadows.
     ("sun-shadows", Entry::Files),
     ("shadow-filter", Entry::Files),
@@ -363,6 +363,10 @@ pub const TABLE: [(&str, Entry); 59] = [
     // Slice 2, each: Off at Low, Medium and Steam Deck.
     ("terrain-height-blend", effect(FREE)),
     ("terrain-anti-tiling", effect(FREE)),
+    // Off in both looks, unmeasured: kept.
+    ("ground-detail", effect(FREE)),
+    ("metal-rust", effect(FREE)),
+    ("rim-light", effect(FREE)),
     ("terrain-parallax", effect(FREE)),
     // Strengths of Terrain parallax (no cost while it is off): unmeasured, kept.
     ("terrain-parallax-depth", Entry::AtMost(FREE)),

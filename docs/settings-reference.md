@@ -2450,6 +2450,17 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - Command-line switches: `--graphics-only`
 - More: docs/design/graphics-enhanced.md §3.26
 
+### `rim-light`: Rim light
+
+- On the page: On: the edges of people, creatures and rounded things catch a little light.
+  Takes effect at the next start. Not in the original.
+- In full: An edge light by Schlick's Fresnel shape, coloured by the light that reaches the
+  surface, so an edge in the dark stays dark. Flat walls and floors take none, seen at a slant
+  they would glow whole. Half as strong under Physical lighting. Off by default; no quality
+  preset sets it.
+- Command-line switches: `--graphics-only`
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `ssgi`: Screen-space bounce light (experimental)
 
 - On the page: On: sunlit surfaces, signs and lamps bounce one hop of coloured light onto
@@ -2671,6 +2682,17 @@ graphics preset leaves the switch off. Enhanced turns it on.
 - More: docs/design/graphics-enhanced.md
 - Registered in `engine/nvforever/src/settings.rs`
 
+### `metal-rust`: Metal and rust
+
+- On the page: On: bare metal shines and reflects, rust and raw wood stay dull, judged from
+  each texture. Takes effect at the next start. Not in the original.
+- In full: Judged for each pixel from the game's own textures, which have no roughness maps:
+  dark, warm, saturated colour with a low specular mask turns rough and stops reflecting,
+  colourless and strongly masked turns smoother and reflects more. Shapes with maps from a
+  material pack keep those. Off by default; no quality preset sets it.
+- Command-line switches: `--graphics-only`
+- Registered in `engine/nvforever/src/settings.rs`
+
 ### `authored-materials`: Authored materials
 
 - On the page: On: a material pack's maps (textures\pbr\) shade its surfaces. Off: the
@@ -2788,6 +2810,18 @@ graphics preset leaves the switch off. Enhanced turns it on.
   ground is drawn (layers that do not show here are not read).
 - Command-line switches: `--graphics`, `--graphics-only`
 - More: docs/design/graphics-enhanced.md §3.13
+- Registered in `engine/nvforever/src/settings.rs`
+
+### `ground-detail`: Ground detail
+
+- On the page: On: the ground gets sand grain, broad patches and rock bands instead of flat
+  colour. Costs a little frame rate. Takes effect at the next start. Not in the original.
+- In full: Noise worked out in the shader, no texture is read: broad patches of lighter, darker
+  and warmer ground, bands of rock on steep slopes and stony relief from 900 units on (the same
+  as under Physical lighting, which has them always), and sand grain of 4 to 33 cm near you, in
+  the colour and in how the light falls on it. Each size of grain fades before it is too fine
+  for the pixels. Off by default; no quality preset sets it.
+- Command-line switches: `--graphics-only`
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `terrain-parallax`: Terrain parallax

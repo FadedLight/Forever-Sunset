@@ -1888,7 +1888,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             save: interior_beams_chosen, load: take_interior_beams, ask_keep: false,
         },
     );
-    let switches: [Switch; 37] = [
+    let switches: [Switch; 40] = [
         (
             "fine-shadows",
             "Longer sun shadows",
@@ -2094,6 +2094,30 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
             |w| w.resource::<Graphics>().terrain_anti_tiling,
             |w, on| w.resource_mut::<Graphics>().terrain_anti_tiling = on,
         ),
+        (
+            "ground-detail",
+            "Ground detail",
+            "On: the ground gets sand grain, broad patches and rock bands instead of flat colour. Costs a little frame rate. Takes effect at the next start. Not in the original.",
+            "--graphics-only",
+            |w| w.resource::<Graphics>().ground_detail,
+            |w, on| w.resource_mut::<Graphics>().ground_detail = on,
+        ),
+        (
+            "metal-rust",
+            "Metal and rust",
+            "On: bare metal shines and reflects, rust and raw wood stay dull, judged from each texture. Takes effect at the next start. Not in the original.",
+            "--graphics-only",
+            |w| w.resource::<Graphics>().metal_rust,
+            |w, on| w.resource_mut::<Graphics>().metal_rust = on,
+        ),
+        (
+            "rim-light",
+            "Rim light",
+            "On: the edges of people, creatures and rounded things catch a little light. Takes effect at the next start. Not in the original.",
+            "--graphics-only",
+            |w| w.resource::<Graphics>().rim_light,
+            |w, on| w.resource_mut::<Graphics>().rim_light = on,
+        ),
         // #3322: needs Authored materials (nvf_settings_layout NEEDS, for the next start) and
         // the run's state of it (`parallax_status`), whose height maps it draws; switched
         // while the game runs (terrain.rs `sync_parallax`). Drawn under anti-tiling too, as a
@@ -2265,7 +2289,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
     }
     // Read once at the start, before the first material or shader hook (main.rs
     // `authored_after_ini` and its siblings): a change takes effect at the next start.
-    for key in [crate::graphics::AUTHORED_MATERIALS_KEY, crate::graphics::AUTHORED_REFLECTIONS_KEY, "physical-pbr", "subsurface-scattering"] {
+    for key in [crate::graphics::AUTHORED_MATERIALS_KEY, crate::graphics::AUTHORED_REFLECTIONS_KEY, "physical-pbr", "subsurface-scattering", "ground-detail", "metal-rust", "rim-light"] {
         nvf_play::settings::set_applies_at_start(app, key);
     }
     // Screen-space reflections (#6151): read at the start, greyed while off where the adapter
@@ -2774,6 +2798,14 @@ pub(crate) fn sss_after_ini(command_line: bool, given: Option<&nvf_play::setting
     }
     let Some(given) = given else { return command_line };
     let stored = stored_at_start("subsurface-scattering").and_then(|v| nvf_play::settings::parse_switch(&v));
+    nvf_play::settings::switch_after_ini(command_line, stored, given, "--graphics-only")
+}
+
+/// A look row read once at the start, before the first pipeline that asks for it (Ground detail
+/// and its kin): the command line's (`--graphics-only <key>`), then the INI's stored row.
+pub(crate) fn start_switch_after_ini(key: &str, command_line: bool, given: Option<&nvf_play::settings::GivenSwitches>) -> bool {
+    let Some(given) = given else { return command_line };
+    let stored = stored_at_start(key).and_then(|v| nvf_play::settings::parse_switch(&v));
     nvf_play::settings::switch_after_ini(command_line, stored, given, "--graphics-only")
 }
 
@@ -4719,6 +4751,9 @@ dlss-model=Preset K
             ("ambient-occlusion", &["--graphics", "--ambient-occlusion", "--graphics-only"]),
             ("fine-shadows", &["--shadow-distance", "--graphics", "--graphics-only"]),
             ("soft-sun-shadows", &["--graphics-only"]),
+            ("ground-detail", &["--graphics-only"]),
+            ("metal-rust", &["--graphics-only"]),
+            ("rim-light", &["--graphics-only"]),
             ("cloud-shadows", &["--graphics", "--graphics-only"]),
             ("terrain-shadows", &["--graphics", "--graphics-only"]),
             ("bloom", &["--graphics", "--graphics-only"]),
@@ -6086,7 +6121,7 @@ mod benchmark_tests {
             }
         }
         marked.sort_unstable();
-        assert_eq!(marked, ["authored-materials", "authored-reflections", "occlusion-culling", "physical-pbr", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-character-shadows", "rt-clusters", "rt-lamp-shadows", "screen-space-reflections", "smooth-terrain", "subsurface-scattering", "texture-size"]);
+        assert_eq!(marked, ["authored-materials", "authored-reflections", "ground-detail", "metal-rust", "occlusion-culling", "physical-pbr", "rim-light", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-character-shadows", "rt-clusters", "rt-lamp-shadows", "screen-space-reflections", "smooth-terrain", "subsurface-scattering", "texture-size"]);
     }
 
     /// Only the rows a benchmark reads, and the Upscaler row's older key, reach the rows from
