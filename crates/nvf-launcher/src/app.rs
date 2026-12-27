@@ -3102,7 +3102,7 @@ const BENCH_TIME: &str = "Takes about {n} minutes. The benchmark opens its own w
 const BENCH_STOP: &str = "Close the benchmark's window to stop it.";
 /// The war show's card.
 const BENCH_WAR: &str = "A battle to sit back and watch, with explosions, coloured lights and reflections. It takes about 2 minutes, plays sound and shows how your PC did at the end. Escape ends it.";
-const BENCH_WAR_RAYS: &str = "Needs an RTX card or another one with ray tracing. Only for this show: your saved settings stay as they are.";
+const BENCH_WAR_RAYS: &str = "Light bounces off the ground and walls near you, the coloured lamps' too. Shadows stay as they are without it. Needs an RTX card or another one with ray tracing. Only for this show: your saved settings stay as they are.";
 const BENCH_WAR_ENDED: &str = "You ended the war show with Escape.";
 const BENCH_STARTED: &str = "The benchmark is starting…";
 /// The launcher stays open while a benchmark runs: it shows the result and starts the TTW run.

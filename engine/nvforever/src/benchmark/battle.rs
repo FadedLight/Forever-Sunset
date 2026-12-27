@@ -206,7 +206,7 @@ pub(super) struct Lamps<'w, 's> {
 
 impl Lamps<'_, '_> {
     /// Each lamp as a script's attached light (`SourceKind::Attached`), so it takes part in
-    /// the lamp shadows, the ray-traced ones and the bounce light as the game's own do, with
+    /// the lamp shadows as the game's own do, and marked for the bounce light outdoors, with
     /// a bulb in its colour for the eye and the water to see.
     fn hang(&mut self, scene: &Scene) {
         let Some(battle) = &scene.battle else { return };
@@ -231,6 +231,7 @@ impl Lamps<'_, '_> {
                     Transform::from_translation(lamp_at(lamp, 0.0)),
                     Visibility::default(),
                     ShowLamp(lamp.clone()),
+                    crate::rtgi_collect::capture::WindowLamp,
                 ))
                 .with_child((
                     Mesh3d(bulb.clone()),
