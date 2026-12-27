@@ -894,7 +894,7 @@ mod tests {
             assert!((before - after).abs() < 0.01, "{before} {after}");
         }
         let linked = local_linked();
-        assert!(linked.contains("let dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);"));
+        assert!(linked.contains("dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);"));
         assert!(linked.contains("(4.0 / 680.0) - 4.0 * drift_cells.zw") && linked.contains("(9.0 / 680.0) - 9.0 * drift_cells.zw"));
         assert_eq!(HAZE_LAYERS[1].0, 680.0, "the cells the drift is counted in");
     }

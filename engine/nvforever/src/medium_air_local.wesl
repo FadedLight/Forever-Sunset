@@ -328,7 +328,8 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var s = 0u; s < 2u; s += 1u) {
                 let z = mix(z0, z1, (f32(s) + o0) * 0.5);
                 let p = origin + ray_world * z;
-                let dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);
+                // The dust here, asked for only once a lamp reaches this point (never below 0.55).
+                var dust = 0.0;
                 var mask = active_mask;
                 while mask != 0u {
                     let li = countTrailingZeros(mask);
@@ -347,6 +348,9 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
                             cone = smoothstep(l.dir_outer.w, l.spot.x, dot(-l_dir_pt, l.dir_outer.xyz));
                         }
                         if cone > 0.0 {
+                            if dust == 0.0 {
+                                dust = lamp_dust(p, local_lights.haze_drift, z * ray_len);
+                            }
                             let phase = air_local_phase(dot(ray_dir, l_dir_pt));
                             let ds_norm = ds / max(l.color_range.w, 120.0);
                             accum += l.color_range.rgb * (trans * atten * cone * phase * sigma_s * dust * local_boost * ds_norm);
