@@ -157,7 +157,42 @@ folder in `NVFOREVER_HOME`). If it fails, send the newest log from its `logs` fo
 
 ## Changelog
 
-**Not released yet: up to date with NVForever v0.10.2 (2026-12-24)**
+**2026-12-27, `ns-2026.12.27`**
+- Everything here passed the automatic tests. What has not been checked in the game by hand says so in
+  the README's status list; please report what looks wrong.
+- **The folder looks like a normal app.** One program to start, `Forever Sunset.exe`; the game itself is in
+  `Game`, guides and licences in `Docs`. Updating from an older version moves the old program files into the
+  `update` folder, **Roll back** still works and old shortcuts keep working. The first setup shows which
+  game folder is the right one, with an example path.
+- **The launcher hands the screen to the game**: it brings the game to the front, steps aside while it runs,
+  follows it when a loaded save starts a new run, and refuses a second game.
+- **Options are easier to find.** The first page, **Overview**, has the most used rows and links to the rest;
+  the tabs are sorted by what a row changes. The launcher uses the same order.
+- **Presets in the launcher**: Performance, Balanced, Quality and Cinematic, fitted to your card and screen.
+  Your own settings are kept to go back to.
+- **New graphics switches, all off by default** (Settings > Graphics): **Ground detail**, **Metal and rust**,
+  **Rim light**, **Soft sun shadows**, and **ray-traced lamp shadows** under Physical lighting too. With
+  Volumetric light and Physical lighting on, dust drifts through lamplight. Measured in Goodsprings at 1080p
+  on an RTX 2080 Super: ground detail 0.12 ms, rim light 0.27 ms, metal and rust nothing.
+- **No glow in the air around lights without a lamp** (the blobs in Megaton at night).
+- **War at Hoover Dam**: a button in the launcher starts a big battle to watch, as a benchmark.
+- **Pause and mute while the game is not in front**: two switches, off by default. The game keeps running
+  when it is covered or minimized unless you turn them on.
+- **Screens**: HDR10 output that works beside frame generation, brightness limits, and display sync choices
+  for a 60 Hz TV. NVIDIA, upscaling and DirectX 12 rows are in one section (DirectX 12 stays greyed out).
+- **Frame warp** (experimental; looking around shows up sooner) and **Echo from the room**: both new, both off by default.
+- **Graphics memory**: more is given back on cards under 10 GB, and what the game lowers for itself is never
+  saved over your settings.
+- **Xbox pads**: sticks and triggers are read again on Windows. The free camera shows its keys and works
+  with a controller.
+- **Code Mods**: a second, third-party source is listed from the start (nothing is installed or switched on
+  by itself), and a mod's key no longer quick loads your game as well.
+- **Scripts**: more compiled scripts are read, and a line called on nothing fails alone instead of stopping
+  its whole script. Fewer hitches: more is read off the main thread, and saves no longer collect dead script
+  data.
+- **Not in this build**: walk-through doors, DirectX 12, shadows inside a lamp's glow.
+
+**Also new since `ns-2026.12.13`: NVForever v0.10.2 (synced 2026-12-24 and 25)**
 - **Synced with upstream `v0.10.2`** (2,413 commits past the last sync). New from upstream, among much
   else: **Code Mods** (a launcher page and a Settings tab; none come with the game and none are on until you
   add one), a second settings view with columns (**Advanced**, F2 switches), **Texture streaming** (on by
