@@ -739,10 +739,11 @@ pub fn stage_battle(rt: &mut crate::script::Runtime, sim: &mut SimState, phys: &
             if let Some((i, Err(e))) = bases.iter().enumerate().find(|(_, b)| b.is_err()) {
                 return Err(format!("{word} {}: {e}", i + 1));
             }
-            // Every fighter on loaded ground, not at the player's height where it is not.
-            for (i, grp) in groups.iter().enumerate() {
-                let places = if grp.spots.is_empty() { block(grp.at, centre(i), grp.count) } else { grp.spots.iter().map(|p| [p[0], p[1]]).collect() };
-                if let Some(p) = places.into_iter().find(|p| phys.terrain_z(p[0], p[1]).is_none()) {
+            // Every fighter on loaded ground, not at the player's height where it is not. A
+            // group on a floor ([`find_floors`]) has solid places: under a dam or a bridge
+            // there need be no ground.
+            for (i, grp) in groups.iter().enumerate().filter(|(_, g)| g.spots.is_empty()) {
+                if let Some(p) = block(grp.at, centre(i), grp.count).into_iter().find(|p| phys.terrain_z(p[0], p[1]).is_none()) {
                     return Err(format!("{word} {}: no loaded ground at ({:.0}, {:.0}); put the side within the cells loaded around the player's spot", i + 1, p[0], p[1]));
                 }
             }
